@@ -1,0 +1,90 @@
+[Custom SRS](../README.md) › **Learning** · [Choosing](choosing.md) · [Languages](languages.md) · [Browser](browser.md) · [Settings](settings.md) · [Your data](data.md)
+
+# Learning
+
+- [Words used here](#words-used-here)
+- [Read and sign off](#read-and-sign-off)
+- [Review a canvas](#review-a-canvas)
+- [Learning steps](#learning-steps)
+- [Daily minutes](#daily-minutes)
+- [When a canvas changes](#when-a-canvas-changes)
+- [Keys](#keys)
+
+## Words used here
+
+- **Read**: your first pass through a canvas.
+- **Sign off**: the tick that ends reading and turns the canvas into a *New card*.
+- **New, Learning, Due**: never rated; in its first short steps; learnt and due today.
+- **Lapse**: *Again* on a card you had already learnt.
+
+## Read and sign off
+
+Three ways to sign off: the **tick** in the canvas's title bar, the right-click menu, or the command *Sign off (this canvas)*. Click the tick again to undo.
+
+To read many in a row, press *Read …* on Today or Canvases. **Enter** signs off and opens the next.
+
+## Review a canvas
+
+**Learn** on Today takes everything waiting: words first, then canvases. *Learn canvases* on the Canvases page takes only those.
+
+1. **Before Show**, cards keep their headings and layout but hide their text. Click one to peek.
+2. **Space** shows the canvas.
+3. **Click every card you missed.** It gets a red ring. Click again to clear it.
+4. **Rate** the canvas. Each button shows when you would see it next.
+
+Each card on a canvas has its own memory. The canvas falls due when the average predicted recall of its cards drops to your target, so the cards you miss bring it back sooner. Cards you missed last time have a dashed orange outline next time.
+
+If you click away, the session waits. *Go back* at the bottom of the panel returns to it.
+
+![A review in dark mode](../images/review-dark.jpg)
+
+## Learning steps
+
+The same rules as Anki:
+
+- **Again** goes back to the first step.
+- **Hard** repeats the step.
+- **Good** goes to the next step. After the last one, FSRS schedules the card in days.
+- **Easy** skips the steps.
+
+A canvas has one step of 10 minutes. Words and sentences have two, 1 and 10 minutes. Change them in [Settings](settings.md#card-types-and-fsrs).
+
+## Daily minutes
+
+Due canvases stop at 60 minutes a day and due words at 20. The rest move to the next days, most overdue first. New and learning cards are not limited by this. **Keep going** gives you another stretch today.
+
+The plugin learns how long you take. Until you have done 20 reviews it assumes 5 seconds per card.
+
+## When a canvas changes
+
+- **Small edits**, such as a typo, change nothing. They add up until they count.
+- **A real edit** restarts the memory of the cards you changed, and can bring the canvas back sooner.
+- **An edit made elsewhere**, on another device or by a script, is listed under *Check* on the Canvases page.
+- **An edit by an AI tool** can be told apart if the tool adds `"claude_write": {"id": "…", "at": "…"}` to the top level of the canvas file, with a new `id` each time. A signed-off canvas is then due at once, and the review opens on what changed.
+- **Renaming or moving** a canvas inside Obsidian keeps its history.
+
+## Keys
+
+| Key | While reviewing |
+| --- | --- |
+| **Space** | Show; on a word card, then *Good* |
+| **1 2 3 4** | Again, Hard, Good, Easy |
+| **Z** | Undo the last rating |
+| **Cmd/Ctrl + 1 to 7** | Flag; the same number again clears it |
+| **Esc** | End |
+
+| Key | On a word card |
+| --- | --- |
+| **E** | Show English |
+| **R** | Replay the sound |
+| **P** | Add pictures, sound and IPA |
+
+| Key | While reading |
+| --- | --- |
+| **Enter** | Sign off and open the next |
+| **Shift + →** | Next without signing off |
+| **Z** | Undo the last sign-off |
+
+Every action is also a command: *Settings > Hotkeys*, search for "Custom SRS".
+
+Next: [Choosing what you study](choosing.md)

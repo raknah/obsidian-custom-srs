@@ -1,0 +1,784 @@
+/**
+ * The language screen: review, Learn (first meeting, then Write a memory) and sentence
+ * practice, in one tab in the main area. Its look follows the design canvas "Custom SRS vocabulary cards"
+ *, drawn with Obsidian's theme variables so it follows your theme.
+ *
+ * Keys: Space shows, then rates Good; 1 to 4 rate; R plays again; E shows English; P adds pictures, sound and IPA;
+ * Z undoes; Esc closes.
+ * English is never on screen unless you ask for it, and every reveal is logged.
+ */
+import { ItemView, Notice, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
+import { FLAGS } from '../core/replay.ts';
+import type CanvasSrsPlugin from './main.ts';
+import { checkSentence, exposedForms, pickPictures, previewRatings, recallOf, scheduleCard, type Grade, type QueueCard } from '../core/language.ts';
+import { lookupWord } from '../core/media.ts';
+import { chat, opinionPrompt, parseSentences, sentencePrompt, translate } from '../core/sentences.ts';
+import { setMemory } from '../core/note-text.ts';
+import type { Concept, Language } from '../core/vocab.ts';
+import { obsidianHttp } from './language.ts';
+import { OwnCards } from './own-cards.ts';
+import { gapLabel } from '../core/steps.ts';
+import { kbd, keyButton, strip } from './parts.ts';
+
+export const VOCAB_VIEW = 'csrs-vocab';
+/** How Learn opens this view: which cards, and what follows them (the canvases). */
+export interface VocabStart { then?: { label: string; count: number; run: () => void } | null }
+/** A word shown whole for the first time, inside Learn; its first card follows a few cards later. */
+/** `word`: from the base language's list, with no note yet. */
+interface MeetItem { meet: true; concept: string; lang: string; word?: string }
+type Item = QueueCard | MeetItem;
+const isMeet = (x: Item): x is MeetItem => 'meet' in x;
+/** A word just met is asked for after this many other cards. DEFAULT 3. */
+const ASK_AFTER = 3;
+const BUCKET_WORD: Record<string, string> = { new: 'New', learning: 'Learning', due: 'Due' };
+type Mode = 'review' | 'learn' | 'practice';
+const GRADES: { g: Grade; label: string }[] = [{ g: 1, label: 'Again' }, { g: 2, label: 'Hard' }, { g: 3, label: 'Good' }, { g: 4, label: 'Easy' }];
+
+export class VocabView extends ItemView {
+  private readonly plugin: CanvasSrsPlugin;
+  private mode: Mode = 'review';
+  // review
+  private queue: Item[] = [];
+  private i = 0;
+  private revealed = false;
+  private shownAt = Date.now();
+  /** What each step logged and which item it added to the queue, for Undo. */
+  private history: { i: number; events: string[]; added: Item | null; rated: boolean; back?: () => Promise<void> }[] = [];
+  private done = 0;
+  // practice
+  private lang: Language | null = null;
+  private sentences: { text: string; unknown: string[] }[] = [];
+  private practiceTab: 'generated' | 'mine' = 'generated';
+  private busy = false;
+  // shared
+  private english = false;
+  private audio: HTMLAudioElement | null = null;
+  private lastAudio: (() => void) | null = null;
+  /** Pictures picked for what is on screen: shuffled once per showing, kept while the card redraws (E, Show). */
+  private picks = new Map<string, string[]>();
+  private readonly own: OwnCards;
+
+  constructor(leaf: WorkspaceLeaf, plugin: CanvasSrsPlugin) {
+    super(leaf);
+    this.plugin = plugin;
+    const lc = () => this.lc;
+    this.own = new OwnCards({
+      get lc() { return lc(); }, redraw: () => this.draw(), run: (task) => this.once(task),
+      met: (id, events) => this.wrote(id, events), skipped: (events, back, replace) => this.skipped(events, back, replace),
+    });
+  }
+
+  getViewType(): string { return VOCAB_VIEW; }
+  getDisplayText(): string { return this.mode === 'learn' ? 'Learn: new words' : this.mode === 'practice' ? 'Sentence practice' : 'Learn: words'; }
+  getIcon(): string { return 'languages'; }
+
+  async onOpen(): Promise<void> {
+    this.contentEl.addClass('csrs-vocab');
+    // Through Obsidian's scope, not the page: Obsidian reads its own shortcuts first (Cmd+1 is "go to tab 1"), and a
+    // click on a button that is then redrawn leaves nothing focused, so a listener on the page would miss the next key.
+    this.scope = new Scope(this.app.scope);
+    this.scope.register(null, null, (e) => { this.onKey(e); return e.defaultPrevented ? false : undefined; });
+    this.contentEl.tabIndex = 0;
+    this.draw();
+  }
+
+  async onClose(): Promise<void> {
+    this.audio?.pause();
+    this.queue = [];
+    window.setTimeout(() => this.plugin.refreshPanel(), 0); // the panel's session bar goes with the session
+  }
+
+  /** Where the session stands, for the panel's bar; null when none is running. */
+  progress(): { title: string; detail: string; part: number } | null {
+    // A tab Obsidian restored at start-up shows its cards, but it is no session until you start or answers one.
+    if (this.mode === 'practice' || !this.queue.length || this.i >= this.queue.length || (!this.begun && !this.history.length)) return null;
+    const then = this.then ? `, then ${this.then.count} canvas${this.then.count === 1 ? '' : 'es'}` : '';
+    return { title: this.mode === 'learn' ? 'New words' : 'Learning', detail: `${this.i + 1} of ${this.queue.length}${then}`, part: this.i / this.queue.length };
+  }
+
+  /** Opened before the plugin finished starting (a restored tab after a reload): start once it has. */
+  needsStart = false;
+  getState(): Record<string, unknown> { return { mode: this.mode }; }
+  async setState(state: unknown, result: Parameters<ItemView['setState']>[1]): Promise<void> {
+    const m = (state as { mode?: string } | null)?.mode;
+    // Obsidian applies a restored tab's saved state when the tab is first shown, which can be after Learn has started in it.
+    if (this.begun) { await super.setState(state, result); return; }
+    if (m === 'review' || m === 'learn' || m === 'practice') this.mode = m;
+    await super.setState(state, result);
+    if (this.begun) return; // started while the line above waited
+    if (this.plugin.languages && this.plugin.engine) this.start(this.mode); else this.needsStart = true;
+  }
+  /** Called by the plugin whenever it refreshes. */
+  engineReady(): void { if (this.needsStart && this.plugin.languages && this.plugin.engine) { this.needsStart = false; this.start(this.mode); } }
+
+  get lc() { return this.plugin.languages!; }
+
+  private then: VocabStart['then'] = null;
+  /** The one language this session is about, if it is. */
+  private only: string | undefined;
+
+  /** Started by you, from the panel or a command. */
+  private begun = false;
+  begin(mode: Mode, lang?: string, opts?: VocabStart): void { this.begun = true; this.needsStart = false; this.start(mode, lang, opts); }
+
+  private start(mode: Mode, lang?: string, opts?: VocabStart): void {
+    this.mode = mode;
+    this.english = false;
+    this.history = [];
+    this.done = 0;
+    this.then = opts?.then ?? null;
+    if (mode !== 'practice') this.only = lang;
+    if (mode !== 'practice') {
+      const w = this.lc.todayWork();
+      const only = (l: string) => !lang || l === lang;
+      const meets: Item[] = Object.entries(w.next).filter(([c]) => only(c)).flatMap(([c, xs]) => xs.map((x) => ({ meet: true as const, concept: x.concept, lang: c, ...(x.word ? { word: x.word } : {}) })));
+      const own = meets.filter((m) => this.lc.isOwn(m.lang)), others = meets.filter((m) => !this.lc.isOwn(m.lang));
+      // Learning cards first, then due, then New; words to meet come last and bring their cards with them. New words of
+      // the base language come before everything: writing a sentence is the part most easily put off.
+      this.queue = mode === 'learn' ? [...own, ...others] : [...own, ...w.queue.filter((q) => only(q.lang)), ...others];
+      this.i = 0; this.revealed = false; this.shownAt = Date.now();
+    }
+    if (mode === 'practice') {
+      this.lang = this.lc.foreign.find((l) => l.code === lang) ?? this.lc.foreign[0] ?? null;
+      this.sentences = [];
+    }
+    this.next();
+    this.retitle();
+    this.draw();
+  }
+
+  // ---- drawing ------------------------------------------------------------------------------------
+
+  private retitle(): void {
+    const t = this.getDisplayText();
+    const v = this as unknown as { titleEl?: HTMLElement };
+    const l = this.leaf as unknown as { tabHeaderInnerTitleEl?: HTMLElement; updateHeader?: () => void };
+    v.titleEl?.setText(t);
+    l.tabHeaderInnerTitleEl?.setText(t);
+    l.updateHeader?.();
+  }
+
+  /** A new card or word: new pictures next time. */
+  private next(): void { this.picks.clear(); this.english = false; this.own.reset(); }
+
+  /** True for the one drawing that turns the card over: only then does the answer move. */
+  private turning = false;
+
+  private draw(): void {
+    const el = this.contentEl;
+    el.empty();
+    // Keys go to this view: keep the focus here unless a text box is on screen (it takes it itself).
+    window.setTimeout(() => {
+      const a = document.activeElement as HTMLElement | null;
+      if (!el.querySelector('textarea') && (!a || !el.contains(a) || a === document.body)) el.focus({ preventScroll: true });
+    }, 0);
+    if (!this.plugin.languages || !this.plugin.engine) { this.needsStart = true; el.createDiv({ cls: 'csrs-v-empty', text: 'Custom SRS is starting…' }); return; }
+    if (this.mode === 'practice') this.drawPractice(el); else this.drawReview(el);
+  }
+
+  private card(el: HTMLElement, left: string, right: string, lang?: Language): HTMLElement {
+    const c = el.createDiv({ cls: 'csrs-vcard' });
+    if (lang) c.setAttr('lang', lang.code);
+    const top = c.createDiv({ cls: 'csrs-vtop' });
+    top.createSpan({ text: left });
+    if (right) top.createSpan({ text: right });
+    return c;
+  }
+
+  /** The session along the card's top edge: what is answered, then what waits, by state. */
+  private sessionStrip(card: HTMLElement): void {
+    const c = { new: 0, learning: 0, due: 0 };
+    for (const x of this.queue.slice(this.i)) c[isMeet(x) ? 'new' : x.bucket]++;
+    strip(card, c, this.i);
+  }
+
+  /** A sentence with its missing word drawn as a blank to fill. */
+  private gap(el: HTMLElement, text: string, lang: Language): void {
+    const p = el.createDiv({ cls: 'csrs-gap', attr: { lang: lang.code, dir: lang.dir } });
+    text.split('[…]').forEach((part, i) => {
+      if (i) p.createSpan({ cls: 'csrs-blank', attr: { role: 'img', 'aria-label': 'missing word' } });
+      p.appendText(part);
+    });
+  }
+
+  /** In the card's top line: its state (New, Learning, Due) and its flag. */
+  private cardTools(card: HTMLElement, q: QueueCard): void {
+    const top = card.querySelector('.csrs-vtop');
+    if (!(top instanceof HTMLElement)) return;
+    const tools = createSpan({ cls: 'csrs-vtools' });
+    top.appendChild(tools);
+    tools.createSpan({ cls: `csrs-state is-${q.bucket}`, text: BUCKET_WORD[q.bucket] });
+    const flag = this.lc.flagOf(q.card);
+    const b = tools.createEl('button', { cls: `csrs-vflag clickable-icon${flag ? ` has-flag csrs-flag-${flag}` : ''}`, attr: { 'aria-label': flag ? `Flag: ${this.plugin.flagName(flag)} (Cmd+1 to 7)` : 'Flag (Cmd+1 to 7)' } });
+    setIcon(b, 'flag');
+    b.onclick = (e) => this.plugin.flagMenu(e, flag, (c) => void this.flag(q, c));
+  }
+
+  private async flag(q: QueueCard, color: string | null): Promise<void> {
+    try { await this.lc.setFlag(q.card, color); } catch (e) { new Notice(`Not saved: ${(e as Error).message}`); }
+    this.draw();
+  }
+
+  private langOf(code: string): Language {
+    return this.lc.learning.find((l) => l.code === code) ?? this.lc.settings.languages.find((l) => l.code === code) ?? { code, name: code, dir: 'ltr', now: true };
+  }
+
+  /** The language named in itself (Ελληνικά), falling back to your name for it. */
+  private endonym(l: Language): string {
+    try { return new Intl.DisplayNames([l.code], { type: 'language' }).of(l.code) ?? l.name; } catch { return l.name; }
+  }
+
+  private collage(el: HTMLElement, c: Concept, small = false): void {
+    if (!c.pictures.length || c.isFunction) return;
+    const key = `${c.path}|${small ? 's' : 'l'}`;
+    const pics = this.picks.get(key) ?? pickPictures(c.pictures, this.lc.settings.pictures, Math.random);
+    this.picks.set(key, pics);
+    const box = el.createDiv({ cls: `csrs-collage is-n${pics.length}${small ? ' is-strip' : ''}` });
+    for (const p of pics) {
+      const url = this.lc.resourceUrl(p, c.path);
+      const cell = box.createDiv({ cls: 'csrs-collage-cell' });
+      if (url) cell.createEl('img', { attr: { src: url, alt: '', draggable: 'false' } });
+      else cell.createSpan({ cls: 'csrs-v-missing', text: `missing: ${p}` });
+    }
+  }
+
+  private headword(el: HTMLElement, text: string, lang: Language, big = true): void {
+    const h = el.createDiv({ cls: big ? 'csrs-head' : 'csrs-head is-small', attr: { lang: lang.code, dir: lang.dir } });
+    const ws = text.trim().split(/\s+/);
+    // A short first word before the noun is usually an article: muted, so the word itself stands out.
+    if (ws.length === 2 && [...ws[0]].length <= 3) { h.createSpan({ cls: 'csrs-article', text: `${ws[0]} ` }); h.appendText(ws[1]); }
+    else h.setText(text);
+  }
+
+  private play(files: string[], from: string): () => void {
+    return () => {
+      if (!files.length) return;
+      const f = files[Math.floor(Math.random() * files.length)];
+      const url = this.lc.resourceUrl(f, from);
+      if (!url) { new Notice(`Sound not found: ${f}`); return; }
+      this.audio?.pause();
+      this.audio = new Audio(url);
+      void this.audio.play().catch(() => {});
+    };
+  }
+
+  private pron(el: HTMLElement, c: Concept, lang: Language, autoplay: boolean): void {
+    const sec = c.sections[lang.code];
+    const row = el.createDiv({ cls: 'csrs-pron' });
+    if (sec?.ipa) row.createSpan({ cls: 'csrs-ipa', text: `/${sec.ipa}/` });
+    if (c.pos) row.createSpan({ cls: 'csrs-pos', text: c.pos });
+    if (sec?.audio.length) {
+      const fn = this.play(sec.audio, c.path);
+      this.lastAudio = fn;
+      const b = row.createEl('button', { cls: 'csrs-play', attr: { 'aria-label': 'Play (R)' } });
+      b.createSpan({ cls: 'csrs-play-icon' });
+      b.onclick = fn;
+      if (autoplay) window.setTimeout(fn, 120);
+    }
+    if (!row.childElementCount) row.remove();
+  }
+
+  private sentencesOf(el: HTMLElement, c: Concept, lang: Language): void {
+    const ss = c.sections[lang.code]?.sentences ?? [];
+    if (!ss.length) return;
+    const box = el.createDiv({ cls: 'csrs-sentences', attr: { lang: lang.code, dir: lang.dir } });
+    const target = lookupWord(c.headwords[lang.code]?.[0] ?? '').normalize('NFC').toLocaleLowerCase(lang.code);
+    for (const s of ss.slice(0, 3)) {
+      const p = box.createEl('p');
+      const idx = target ? s.normalize('NFC').toLocaleLowerCase(lang.code).indexOf(target) : -1;
+      if (idx < 0) { p.setText(s); continue; }
+      const n = s.normalize('NFC');
+      p.appendText(n.slice(0, idx));
+      p.createSpan({ cls: 'csrs-mark', text: n.slice(idx, idx + target.length) });
+      p.appendText(n.slice(idx + target.length));
+    }
+  }
+
+  /**
+   * Your own memory of the thing. Shown when written;
+   * otherwise one quiet line that opens a small text box in place. Never asked for, never for function words.
+   */
+  private memory(el: HTMLElement, c: Concept, conceptId: string | null): void {
+    const heading = this.lc.settings.memoryHeading;
+    const box = el.createDiv({ cls: 'csrs-memory-slot' });
+    const open = () => {
+      box.empty();
+      box.addClass('is-editing');
+      const ta = box.createEl('textarea', { cls: 'csrs-textarea is-memory', attr: { rows: '3', placeholder: 'A moment of your own with it: where, how it looked, sounded, felt. Any language.' } });
+      ta.value = c.memory.trim();
+      const row = box.createDiv({ cls: 'csrs-memory-actions' });
+      const save = async () => {
+        const text = ta.value.trim();
+        if (text === c.memory.trim()) { this.draw(); return; }
+        try {
+          await this.lc.editNote(c.path, (t) => setMemory(t, text, heading, this.lc.settings.base.code));
+          if (conceptId) await this.plugin.serial(() => this.plugin.engine!.logOther([{ type: 'vocab.memory', unit: { kind: 'concept', id: conceptId }, data: { chars: text.length } }]));
+          c.memory = text; // until the note is read again
+        } catch (e) { new Notice(`Not saved: ${(e as Error).message}`); }
+        this.draw();
+      };
+      row.createEl('button', { cls: 'csrs-link', text: 'Cancel' }).onclick = () => this.draw();
+      keyButton(row, 'csrs-link is-accent', 'Save', '⌘↵', () => void save());
+      ta.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.draw(); }
+      });
+      window.setTimeout(() => ta.focus(), 20);
+    };
+    if (c.memory.trim()) {
+      const m = box.createDiv({ cls: 'csrs-memory', attr: { title: 'Click to edit' } });
+      m.createEl('p', { text: c.memory.trim() });
+      m.onclick = open;
+      return;
+    }
+    if (c.isFunction) { box.remove(); return; }
+    box.createEl('button', { cls: 'csrs-link csrs-memory-add', text: 'Add a memory of your own' }).onclick = open;
+  }
+
+  /** The thing's own sound (a bark, a crunch): no words, so it belongs with the pictures. */
+  private thingSound(el: HTMLElement, c: Concept): void {
+    if (!c.sounds.length) return;
+    const b = el.createEl('button', { cls: 'csrs-thing-sound', attr: { 'aria-label': 'Its sound' } });
+    b.createSpan({ cls: 'csrs-play-icon' });
+    b.createSpan({ text: 'Its sound' });
+    b.onclick = this.play(c.sounds, c.path);
+  }
+
+  /** Pictures, sound and IPA for the word on screen; the card shows them as soon as they are saved. */
+  private addMedia(c: Concept, lang: string): void {
+    this.audio?.pause();
+    this.plugin.openMediaHelper(c.path, lang, () => { this.picks.clear(); this.draw(); });
+  }
+
+  /** Where the picture belongs on a word that has none: one press to find one. Never for function words. */
+  private mediaSlot(el: HTMLElement, c: Concept, lang: string): void {
+    if (c.pictures.length || c.isFunction) return;
+    keyButton(el, 'csrs-media-slot', 'Add pictures, sound, IPA', 'P', () => this.addMedia(c, lang));
+  }
+
+  private englishButton(el: HTMLElement, text: () => Promise<string | null> | string | null, log: () => void): void {
+    const box = el.createDiv({ cls: 'csrs-english' });
+    if (this.english) {
+      const t = text();
+      const show = (s: string | null) => { box.empty(); box.createSpan({ cls: 'csrs-label', text: this.lc.settings.base.name }); box.createEl('p', { text: s ?? 'none written' }); };
+      if (t instanceof Promise) { box.setText('…'); void t.then(show, (e: Error) => show(`(${e.message})`)); } else show(t);
+      return;
+    }
+    keyButton(box, 'csrs-quiet', `Show ${this.lc.settings.base.name}`, 'E', () => { this.english = true; log(); this.draw(); });
+  }
+
+  // ---- review -------------------------------------------------------------------------------------
+
+  private drawReview(el: HTMLElement): void {
+    const q = this.queue[this.i];
+    if (!q) { this.drawDone(el); return; }
+    if (isMeet(q)) { this.drawMeet(el, q); return; }
+    const lang = this.langOf(q.lang);
+    const left = this.queue.length - this.i;
+    if (q.kind === 'sentence') { this.drawSentenceCard(el, q, lang, left); return; }
+    const k = this.lc.conceptById(q.concept!);
+    if (!k || !q.plan) { this.i++; this.draw(); return; }
+    const c = k.concept;
+    const card = this.card(el, this.endonym(lang), `${left} left`, lang);
+    this.sessionStrip(card);
+    this.cardTools(card, q);
+    const body = card.createDiv({ cls: `csrs-vbody${this.turning ? ' is-answer' : ''}` });
+    const head = c.headwords[q.lang]?.[0] ?? '';
+    if (c.own && this.lc.isOwn(q.lang)) {
+      if (this.revealed) { this.own.drawBack(body, q, c); this.ratings(card, q); this.hint(card, [['Space', 'good'], ['Z', 'undo'], ['Esc', 'close']]); return; }
+      this.own.drawFront(body, q, c, () => this.reveal());
+      keyButton(card.createDiv({ cls: 'csrs-vfoot is-center' }), 'mod-cta csrs-primary', 'Show', body.querySelector('textarea') ? '↵' : 'Space', () => this.reveal());
+      return;
+    }
+    if (!this.revealed) {
+      if (q.plan.front === 'picture') { this.collage(body, c); this.thingSound(body, c); }
+      else if (q.plan.front === 'gap') this.gap(body, q.plan.gap ?? '', lang);
+      else if (q.plan.front === 'audio') {
+        const fn = this.play(c.sections[q.lang]?.audio ?? [], c.path);
+        this.lastAudio = fn;
+        const b = body.createEl('button', { cls: 'csrs-play-ring', attr: { 'aria-label': 'Play (R)' } });
+        b.createSpan({ cls: 'csrs-play-icon' });
+        b.onclick = fn;
+        window.setTimeout(fn, 150);
+      } else this.headword(body, head, lang);
+      const foot = card.createDiv({ cls: 'csrs-vfoot is-center' });
+      keyButton(foot, 'mod-cta csrs-primary', 'Show', 'Space', () => this.reveal());
+      this.hint(card, [['R', 'replay'], ['Z', 'undo'], ['Esc', 'close']]);
+      return;
+    }
+    // Hear it asks for the thing itself, so its picture comes first and full size, with its own sound.
+    const heard = q.plan.direction === 'hear';
+    this.collage(body, c, !heard);
+    if (heard) body.querySelector('.csrs-collage')?.addClass('is-back');
+    if (heard) { this.mediaSlot(body, c, q.lang); this.thingSound(body, c); }
+    this.headword(body, head, lang, !(heard && c.pictures.length > 0 && !c.isFunction));
+    this.pron(body, c, lang, q.plan.direction !== 'hear');
+    this.sentencesOf(body, c, lang);
+    const notes = c.sections[q.lang]?.notes;
+    if (notes) body.createDiv({ cls: 'csrs-notes', text: notes });
+    this.memory(body, c, q.concept ?? null);
+    this.englishButton(body, () => c.base || null, () => void this.lc.english(q.card, q.lang, 'review'));
+    this.ratings(card, q);
+    this.hint(card, [['Space', 'good'], ['R', 'replay'], ['P', 'pictures'], ['Z', 'undo']]);
+  }
+
+  private drawSentenceCard(el: HTMLElement, q: QueueCard, lang: Language, left: number): void {
+    const card = this.card(el, `${this.endonym(lang)}, a sentence`, `${left} left`, lang);
+    this.sessionStrip(card);
+    this.cardTools(card, q);
+    const body = card.createDiv({ cls: 'csrs-vbody' });
+    body.createDiv({ cls: 'csrs-gap', text: q.sentence!.text, attr: { lang: lang.code, dir: lang.dir } });
+    if (!this.revealed) {
+      const foot = card.createDiv({ cls: 'csrs-vfoot is-center' });
+      keyButton(foot, 'mod-cta csrs-primary', 'Show', 'Space', () => this.reveal());
+      this.hint(card, [['', 'Say it aloud and mean it, then show.']]);
+      return;
+    }
+    this.englishButton(body, () => this.lc.sentenceEnglish(lang, q.sentence!.text), () => void this.lc.english(q.card, q.lang, 'review'));
+    this.ratings(card, q);
+  }
+
+  private ratings(card: HTMLElement, q: QueueCard): void {
+    const prev = previewRatings(q.schedule, this.lc.nowIso(), this.lc.settings.fsrs[q.kind], this.lc.state().reviews[q.card] ?? []);
+    const row = card.createDiv({ cls: 'csrs-ratings' });
+    for (const { g, label } of GRADES) {
+      const b = row.createEl('button', { cls: `csrs-rate is-${label.toLowerCase()}` });
+      b.createSpan({ cls: 'csrs-rate-label', text: label });
+      b.createSpan({ cls: 'csrs-rate-days', text: gapLabel(prev[g]) });
+      b.createEl('kbd', { text: String(g) });
+      b.onclick = () => void this.rate(g);
+    }
+  }
+
+  /** The other keys, under the card's buttons: the ones already drawn on a button are not repeated here. */
+  private hint(card: HTMLElement, keys: [string, string][]): void {
+    const h = card.createDiv({ cls: 'csrs-hint' });
+    for (const [k, what] of keys) { const s = h.createSpan(); if (k) kbd(s, k); s.createSpan({ text: what }); }
+  }
+
+  private reveal(): void {
+    const q = this.queue[this.i];
+    if (this.mode === 'practice' || this.revealed || !q || isMeet(q)) return;
+    this.revealed = true;
+    this.turning = true;
+    this.draw();
+    this.turning = false;
+    // The bark with the picture of the dog: once, at the reveal, not each time the card is redrawn.
+    const c = q.plan?.direction === 'hear' ? this.lc.conceptById(q.concept!)?.concept : null;
+    if (c?.sounds.length) window.setTimeout(this.play(c.sounds, c.path), 120);
+  }
+
+  private async rate(g: Grade): Promise<void> {
+    const q = this.queue[this.i];
+    if (!q || isMeet(q) || !this.revealed || this.busy) return;
+    this.busy = true;
+    try {
+      const evs = await this.lc.review(q.card, g, Date.now() - this.shownAt, recallOf(q.schedule, this.lc.today()));
+      // Learning steps: a card still in its steps comes back in this session when its step ends within the
+      // learn-ahead (20 minutes, Anki's); later ones wait for a later session today.
+      const sc = scheduleCard(q.schedule.start, this.lc.state().reviews[q.card] ?? [], this.lc.settings.fsrs[q.kind]);
+      const ahead = (this.plugin.engine?.settings.scheduler.learnAhead ?? 20) * 60_000;
+      const pushed = (sc.state === 'learning' || sc.state === 'relearning') && sc.dueAt !== null &&
+        Date.parse(sc.dueAt) <= Date.now() + ahead && !this.queue.slice(this.i + 1).some((x) => !isMeet(x) && x.card === q.card);
+      const added: Item | null = pushed ? { ...q, schedule: sc, bucket: 'learning' } : null;
+      if (added) this.queue.push(added);
+      this.history.push({ i: this.i, events: evs.map((e) => e.id), added, rated: true });
+      const own = q.concept && this.lc.isOwn(q.lang) ? this.lc.conceptById(q.concept)?.concept : null;
+      if (own?.own) await this.own.rated(q, own);
+      this.done++;
+      this.i++;
+      this.revealed = false;
+      this.next();
+      this.shownAt = Date.now();
+    } catch (e) { new Notice(`Not saved: ${(e as Error).message}`); }
+    this.busy = false;
+    this.draw();
+    this.plugin.refreshPanel();
+  }
+
+  private async undo(): Promise<void> {
+    const h = this.history.pop();
+    if (!h || this.busy) return;
+    this.busy = true;
+    try {
+      if (h.events.length) await this.lc.undo(h.events);
+      await h.back?.();
+      if (h.added) { const at = this.queue.lastIndexOf(h.added); if (at >= 0) this.queue.splice(at, 1); }
+      this.i = h.i;
+      if (h.rated) this.done--;
+      this.revealed = false;
+      this.next();
+      new Notice(h.rated ? 'Last rating undone.' : h.back || !h.events.length ? 'The word is back.' : 'New word undone.');
+    } catch (e) { new Notice(`Undo failed: ${(e as Error).message}`); }
+    this.busy = false;
+    this.draw();
+    this.plugin.refreshPanel();
+  }
+
+  private drawDone(el: HTMLElement): void {
+    const card = this.card(el, 'Words', '');
+    const body = card.createDiv({ cls: 'csrs-vbody' }).createDiv({ cls: 'csrs-finish' });
+    const w = this.lc.todayWork();
+    // Cards, not answers: a card answered twice on its learning steps counts once.
+    const cards = new Set(this.queue.slice(0, this.i).flatMap((x) => (isMeet(x) ? [] : [x.card]))).size;
+    if (this.done) setIcon(body.createDiv({ cls: 'csrs-done-icon' }), 'check');
+    body.createDiv({ cls: 'csrs-head is-small', text: this.done ? 'Words done' : 'No words to learn now' });
+    if (cards) body.createEl('p', { cls: 'csrs-sub', text: `You answered ${cards} card${cards === 1 ? '' : 's'}${this.done > cards ? `, some of them again: ${this.done} answers` : ''}.` });
+    if (w.later.length) body.createEl('p', { cls: 'csrs-sub', text: `${w.later.length === 1 ? '1 is' : `${w.later.length} are`} still being learned. Come back from ${w.later[0].at.slice(11, 16)}.` });
+    const held = this.plugin.heldBack(w, this.only).words;
+    if (held) body.createEl('p', { cls: 'csrs-sub', text: `${held.toLocaleString('en')} more ${held === 1 ? 'waits' : 'wait'} behind your daily minutes.` });
+    else if (w.waiting) body.createEl('p', { cls: 'csrs-sub', text: `${w.waiting.toLocaleString('en')} more can wait for another day.`, attr: { title: 'Another card of the same word came up today' } });
+    const foot = card.createDiv({ cls: 'csrs-vfoot is-center' });
+    if (this.then) {
+      const t = this.then;
+      keyButton(foot, 'mod-cta csrs-primary', t.label, 'Enter', () => this.goOn(t));
+    }
+    if (held && this.mode === 'review') foot.createEl('button', { text: 'Keep going', attr: { title: 'Your daily minutes start again from now' } }).onclick = () => {
+      const lang = this.only, then = this.then;
+      void this.plugin.keepGoing({ words: true, lang }).then(() => this.start('review', lang, { then }));
+    };
+    if (this.lc.foreign.length) foot.createEl('button', { text: 'Practise sentences' }).onclick = () => this.start('practice');
+    foot.createEl('button', { text: 'Close' }).onclick = () => this.leaf.detach();
+  }
+
+  // ---- a new word, inside Learn -------------------------------------------------------------------
+
+  /** One thing at a time: a second press while something is being written does nothing. */
+  private async once(task: () => Promise<void>): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try { await task(); } catch (e) { new Notice(`Not saved: ${(e as Error).message}`, 8000); }
+    this.busy = false;
+    this.draw();
+    this.plugin.refreshPanel();
+  }
+
+  /** You kept your first sentence: the word is met, and its first card comes back after a few others. */
+  private wrote(id: string, events: string[]): void {
+    const m = this.queue[this.i];
+    if (!m || !isMeet(m)) return;
+    m.concept = id; delete m.word; // after an undo the note is there, with your sentence in it
+    const card = this.lc.todayWork().queue.find((q) => q.concept === id && q.lang === m.lang) ?? null;
+    if (card) this.queue.splice(Math.min(this.i + 1 + ASK_AFTER, this.queue.length), 0, card);
+    this.goOnFrom({ i: this.i, events, added: card, rated: false });
+  }
+
+  /** Not today, or known already. A known word is replaced by the next one; one put off is not. */
+  private skipped(events: string[], back: (() => Promise<void>) | null, replace: boolean): void {
+    const m = this.queue[this.i];
+    if (!m || !isMeet(m)) return;
+    let added: Item | null = null;
+    if (replace) {
+      const here = new Set(this.queue.filter(isMeet).map((x) => x.word ?? x.concept));
+      const x = (this.lc.todayWork().next[m.lang] ?? []).find((y) => !here.has(y.word ?? y.concept));
+      if (x) { added = { meet: true, concept: x.concept, lang: m.lang, ...(x.word ? { word: x.word } : {}) }; this.queue.splice(this.i + 1, 0, added); }
+    }
+    this.goOnFrom({ i: this.i, events, added, rated: false, ...(back ? { back } : {}) });
+  }
+
+  private goOnFrom(h: { i: number; events: string[]; added: Item | null; rated: boolean; back?: () => Promise<void> }): void {
+    this.history.push(h);
+    this.i++;
+    this.revealed = false;
+    this.shownAt = Date.now();
+    this.next();
+  }
+
+  private drawMeet(el: HTMLElement, m: MeetItem): void {
+    const k = this.lc.conceptById(m.concept);
+    if (this.lc.isOwn(m.lang) && (k?.concept.own || (m.word && this.lc.entryOf(m.word)))) {
+      const lang = this.langOf(m.lang), left = this.queue.slice(this.i).filter((x) => isMeet(x) && x.lang === m.lang).length;
+      const card = this.card(el, this.endonym(lang), `${left} to write`, lang);
+      this.sessionStrip(card);
+      this.own.drawNew(card.createDiv({ cls: 'csrs-vbody' }), card.createDiv({ cls: 'csrs-vfoot' }), k?.concept ?? null, m.word ?? '');
+      return;
+    }
+    if (!k) { this.queue.splice(this.i, 1); this.draw(); return; }
+    const c = k.concept, lang = this.langOf(m.lang);
+    const head = c.headwords[m.lang]?.[0] ?? '';
+    {
+      const card = this.card(el, this.endonym(lang), `${this.queue.length - this.i} left`, lang);
+      this.sessionStrip(card);
+      card.querySelector('.csrs-vtop')!.createSpan({ cls: 'csrs-vtools' }).createSpan({ cls: 'csrs-state is-new', text: 'New word' });
+      const body = card.createDiv({ cls: 'csrs-vbody' });
+      this.collage(body, c);
+      body.querySelector('.csrs-collage')?.addClass('is-back');
+      this.mediaSlot(body, c, m.lang);
+      this.thingSound(body, c);
+      this.headword(body, head, lang);
+      this.pron(body, c, lang, true);
+      this.sentencesOf(body, c, lang);
+      const notes = c.sections[m.lang]?.notes;
+      if (notes) body.createDiv({ cls: 'csrs-notes', text: notes });
+      this.memory(body, c, m.concept);
+      this.englishButton(body, () => c.base || null, () => void this.lc.english(null, m.lang, 'learn'));
+      const foot = card.createDiv({ cls: 'csrs-vfoot' });
+      if (c.pictures.length || c.isFunction) keyButton(foot, 'csrs-quiet', 'Pictures, sound, IPA', 'P', () => this.addMedia(c, m.lang));
+      foot.createEl('button', { cls: 'csrs-quiet', text: 'Open note' }).onclick = () => void this.plugin.openNoteAt(c.path, 1);
+      keyButton(foot, 'mod-cta csrs-primary', 'Next', 'Space', () => void this.met());
+    }
+  }
+
+  private async met(): Promise<void> {
+    const m = this.queue[this.i];
+    if (!m || !isMeet(m) || this.busy) return;
+    if (this.lc.isOwn(m.lang)) { this.contentEl.querySelector('textarea')?.focus(); return; } // met by writing, not by going past
+    this.busy = true;
+    try {
+      const evs = await this.lc.exposed(m.concept, m.lang);
+      // Its first card (the queue decides which, siblings wait) comes back after a few others, or at the end.
+      const card = this.lc.todayWork().queue.find((q) => q.concept === m.concept && q.lang === m.lang) ?? null;
+      if (card) this.queue.splice(Math.min(this.i + 1 + ASK_AFTER, this.queue.length), 0, card);
+      this.history.push({ i: this.i, events: evs.map((e) => e.id), added: card, rated: false });
+      this.i++;
+      this.revealed = false;
+      this.shownAt = Date.now();
+      this.next();
+    } catch (e) { new Notice(`Not saved: ${(e as Error).message}`); }
+    this.busy = false;
+    this.draw();
+    this.plugin.refreshPanel();
+  }
+
+  // ---- practice -------------------------------------------------------------------------------------
+
+  private drawPractice(el: HTMLElement): void {
+    const lang = this.lang;
+    if (!lang) { el.createDiv({ cls: 'csrs-v-empty', text: 'No language is ticked Learning now (Settings > Custom SRS > Languages).' }); return; }
+    const tabs = el.createDiv({ cls: 'csrs-tabs' });
+    for (const [k, label] of [['generated', 'Generated sentences'], ['mine', 'Your own sentence']] as const) {
+      const b = tabs.createEl('button', { text: label, cls: this.practiceTab === k ? 'is-active' : '' });
+      b.onclick = () => { this.practiceTab = k; this.next(); this.draw(); };
+    }
+    if (this.lc.foreign.length > 1) {
+      const sel = tabs.createEl('select', { cls: 'dropdown' });
+      for (const l of this.lc.foreign) sel.createEl('option', { value: l.code, text: l.name }).selected = l.code === lang.code;
+      sel.onchange = () => this.start('practice', sel.value);
+    }
+    const known = exposedForms(this.lc.state(), this.lc.known(), lang.code);
+    if (this.practiceTab === 'mine') { this.drawOwn(el, lang, known); return; }
+    const s = this.sentences[0];
+    const card = this.card(el, `${this.endonym(lang)}, practice`, s ? `${this.sentences.length} left` : '', lang);
+    const body = card.createDiv({ cls: 'csrs-vbody' });
+    if (!s) {
+      body.createDiv({ cls: 'csrs-head is-small', text: known.size < 5 ? 'Meet a few more words first' : 'Sentences from words you have met' });
+      body.createEl('p', { cls: 'csrs-sub', text: `${known.size} word forms met in ${lang.name}. The local model writes ${this.lc.settings.sentencesPerRound} sentences using only those; anything new is marked.` });
+      const foot = card.createDiv({ cls: 'csrs-vfoot is-center' });
+      const b = foot.createEl('button', { cls: 'mod-cta csrs-primary', text: this.busy ? 'Writing…' : 'Write sentences' });
+      b.disabled = this.busy || known.size < 2;
+      b.onclick = () => void this.generate(lang, known);
+      return;
+    }
+    const chips = body.createDiv({ cls: 'csrs-chips' });
+    chips.createSpan({ cls: 'csrs-chip is-warn', text: 'Generated, not checked' });
+    chips.createSpan({ cls: 'csrs-chip', text: s.unknown.length ? `${s.unknown.length} word${s.unknown.length > 1 ? 's' : ''} not met yet` : 'Only words you have met' });
+    const p = body.createDiv({ cls: 'csrs-gap', attr: { lang: lang.code, dir: lang.dir } });
+    const unknown = new Set(s.unknown);
+    const ws = checkSentence(s.text, lang.code, known).words;
+    let at = 0;
+    for (const w of ws) {
+      p.appendText(s.text.slice(at, w.index));
+      if (unknown.has(w.word)) p.createSpan({ cls: 'csrs-unknown', text: w.word, attr: { title: 'Not met yet' } }); else p.appendText(w.word);
+      at = w.index + w.word.length;
+    }
+    p.appendText(s.text.slice(at));
+    let english: string | undefined;
+    this.englishButton(body, async () => {
+      const t = await translate(obsidianHttp, { deeplKey: this.lc.deeplKey, stopAt: this.lc.settings.deeplStopAt, llm: this.llm(true) }, s.text, lang, this.lc.settings.base);
+      english = t.text;
+      return `${t.text}  (${t.service === 'deepl' ? 'DeepL' : `local model${t.note ? `; ${t.note}` : ''}`})`;
+    }, () => void this.lc.english(null, lang.code, 'practice'));
+    const foot = card.createDiv({ cls: 'csrs-vfoot' });
+    foot.createEl('button', { text: 'Another' }).onclick = () => { this.sentences.shift(); this.next(); this.draw(); };
+    foot.createEl('button', { cls: 'mod-cta csrs-primary', text: 'Save as a card' }).onclick = async () => {
+      try { if (await this.lc.saveSentence(lang, s.text, 'generated', english)) new Notice('Saved as a card.'); } catch (e) { new Notice(`Not saved: ${(e as Error).message}`); }
+      this.sentences.shift(); this.next(); this.draw();
+    };
+  }
+
+  private drawOwn(el: HTMLElement, lang: Language, known: Set<string>): void {
+    const card = this.card(el, 'Describe the picture', this.endonym(lang), lang);
+    const body = card.createDiv({ cls: 'csrs-vbody is-left' });
+    const met = this.lc.known().filter((k) => this.lc.state().exposed[k.id]?.[lang.code] && k.concept.pictures.length);
+    if (met.length) this.collage(body, met[Math.floor(Math.random() * met.length)].concept, true);
+    const ta = body.createEl('textarea', { cls: 'csrs-textarea is-serif', attr: { rows: '3', lang: lang.code, dir: lang.dir, placeholder: '…' } });
+    const opinion = body.createDiv({ cls: 'csrs-opinion' });
+    const foot = card.createDiv({ cls: 'csrs-vfoot' });
+    foot.createEl('button', { text: 'Ask the model' }).onclick = async () => {
+      if (!ta.value.trim()) return;
+      opinion.empty();
+      opinion.createSpan({ cls: 'csrs-label', text: "The local model's opinion, not a correction" });
+      const p = opinion.createEl('p', { text: '…' });
+      const unknown = checkSentence(ta.value, lang.code, known).unknown;
+      try { p.setText(await chat(obsidianHttp, this.llm(false), opinionPrompt(lang.name, ta.value.trim()), 0.2)); } catch (e) { p.setText(`(${(e as Error).message})`); }
+      if (unknown.length) opinion.createEl('p', { cls: 'csrs-sub', text: `Not met yet: ${unknown.join(', ')}` });
+    };
+    foot.createEl('button', { cls: 'mod-cta csrs-primary', text: 'Save as a card' }).onclick = async () => {
+      const t = ta.value.trim();
+      if (!t) return;
+      try { if (await this.lc.saveSentence(lang, t, 'mine')) { new Notice('Saved as a card.'); this.draw(); } } catch (e) { new Notice(`Not saved: ${(e as Error).message}`); }
+    };
+  }
+
+  private llm(translating: boolean) {
+    const l = this.lc.settings.llm;
+    return { endpoint: l.endpoint, model: translating && l.translateModel ? l.translateModel : l.model };
+  }
+
+  private async generate(lang: Language, known: Set<string>): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.draw();
+    try {
+      const n = this.lc.settings.sentencesPerRound;
+      const words = [...known].sort(() => Math.random() - 0.5);
+      const out = parseSentences(await chat(obsidianHttp, this.llm(false), sentencePrompt(lang.name, words, n)));
+      const checked = out.map((t) => ({ text: t, unknown: checkSentence(t, lang.code, known).unknown }));
+      const kept = this.lc.settings.unknownWords === 'drop' ? checked.filter((x) => !x.unknown.length) : checked;
+      this.sentences = kept.sort((a, b) => a.unknown.length - b.unknown.length);
+      if (!this.sentences.length) new Notice(out.length ? 'Every sentence used words not met yet; none kept.' : 'The model gave no sentences.');
+    } catch (e) {
+      new Notice(`The local model could not be reached at ${this.lc.settings.llm.endpoint}: ${(e as Error).message}. Is LM Studio's server running?`, 8000);
+    }
+    this.busy = false;
+    this.draw();
+    this.plugin.refreshPanel();
+  }
+
+  // ---- keys ---------------------------------------------------------------------------------------
+
+  /** On to the canvases. The finished words tab closes, so that the day leaves no tabs behind. */
+  private goOn(t: { run: () => void }): void { this.then = null; t.run(); this.leaf.detach(); }
+
+  private onKey(e: KeyboardEvent): void {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    // Cmd (or Ctrl) + 1 to 7: flag the card on screen; the same colour again clears it.
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && /^[1-7]$/u.test(e.key) && this.mode !== 'practice' && this.queue[this.i]) {
+      const q = this.queue[this.i];
+      if (isMeet(q)) return; // nothing to flag yet: its cards do not exist
+      e.preventDefault(); e.stopPropagation();
+      const c = FLAGS[Number(e.key) - 1];
+      void this.flag(q, this.lc.flagOf(q.card) === c ? null : c);
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const now = this.queue[this.i];
+    if (now && isMeet(now) && this.lc.isOwn(now.lang) && this.mode !== 'practice' && e.key === 'Enter' && t?.tagName !== 'BUTTON') { e.preventDefault(); this.own.act?.(); return; }
+    if (this.mode === 'review' && !this.queue[this.i] && this.then && e.key === 'Enter') { e.preventDefault(); this.goOn(this.then); return; }
+    const k = e.key.toLowerCase();
+    let used = true;
+    if (k === 'escape') this.leaf.detach();
+    else if (k === 'r') this.lastAudio?.();
+    else if (k === 'e' && !this.english) { (this.contentEl.querySelector('.csrs-english button') as HTMLButtonElement | null)?.click(); }
+    else if (this.mode !== 'practice') {
+      const q = this.queue[this.i];
+      if (k === ' ') { if (q && isMeet(q)) void this.met(); else if (this.revealed) void this.rate(3); else this.reveal(); }
+      else if (['1', '2', '3', '4'].includes(k) && this.revealed) void this.rate(Number(k) as Grade);
+      else if (k === 'p' && q && !this.lc.isOwn(q.lang) && (isMeet(q) || (this.revealed && q.concept))) { const c = this.lc.conceptById(q.concept!)?.concept; if (c) this.addMedia(c, q.lang); }
+      else if (k === 'z') void this.undo();
+      else used = false;
+    } else used = false;
+    if (used) e.preventDefault();
+  }
+}

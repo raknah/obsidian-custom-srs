@@ -1,0 +1,14 @@
+# Credits for the pictures in this guide
+
+The plugin itself contains none of this material.
+
+**Photographs on the word cards**
+
+- Hedgehog: [Gibe](https://commons.wikimedia.org/wiki/File:Igel.JPG), CC BY-SA 3.0; [Jörg Hempel](https://commons.wikimedia.org/wiki/File:Erinaceus_europaeus_LC0119.jpg), CC BY-SA 2.0 DE.
+- Lighthouse: [Walter Rademacher, derivative work Lämpel](https://commons.wikimedia.org/wiki/File:Aerial_photograph_60D_2012_05_13_8760_DxO_retusche.jpg), CC BY-SA 3.0.
+
+The plugin crops them on the card. `images/word.jpg` and `images/word-more.jpg` are therefore available under CC BY-SA 3.0, not MIT.
+
+**Example sentences**: [Tatoeba](https://tatoeba.org), CC BY 2.0 FR. "Kein Leuchtturm gleicht dem anderen." is by [Esperantostern](https://tatoeba.org/sentences/show/987693), "Μαθαίνω πολλά από τον πατέρα μου." by [Tensai](https://tatoeba.org/sentences/show/4375633), "Μου αρέσει να μαθαίνω." by [Zeus](https://tatoeba.org/sentences/show/5565296).
+
+**Greek words**: English Wiktionary through [kaikki.org](https://kaikki.org), CC BY-SA 4.0; frequencies from [FrequencyWords](https://github.com/hermitdave/FrequencyWords), CC BY-SA 4.0.
