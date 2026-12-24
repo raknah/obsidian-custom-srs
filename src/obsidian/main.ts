@@ -30,7 +30,7 @@ import { VocabView, VOCAB_VIEW, type VocabStart } from './vocab-view.ts';
 import { DrillModal } from './drill-modal.ts';
 import { FLAGS } from '../core/replay.ts';
 import type { LanguageToday } from '../core/language.ts';
-import { AddLanguageModal, ImportModal } from './vocab-modals.ts';
+import { AddLanguageModal, BasicWordsModal, ImportModal } from './vocab-modals.ts';
 import { MediaModal } from './media-sheet.ts';
 import { NewWordModal } from './new-word-modal.ts';
 import { OwnWordModal } from './own-word-modal.ts';
@@ -166,6 +166,7 @@ export default class CanvasSrsPlugin extends Plugin {
     this.addCommand({ id: 'vocab-review', name: 'Languages: learn words and sentences only', checkCallback: (c) => ready(c, () => void this.openVocab('review')) });
     this.addCommand({ id: 'vocab-learn', name: 'Languages: learn new words only', checkCallback: (c) => ready(c, () => void this.openVocab('learn')) });
     this.addCommand({ id: 'vocab-practice', name: 'Languages: practise sentences', checkCallback: (c) => ready(c, () => void this.openVocab('practice')) });
+    this.addCommand({ id: 'vocab-basic-words', name: 'Languages: basic words list', checkCallback: (c) => ready(c, () => new BasicWordsModal(this.app, this).open()) });
     this.addCommand({ id: 'vocab-new-concept', name: 'Languages: new vocabulary card', checkCallback: (c) => ready(c, () => this.newWord()) });
     const study = (checking: boolean, act: () => void) => { const ok = !!this.languages && this.vocabSettings().study.on; if (ok && !checking) act(); return ok; };
     this.addCommand({ id: 'own-find-word', name: 'Languages: find a word for what you mean', checkCallback: (c) => study(c, () => void this.findWord()) });

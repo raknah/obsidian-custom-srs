@@ -139,6 +139,7 @@ export class BrowserView extends ItemView {
       if (!w.langs.some((l) => l.audio)) is.push('noaudio');
       if (w.memory) is.push('memory');
       if (w.isFunction) is.push('function');
+      if (w.langs.some((l) => l.basic)) is.push('basic');
       if (w.langs.some((l) => l.missing.length)) is.push('incomplete');
       const flags = [...new Set(w.langs.flatMap((l) => l.cards.map((c) => this.plugin.languages?.flagOf(c.card) ?? null)).filter((f): f is string => !!f))];
       return { id: w.path, r: w, s: { text: `${w.english} ${Object.values(w.headwords).join(' ')} ${w.path}`, fields: { is, lang: w.langs.map((l) => l.code), lapses: [String(Math.max(0, ...w.langs.flatMap((l) => l.cards.map((c) => c.lapses))))], kind: [w.pos ?? ''], tag: tags, flag: flags.length ? [...flags, 'any'] : ['none'] } } };
@@ -550,6 +551,7 @@ export class BrowserView extends ItemView {
         ['Met', l.met ?? 'not yet'],
         ...l.cards.map((c) => [c.direction === 'say' ? 'Say it' : c.direction === 'hear' ? 'Hear it' : 'Read it', `due ${c.due}, ${c.reviews} review${c.reviews === 1 ? '' : 's'}${c.lapses ? `, ${c.lapses} lapses` : ''}`] as [string, string]),
         ['Cannot make', l.missing.join('; ') || null],
+        ['Basic word', l.basic ? 'in your reference list, so no cards' : null],
       ]);
     }
   }

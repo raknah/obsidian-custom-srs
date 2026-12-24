@@ -383,6 +383,8 @@ export class SrsSettingTab extends PluginSettingTab {
       new Setting(box).setName(name).setDesc(desc)
         .addToggle((t) => t.setValue(v.directions[k]).onChange((x) => void save({ directions: { ...p.vocabSettings().directions, [k]: x } })));
     }
+    new Setting(box).setName('English under a blank').setDesc('A fill-in-the-blank front also shows that sentence in English, so that only one word fits. Sentences with no English written are shown alone.')
+      .addToggle((t) => t.setValue(v.gapEnglish).onChange((x) => void save({ gapEnglish: x })));
     new Setting(box).setName('Memory heading').setDesc('The section holding your own memory of the thing; shown on the back of a card only.')
       .addText((t) => { t.setValue(v.memoryHeading).setPlaceholder('Memory'); t.inputEl.addClass('csrs-input-word'); onLeave(t.inputEl, (x) => void save({ memoryHeading: x.trim() || DEFAULT_VOCAB.memoryHeading })); });
     const num = (x: string, d: number, lo: number, hi: number) => { const n = Number(x); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };

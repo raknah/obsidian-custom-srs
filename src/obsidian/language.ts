@@ -11,6 +11,7 @@ import {
 } from '../core/language.ts';
 import { gapOwn, parseConcept, studied, type Concept, type Language, type Missing, type VocabSettings } from '../core/vocab.ts';
 import { chat, listModels, quick, type Http } from '../core/sentences.ts';
+import { BASIC_MODE, basicFormsOf, forBrowser, parseBasicWords, withoutBasic, type BasicWords } from '../core/basic-words.ts';
 import { sha1Hex } from '../core/sha1.ts';
 import { addMeant, addOwnSentence, mergeOwn, ownNote, ownProgress, parseWordList, replaceOwnSentence, wordKey, wordsUsed, type FindWord, type ListEntry, type OwnDraft, type OwnSource } from '../core/own-words.ts';
 import { conceptFileName, parseSentenceNote, sentenceLine, sentenceNotePath } from '../core/note-text.ts';
@@ -42,6 +43,9 @@ export class LanguageCards {
   constructor(plugin: CanvasSrsPlugin) { this.plugin = plugin; this.app = plugin.app; }
 
   get settings(): VocabSettings { return this.plugin.vocabSettings(); }
+
+  /** Basic words notes, by path: the words of your reference list, which make no cards. */
+  private basic = new Map<string, BasicWords>();
 
   /** Every vocabulary note read so far. */
   allConcepts(): Concept[] { return [...this.concepts.values()].map((x) => x.concept); }
@@ -76,7 +80,8 @@ export class LanguageCards {
   known(): KnownConcept[] {
     const st = this.state();
     const out: KnownConcept[] = [];
-    for (const [path, c] of this.concepts) { const id = st.paths[path]; if (id) out.push({ id, concept: c.concept, cards: c.cards }); }
+    const basic = this.basicWords();
+    for (const [path, c] of this.concepts) { const id = st.paths[path]; if (id) out.push(withoutBasic({ id, concept: c.concept, cards: c.cards }, basic)); }
     return out;
   }
 
@@ -94,12 +99,33 @@ export class LanguageCards {
   /** Every vocabulary note and saved sentence, for the browser. */
   browse(): ReturnType<typeof browseLanguage> {
     const st = this.state();
-    const known = [...this.concepts].map(([path, c]) => ({ id: st.paths[path] ?? '', concept: c.concept, cards: c.cards, missing: c.missing }));
+    const basic = this.basicWords();
+    const known = [...this.concepts].map(([path, c]) => forBrowser({ id: st.paths[path] ?? '', concept: c.concept, cards: c.cards, missing: c.missing }, basic));
     return browseLanguage(st, known, this.settings, this.memo);
   }
 
   todayWork(): LanguageToday {
     return languageToday(this.state(), this.known(), this.settings, this.today(), this.memo, this.nowIso(), this.plugin.engine?.settings.scheduler.learnAhead ?? 20, this.ownSource(), this.since);
+  }
+
+  // ---- basic words -------------------------------------------------------------------
+
+  /** Every list note together. */
+  basicWords(): BasicWords {
+    const out: BasicWords = {};
+    for (const b of this.basic.values()) for (const [code, set] of Object.entries(b)) for (const w of set) (out[code] ??= new Set()).add(w);
+    return out;
+  }
+  basicPaths(): string[] { return [...this.basic.keys()].sort(); }
+  /** Listed words and their forms: known, for practice sentences. */
+  basicForms(code: string): Set<string> { return basicFormsOf([...this.concepts.values()].map((c) => ({ id: '', concept: c.concept, cards: c.cards })), this.basicWords(), code); }
+
+  private isBasic(f: TFile): boolean {
+    return String(this.app.metadataCache.getFileCache(f)?.frontmatter?.[this.plugin.noteCardSettings().property] ?? '').trim().toLowerCase() === BASIC_MODE;
+  }
+  private basicFiles(): TFile[] { return this.app.vault.getMarkdownFiles().filter((f) => this.isBasic(f)); }
+  private async readBasic(f: TFile): Promise<void> {
+    if (this.isBasic(f)) this.basic.set(f.path, parseBasicWords(await this.app.vault.cachedRead(f), this.settings.languages)); else this.basic.delete(f.path);
   }
 
   /** When you last pressed *Keep going*, for each of the two word limits. */
@@ -126,6 +152,7 @@ export class LanguageCards {
   private checked = -1;
   checkComplete(): void {
     if (this.touched || this.settling !== null) return;
+    if (this.basicFiles().length !== this.basic.size) { this.readAgainSoon(); return; }
     const n = this.vocabFiles().length;
     if (n === this.concepts.size || n === this.checked) return;
     this.checked = n;
@@ -162,6 +189,8 @@ export class LanguageCards {
     this.touched = null;
     this.concepts = next;
     await this.readLists();
+    this.basic.clear();
+    for (const f of this.basicFiles()) await this.readBasic(f);
     await this.sync();
   }
 
@@ -171,6 +200,7 @@ export class LanguageCards {
     const prop = this.plugin.noteCardSettings().property;
     const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
     if (this.isList(f) || this.lists.has(f.path)) { await this.readList(f); this.settleSoon(); return; }
+    if (this.isBasic(f) || this.basic.has(f.path)) { await this.readBasic(f); this.settleSoon(); return; }
     const is = String(fm?.[prop] ?? '').trim().toLowerCase() === 'vocab';
     if (!is) { if (this.concepts.delete(f.path)) this.settleSoon(); return; }
     const r = parseConcept(f.path, await this.app.vault.cachedRead(f), fm, this.settings, prop);
@@ -208,11 +238,13 @@ export class LanguageCards {
     if (c) { this.concepts.delete(oldPath); this.concepts.set(newPath, { ...c, concept: { ...c.concept, path: newPath } }); }
     const l = this.lists.get(oldPath);
     if (l) { this.lists.delete(oldPath); this.lists.set(newPath, l); }
+    const b = this.basic.get(oldPath);
+    if (b) { this.basic.delete(oldPath); this.basic.set(newPath, b); }
     const id = this.state().paths[oldPath];
     if (id && this.plugin.engine && !this.plugin.engine.readOnly) await this.plugin.engine.logOther([{ type: 'concept.moved', unit: { kind: 'concept', id }, data: { from: oldPath, to: newPath, how: 'rename' } }]);
   }
 
-  deleted(path: string): void { this.concepts.delete(path); if (this.lists.delete(path)) this.source = undefined; }
+  deleted(path: string): void { if (this.basic.delete(path)) this.settleSoon(); this.concepts.delete(path); if (this.lists.delete(path)) this.source = undefined; }
 
   /**
    * Log `concept.seen` for new notes, `concept.moved` for notes moved outside Obsidian, `concept.merged` to repair a

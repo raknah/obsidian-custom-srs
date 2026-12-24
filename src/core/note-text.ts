@@ -235,6 +235,26 @@ export function addSentence(text: string, lang: Pick<Language, 'code' | 'name'>,
   return lines.join('\n');
 }
 
+/**
+ * Write each sentence's English on a line indented under it, where `english` knows it and none is there yet. Only
+ * adds lines: everything already in the note stays as it is.
+ */
+export function addEnglish(text: string, lang: Pick<Language, 'code' | 'name'>, english: (sentence: string) => { text: string; machine: boolean } | null): { text: string; added: number } {
+  const lines = text.split('\n');
+  const sec = findSection(lines, named(lang.code, lang.name));
+  if (!sec) return { text, added: 0 };
+  let added = 0;
+  for (let i = sec.end - 1; i > sec.start; i--) {
+    const m = /^(?:[-*+]|\d+[.)])\s+(.*\S)\s*$/.exec(lines[i]);
+    if (!m || /^(?:\t| {2,})(?:[-*+]|\d+[.)])\s/.test(lines[i + 1] ?? '')) continue;
+    const e = english(m[1]);
+    if (!e?.text.trim()) continue;
+    lines.splice(i + 1, 0, `    - ${inert(oneLine(e.text))}${e.machine ? ' *machine*' : ''}`);
+    added++;
+  }
+  return { text: added ? lines.join('\n') : text, added };
+}
+
 // ---- sentence notes -------------------------------------------------------------------
 
 export const SENTENCE_TAG = '#sentence';

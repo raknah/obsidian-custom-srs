@@ -573,6 +573,11 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 
 .csrs-sentences { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; width: 100%; }
 .csrs-sentences p { margin: 0; font-family: var(--font-text-theme, var(--font-text)), Georgia, serif; font-size: 1.25em; line-height: 1.5; text-wrap: balance; }
+.csrs-sentences p.csrs-sentence-en, .csrs-gap-en { margin: 0; font-size: 0.95em; line-height: 1.45; color: var(--text-muted); text-wrap: balance; }
+.csrs-sentences p.csrs-sentence-en { margin: -4px 0 4px; }
+.csrs-gap-en { max-width: 44ch; }
+.csrs-basic-list ul { columns: 14em; column-gap: 2em; padding-inline-start: 1.2em; }
+.csrs-basic-list li { break-inside: avoid; }
 .csrs-mark { text-decoration: underline; text-decoration-color: var(--interactive-accent); text-decoration-thickness: 2px; text-underline-offset: 5px; }
 .csrs-memory, .csrs-english, .csrs-notes, .csrs-opinion { width: 100%; text-align: left; }
 .csrs-memory p, .csrs-english p, .csrs-opinion p { margin: 0; line-height: 1.5; }
@@ -798,10 +803,10 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .csrs-vtop > span:first-child { flex: 1 1 auto; }
 .csrs-vtools { display: inline-flex; align-items: center; gap: 8px; flex: none; }
 .csrs-vtools .csrs-state { width: auto; }
-.csrs-vcard .csrs-vtools button.csrs-vflag:not(.mod-cta, .csrs-rate) { min-height: 0; width: 32px; height: 32px; margin: -4px -8px -4px 0; padding: 0; background: transparent; }
-.csrs-vcard .csrs-vtools button.csrs-vflag:not(.mod-cta, .csrs-rate):hover { background: var(--csrs-fill2); }
-.csrs-vflag { padding: 2px; height: auto; background: none; box-shadow: none; color: var(--text-muted); }
-.csrs-vflag svg { width: 16px; height: 16px; }
+.csrs-vcard .csrs-vtools button.csrs-vbasic:not(.mod-cta, .csrs-rate), .csrs-vcard .csrs-vtools button.csrs-vflag:not(.mod-cta, .csrs-rate) { min-height: 0; width: 32px; height: 32px; margin: -4px -8px -4px 0; padding: 0; background: transparent; }
+.csrs-vcard .csrs-vtools button.csrs-vbasic:not(.mod-cta, .csrs-rate):hover, .csrs-vcard .csrs-vtools button.csrs-vflag:not(.mod-cta, .csrs-rate):hover { background: var(--csrs-fill2); }
+.csrs-vbasic, .csrs-vflag { padding: 2px; height: auto; background: none; box-shadow: none; color: var(--text-muted); }
+.csrs-vbasic svg, .csrs-vflag svg { width: 16px; height: 16px; }
 
 /* The drill modal. */
 .csrs-drill-modal .csrs-num-input { width: 6em; }

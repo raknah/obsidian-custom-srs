@@ -67,6 +67,8 @@ export interface VocabSettings {
     wordModel: string };
   /** A template note for new vocabulary cards (Templater commands in it are run); empty = the built-in layout. */
   template: string;
+  /** A fill-in-the-blank front also shows the sentence's English, so that one word fits. */
+  gapEnglish: boolean;
   /** Which new words Learn offers, per language code: absent = the DEFAULT sets (wordSetsOf). */
   sets?: Record<string, WordSet[]>;
   /** The base language studied from within. It is never in `languages`; off = nothing changes. */
@@ -127,9 +129,13 @@ export const DEFAULT_VOCAB: Readonly<VocabSettings> = Object.freeze({
   unknownWords: 'mark',
   llm: { endpoint: 'http://127.0.0.1:1234', model: '', translateModel: '', wordModel: '' },
   template: '',
+  gapEnglish: true,
   deeplStopAt: 0.95,
   study: DEFAULT_STUDY,
 });
+
+/** `machine`: translated by a model, not by a person (the line ends *machine*). */
+export interface SentenceEnglish { text: string; machine: boolean }
 
 export interface LanguageSection {
   /** IPA between slashes or square brackets at the start of the section's first line, without them. */
@@ -138,6 +144,8 @@ export interface LanguageSection {
   audio: string[];
   /** List items of the section: sentences in this language. */
   sentences: string[];
+  /** The English of each sentence, from the line indented under it; null where none is written. */
+  english?: (SentenceEnglish | null)[];
   /** Everything else in the section, shown on the back. */
   notes: string;
   /** 1-based line of the section heading. */
@@ -189,6 +197,8 @@ export interface PlannedCard {
   front: Front;
   /** For a gap front: the sentence with the word replaced by […]. */
   gap?: string;
+  /** For a gap front: that sentence's English, if written. */
+  english?: string;
   /** For a cue front (the base language): your own description if there is one, else the meaning. */
   cue?: string;
 }
@@ -330,16 +340,23 @@ export function parseConcept(path: string, text: string, fm: Record<string, unkn
     const firstLine = first >= 0 && !LIST_RE.test(b[first]) && /^(?:\/[^/]+\/|\[(?!\[)[^\]]+\]|!\[)/.test(b[first].trim()) ? b[first].trim() : '';
     const ipaM = /^(?:\/([^/]+)\/|\[(?!\[)([^\]]+)\])/.exec(firstLine);
     const sentences: string[] = [];
+    const english: (SentenceEnglish | null)[] = [];
     const notes: string[] = [];
     b.forEach((x, i) => {
       const li = LIST_RE.exec(x);
-      if (li) sentences.push(li[1]);
+      // Indented under a sentence: its English, not a sentence of this language.
+      if (li && /^(?:\t| {2,})/.test(x) && sentences.length) {
+        const machine = /\s*\*machine\*$/.test(li[1]);
+        english[english.length - 1] ??= { text: li[1].replace(/\s*\*machine\*$/, '').trim(), machine };
+      } else if (li) { sentences.push(li[1]); english.push(null); }
       else if (i !== first || !firstLine) notes.push(x);
     });
     sections[l.code] = {
       ipa: ipaM ? (ipaM[1] ?? ipaM[2]).trim() : null,
       audio: mediaIn(firstLine).filter((m) => AUDIO_EXT.test(m)),
       sentences,
+      // Only where one is written: a section without any reads as it always did.
+      ...(english.some(Boolean) ? { english } : {}),
       notes: notes.join('\n').trim(),
       line: heads[k].line + 1,
     };
@@ -368,12 +385,12 @@ export function parseConcept(path: string, text: string, fm: Record<string, unkn
     if (!hw) continue;
     const sec = sections[l.code];
     if (s.directions.say) {
-      let gap: string | null = null;
+      let gap: string | null = null, english: string | undefined;
       if (concept.isFunction || !pictures.length) {
-        for (const sent of sec?.sentences ?? []) { gap = gapSentence(sent, hw, forms[l.code] ?? [], l.code); if (gap) break; }
+        for (const [i, sent] of (sec?.sentences ?? []).entries()) { gap = gapSentence(sent, hw, forms[l.code] ?? [], l.code); if (gap) { english = sec!.english?.[i]?.text; break; } }
       }
       if (!concept.isFunction && pictures.length) out.cards.push({ lang: l.code, direction: 'say', front: 'picture' });
-      else if (gap) out.cards.push({ lang: l.code, direction: 'say', front: 'gap', gap });
+      else if (gap) out.cards.push({ lang: l.code, direction: 'say', front: 'gap', gap, ...(english ? { english } : {}) });
       else out.missing.push({ lang: l.code, direction: 'say', reason: concept.isFunction
         ? 'a function word needs a sentence containing it'
         : sec?.sentences.length ? 'no picture, and no sentence contains the word as written (add a picture or the inflected form)' : 'no picture and no sentence' });
@@ -430,6 +447,14 @@ function readOwn(b: string[], word: string, code: string, set: string): { own: O
     return [i < 0 ? { word: li[1].trim(), note: '' } : { word: li[1].slice(0, i).trim(), note: li[1].slice(i + 1).trim() }];
   }).filter((x) => x.word);
   return { own: { code, meaning: notes.join('\n').trim(), meant: part.meant.join('\n').trim(), near, set, sentences }, ipa, audio };
+}
+
+/** The base-language section without the lines that only repeat a translation shown under its sentence. */
+export function glossWithout(base: string, shown: readonly string[]): string {
+  const bare = (x: string) => x.replace(/^\s*\*|\*\s*$/g, '').trim();
+  const out = new Set(shown.map(bare));
+  if (!out.size) return base;
+  return base.split('\n').filter((l) => !l.trim() || !out.has(bare(l))).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /** A meaning often says its own word ("Spike sorting is ..."): on the front of a card every place of it is a gap. */

@@ -8,6 +8,7 @@ import { addPictures } from '../core/note-text.ts';
 import { plainEnglish } from '../core/new-word.ts';
 import { languageForecast } from '../core/language.ts';
 import { ownPage } from './page-own.ts';
+import { BasicWordsModal } from './vocab-modals.ts';
 import { inWordSet, wordSetsOf, type Language, type VocabSettings, type WordSet } from '../core/vocab.ts';
 
 /** The language shown: the one you last chose while it is being learnt, otherwise the first. */
@@ -69,6 +70,9 @@ export function languagesPage(v: SrsView, el: HTMLElement): void {
   row(words, { title: 'Words', sub: `${num(x.met)} of ${num(x.met + x.unmet)} met`, lead: 'image', on: () => v.push('words') });
   if (next.length) tiles(v, words, l, next.map((k) => k.concept));
   if (n) row(words, { title: 'New word', sub: 'One you came across', lead: 'plus', end: 'act', on: () => p.newWord() });
+  // Words, not spellings: δεν and δε are one.
+  const basic = lc.known().filter((k) => k.basic?.includes(l.code)).length;
+  if (lc.basicWords()[l.code]?.size) row(words, { title: 'Basic words', sub: 'A reference list, not cards', trail: basic ? String(basic) : '', lead: 'list', end: 'act', on: () => new BasicWordsModal(v.app, p).open() });
 
   if (x.met || saved) {
     const s = group(el);

@@ -328,7 +328,8 @@ export interface LanguageToday {
   next: Record<string, { concept: string; path: string; word?: string }[]>;
 }
 
-export interface KnownConcept { id: string; concept: Concept; cards: PlannedCard[] }
+/** `basic`: languages whose word here is in your basic words list, so it has no headword and no cards in them. */
+export interface KnownConcept { id: string; concept: Concept; cards: PlannedCard[]; basic?: string[] }
 
 /** Schedules kept between calls, by card; an entry is reused only while its start, reviews and settings are unchanged. */
 export type ScheduleMemo = Map<string, { key: string; s: CardSchedule }>;
@@ -520,9 +521,9 @@ export function languageForecast(st: LanguageState, known: readonly KnownConcept
 
 const fold = (w: string, code: string) => { try { return w.normalize('NFC').toLocaleLowerCase(code); } catch { return w.normalize('NFC').toLowerCase(); } };
 
-/** Every word form you have met in a language: the words of met headwords, their listed forms, and saved sentences. */
-export function exposedForms(st: LanguageState, known: readonly KnownConcept[], code: string): Set<string> {
-  const out = new Set<string>();
+/** Every word form you have met in a language: the words of met headwords, their listed forms, saved sentences, and `also`. */
+export function exposedForms(st: LanguageState, known: readonly KnownConcept[], code: string, also: Iterable<string> = []): Set<string> {
+  const out = new Set<string>(also);
   for (const k of known) {
     if (!st.exposed[k.id]?.[code]) continue;
     for (const h of k.concept.headwords[code] ?? []) for (const w of words(h, code)) out.add(fold(w.word, code));
@@ -555,7 +556,7 @@ export interface BrowseCard { card: string; direction: string; due: string; revi
 export interface BrowseWord {
   id: string | null; path: string; english: string; pos: string | null; isFunction: boolean;
   headwords: Record<string, string>; pictures: number; sounds: number; memory: boolean;
-  langs: { code: string; met: string | null; ipa: string | null; audio: number; sentences: number; cards: BrowseCard[]; missing: string[] }[];
+  langs: { code: string; met: string | null; ipa: string | null; audio: number; sentences: number; cards: BrowseCard[]; missing: string[]; basic?: boolean }[];
 }
 export interface BrowseSentence { card: string; lang: string; text: string; source: string; saved: string; due: string; reviews: number; lapses: number; state: CardState }
 
@@ -579,7 +580,8 @@ export function browseLanguage(st: LanguageState, known: readonly (KnownConcept 
           return { card: id, direction: p.direction, due: sc.due, reviews: sc.reviews, lapses: sc.lapses, last: sc.last, state: sc.state };
         }) : [];
         return { code, met, ipa: sec?.ipa ?? null, audio: sec?.audio.length ?? 0, sentences: sec?.sentences.length ?? 0, cards,
-          missing: (k.missing ?? []).filter((m) => m.lang === code).map((m) => `${m.direction}: ${m.reason}`) };
+          missing: (k.missing ?? []).filter((m) => m.lang === code).map((m) => `${m.direction}: ${m.reason}`),
+          ...(k.basic?.includes(code) ? { basic: true } : {}) };
       }),
     };
   }).sort((a, b) => (a.english.toLowerCase() < b.english.toLowerCase() ? -1 : 1));

@@ -209,7 +209,7 @@ export function parseNote(path: string, text: string, fm: Frontmatter, s: NoteCa
   // Note templates, switched on by the frontmatter property.
   if (mode === 'headings') headingCards(path, lines, fm, otherTags([]), add);
   else if (mode === 'table') tableCardsOf(path, lines, fm, otherTags([]), add, problems);
-  else if (mode && mode !== 'none' && mode !== 'vocab' && mode !== 'word-list') problems.push({ path, line: 1, reason: `${s.property}: ${mode} is not a template (headings, table or vocab)` });
+  else if (mode && mode !== 'none' && mode !== 'vocab' && mode !== 'word-list' && mode !== 'basic-words') problems.push({ path, line: 1, reason: `${s.property}: ${mode} is not a template (headings, table or vocab)` });
   return { cards, problems };
 }
 

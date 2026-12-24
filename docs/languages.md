@@ -8,12 +8,13 @@
 - [The word note](#the-word-note)
 - [Import a list](#import-a-list)
 - [Which words come next](#which-words-come-next)
+- [Basic words](#basic-words)
 - [Sentences](#sentences)
 - [More words in English](#more-words-in-english)
 
 ## How a word is learnt
 
-The front shows pictures and no English. The back shows the word, its sound, IPA and a sentence. Press **E** if you need the English.
+The front shows pictures and no English. The back shows the word, its sound, IPA and a sentence. Press **E** if you need the English: the word's, and each sentence's.
 
 ![Front: two photographs of a hedgehog. Back: the Greek word, IPA and part of speech](../images/word.jpg)
 
@@ -70,12 +71,29 @@ apple
 
 - **Properties**: `cards: vocab`, `pos`, and one headword for each language code, with its article.
 - **Top**: pictures. Several make a collage, shuffled each time.
-- **A section per language**: IPA and a recording on the first line, then sentences as a list.
+- **A section per language**: IPA and a recording on the first line, then sentences as a list. A sentence's English goes on a line indented under it; one ending `*machine*` was translated by a model. A sentence with none is translated when you press **E**.
 - **Memory**: optional, a moment of your own with the thing.
 
 Optional properties: `el-forms: [μήλα]` lists other forms used in the sentences, and `el-rank: 120` sets the order of new words. A headword that contains a comma must be a list: `el: ["ο, η, το"]`.
 
 For words like *and* or *the*, write `pos: function`. They are learnt from sentences, not pictures.
+
+## Basic words
+
+Little words such as *and*, *not* or *I* are better looked up than drilled. Put them in one note and they make no cards:
+
+```markdown
+---
+cards: basic-words
+---
+## Greek
+- και — and
+- δεν, δε — not
+```
+
+A heading per language, a line per word. A listed word leaves Learn and the counts in that language only; its note and history stay, and deleting the line brings its cards back. Open the list from *Basic words* on the Languages page, with **B** on a word card, or with the command *Languages: basic words list*.
+
+A fill-in-the-blank card also shows the sentence's English under the blank, so that only one word fits. *Settings > Languages > English under a blank* turns this off.
 
 ## Import a list
 

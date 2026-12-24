@@ -3,7 +3,7 @@
  * (new-word-modal.ts), and so have pictures, sound and IPA (media-sheet.ts).
  * Each writes only when you press the button that says what it will write.
  */
-import { Modal, Notice, Setting, TFile, normalizePath, type App } from 'obsidian';
+import { Component, MarkdownRenderer, Modal, Notice, Setting, TFile, getFrontMatterInfo, normalizePath, type App } from 'obsidian';
 import type CanvasSrsPlugin from './main.ts';
 import { conceptNote, setPronunciation } from '../core/note-text.ts';
 import { guessColumns, planImport, readJson, readTable, type ColumnMap, type Field, type Table } from '../core/importers.ts';
@@ -11,6 +11,31 @@ import type { Concept, Language } from '../core/vocab.ts';
 import { obsidianHttp } from './language.ts';
 import { translateMany } from '../core/sentences.ts';
 import { plainEnglish } from '../core/new-word.ts';
+
+// ---- basic words -------------------------------------------------------------------------------------
+
+/** Your reference list of basic words, over whatever you are doing. The note is the list: edit it there. */
+export class BasicWordsModal extends Modal {
+  private readonly plugin: CanvasSrsPlugin;
+  private readonly rendered = new Component();
+  constructor(app: App, plugin: CanvasSrsPlugin) { super(app); this.plugin = plugin; }
+
+  async onOpen(): Promise<void> {
+    this.titleEl.setText('Basic words');
+    this.modalEl.addClass('csrs-basic-modal');
+    this.rendered.load();
+    const paths = this.plugin.languages?.basicPaths() ?? [];
+    if (!paths.length) { this.contentEl.createEl('p', { text: 'No list yet. A note with cards: basic-words in its frontmatter, a heading per language and a line per word, is one.' }); return; }
+    for (const path of paths) {
+      const f = this.app.vault.getAbstractFileByPath(path);
+      if (!(f instanceof TFile)) continue;
+      const text = await this.app.vault.cachedRead(f);
+      await MarkdownRenderer.render(this.app, text.slice(getFrontMatterInfo(text).contentStart), this.contentEl.createDiv({ cls: 'csrs-basic-list' }), path, this.rendered);
+      new Setting(this.contentEl).addButton((b) => b.setButtonText('Edit the list').onClick(() => { this.close(); void this.plugin.openNoteAt(path, 1); }));
+    }
+  }
+  onClose(): void { this.rendered.unload(); this.contentEl.empty(); }
+}
 
 // ---- import ------------------------------------------------------------------------------------------
 

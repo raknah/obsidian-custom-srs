@@ -4,7 +4,7 @@
  *, drawn with Obsidian's theme variables so it follows your theme.
  *
  * Keys: Space shows, then rates Good; 1 to 4 rate; R plays again; E shows English; P adds pictures, sound and IPA;
- * Z undoes; Esc closes.
+ * B opens the basic words list; Z undoes; Esc closes.
  * English is never on screen unless you ask for it, and every reveal is logged.
  */
 import { ItemView, Notice, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
@@ -14,7 +14,8 @@ import { checkSentence, exposedForms, pickPictures, previewRatings, recallOf, sc
 import { lookupWord } from '../core/media.ts';
 import { chat, opinionPrompt, parseSentences, sentencePrompt, translate } from '../core/sentences.ts';
 import { setMemory } from '../core/note-text.ts';
-import type { Concept, Language } from '../core/vocab.ts';
+import { glossWithout, type Concept, type Language } from '../core/vocab.ts';
+import { BasicWordsModal } from './vocab-modals.ts';
 import { obsidianHttp } from './language.ts';
 import { OwnCards } from './own-cards.ts';
 import { gapLabel } from '../core/steps.ts';
@@ -54,6 +55,8 @@ export class VocabView extends ItemView {
   private english = false;
   private audio: HTMLAudioElement | null = null;
   private lastAudio: (() => void) | null = null;
+  /** Translations asked for this session, by language and sentence: a redraw does not ask again. */
+  private translated = new Map<string, string>();
   /** Pictures picked for what is on screen: shuffled once per showing, kept while the card redraws (E, Show). */
   private picks = new Map<string, string[]>();
   private readonly own: OwnCards;
@@ -208,11 +211,21 @@ export class VocabView extends ItemView {
     const tools = createSpan({ cls: 'csrs-vtools' });
     top.appendChild(tools);
     tools.createSpan({ cls: `csrs-state is-${q.bucket}`, text: BUCKET_WORD[q.bucket] });
+    this.basicButton(tools);
     const flag = this.lc.flagOf(q.card);
     const b = tools.createEl('button', { cls: `csrs-vflag clickable-icon${flag ? ` has-flag csrs-flag-${flag}` : ''}`, attr: { 'aria-label': flag ? `Flag: ${this.plugin.flagName(flag)} (Cmd+1 to 7)` : 'Flag (Cmd+1 to 7)' } });
     setIcon(b, 'flag');
     b.onclick = (e) => this.plugin.flagMenu(e, flag, (c) => void this.flag(q, c));
   }
+
+  /** Your reference list, one press from any word card, without leaving it. */
+  private basicButton(tools: HTMLElement): void {
+    if (!this.lc.basicPaths().length) return;
+    const b = tools.createEl('button', { cls: 'csrs-vbasic clickable-icon', attr: { 'aria-label': 'Basic words (B)' } });
+    setIcon(b, 'list');
+    b.onclick = () => this.showBasic();
+  }
+  private showBasic(): void { new BasicWordsModal(this.app, this.plugin).open(); }
 
   private async flag(q: QueueCard, color: string | null): Promise<void> {
     try { await this.lc.setFlag(q.card, color); } catch (e) { new Notice(`Not saved: ${(e as Error).message}`); }
@@ -283,15 +296,39 @@ export class VocabView extends ItemView {
     if (!ss.length) return;
     const box = el.createDiv({ cls: 'csrs-sentences', attr: { lang: lang.code, dir: lang.dir } });
     const target = lookupWord(c.headwords[lang.code]?.[0] ?? '').normalize('NFC').toLocaleLowerCase(lang.code);
-    for (const s of ss.slice(0, 3)) {
+    for (const [i, s] of ss.slice(0, 3).entries()) {
       const p = box.createEl('p');
       const idx = target ? s.normalize('NFC').toLocaleLowerCase(lang.code).indexOf(target) : -1;
-      if (idx < 0) { p.setText(s); continue; }
-      const n = s.normalize('NFC');
-      p.appendText(n.slice(0, idx));
-      p.createSpan({ cls: 'csrs-mark', text: n.slice(idx, idx + target.length) });
-      p.appendText(n.slice(idx + target.length));
+      if (idx < 0) p.setText(s);
+      else {
+        const n = s.normalize('NFC');
+        p.appendText(n.slice(0, idx));
+        p.createSpan({ cls: 'csrs-mark', text: n.slice(idx, idx + target.length) });
+        p.appendText(n.slice(idx + target.length));
+      }
+      if (this.english) this.sentenceEnglish(box, c, lang, s, i);
     }
+  }
+
+  /** Under its sentence, once you ask: the English written in the note, or else a translation asked for now. */
+  private sentenceEnglish(box: HTMLElement, c: Concept, lang: Language, text: string, i: number): void {
+    const line = box.createEl('p', { cls: 'csrs-sentence-en', attr: { lang: this.lc.settings.base.code, dir: 'ltr' } });
+    const written = c.sections[lang.code]?.english?.[i];
+    if (written) { line.setText(written.machine ? `${written.text}  (machine)` : written.text); return; }
+    const key = `${lang.code}|${text}`, had = this.translated.get(key);
+    if (had) { line.setText(had); return; }
+    line.setText('…');
+    void translate(obsidianHttp, { deeplKey: this.lc.deeplKey, stopAt: this.lc.settings.deeplStopAt, llm: this.llm(true) }, text, lang, this.lc.settings.base).then((t) => {
+      const shown = `${t.text}  (${t.service === 'deepl' ? 'DeepL' : 'machine'})`;
+      this.translated.set(key, shown);
+      line.setText(shown);
+    }, (e: Error) => line.setText(`(no translation: ${e.message})`));
+  }
+
+  /** The base-language section, without what now stands under the sentences. */
+  private glossOf(c: Concept): string | null {
+    const shown = Object.values(c.sections).flatMap((sec) => (sec.english ?? []).flatMap((e) => (e ? [e.text] : [])));
+    return glossWithout(c.base, shown) || null;
   }
 
   /**
@@ -392,7 +429,11 @@ export class VocabView extends ItemView {
     }
     if (!this.revealed) {
       if (q.plan.front === 'picture') { this.collage(body, c); this.thingSound(body, c); }
-      else if (q.plan.front === 'gap') this.gap(body, q.plan.gap ?? '', lang);
+      else if (q.plan.front === 'gap') {
+        this.gap(body, q.plan.gap ?? '', lang);
+        // Without it too many words fit the blank.
+        if (this.lc.settings.gapEnglish && q.plan.english) body.createDiv({ cls: 'csrs-gap-en', text: q.plan.english });
+      }
       else if (q.plan.front === 'audio') {
         const fn = this.play(c.sections[q.lang]?.audio ?? [], c.path);
         this.lastAudio = fn;
@@ -417,7 +458,7 @@ export class VocabView extends ItemView {
     const notes = c.sections[q.lang]?.notes;
     if (notes) body.createDiv({ cls: 'csrs-notes', text: notes });
     this.memory(body, c, q.concept ?? null);
-    this.englishButton(body, () => c.base || null, () => void this.lc.english(q.card, q.lang, 'review'));
+    this.englishButton(body, () => this.glossOf(c), () => void this.lc.english(q.card, q.lang, 'review'));
     this.ratings(card, q);
     this.hint(card, [['Space', 'good'], ['R', 'replay'], ['P', 'pictures'], ['Z', 'undo']]);
   }
@@ -599,7 +640,9 @@ export class VocabView extends ItemView {
     {
       const card = this.card(el, this.endonym(lang), `${this.queue.length - this.i} left`, lang);
       this.sessionStrip(card);
-      card.querySelector('.csrs-vtop')!.createSpan({ cls: 'csrs-vtools' }).createSpan({ cls: 'csrs-state is-new', text: 'New word' });
+      const tools = card.querySelector<HTMLElement>('.csrs-vtop')!.createSpan({ cls: 'csrs-vtools' });
+      tools.createSpan({ cls: 'csrs-state is-new', text: 'New word' });
+      this.basicButton(tools);
       const body = card.createDiv({ cls: 'csrs-vbody' });
       this.collage(body, c);
       body.querySelector('.csrs-collage')?.addClass('is-back');
@@ -611,7 +654,7 @@ export class VocabView extends ItemView {
       const notes = c.sections[m.lang]?.notes;
       if (notes) body.createDiv({ cls: 'csrs-notes', text: notes });
       this.memory(body, c, m.concept);
-      this.englishButton(body, () => c.base || null, () => void this.lc.english(null, m.lang, 'learn'));
+      this.englishButton(body, () => this.glossOf(c), () => void this.lc.english(null, m.lang, 'learn'));
       const foot = card.createDiv({ cls: 'csrs-vfoot' });
       if (c.pictures.length || c.isFunction) keyButton(foot, 'csrs-quiet', 'Pictures, sound, IPA', 'P', () => this.addMedia(c, m.lang));
       foot.createEl('button', { cls: 'csrs-quiet', text: 'Open note' }).onclick = () => void this.plugin.openNoteAt(c.path, 1);
@@ -655,7 +698,7 @@ export class VocabView extends ItemView {
       for (const l of this.lc.foreign) sel.createEl('option', { value: l.code, text: l.name }).selected = l.code === lang.code;
       sel.onchange = () => this.start('practice', sel.value);
     }
-    const known = exposedForms(this.lc.state(), this.lc.known(), lang.code);
+    const known = exposedForms(this.lc.state(), this.lc.known(), lang.code, this.lc.basicForms(lang.code));
     if (this.practiceTab === 'mine') { this.drawOwn(el, lang, known); return; }
     const s = this.sentences[0];
     const card = this.card(el, `${this.endonym(lang)}, practice`, s ? `${this.sentences.length} left` : '', lang);
@@ -770,6 +813,7 @@ export class VocabView extends ItemView {
     let used = true;
     if (k === 'escape') this.leaf.detach();
     else if (k === 'r') this.lastAudio?.();
+    else if (k === 'b') this.showBasic();
     else if (k === 'e' && !this.english) { (this.contentEl.querySelector('.csrs-english button') as HTMLButtonElement | null)?.click(); }
     else if (this.mode !== 'practice') {
       const q = this.queue[this.i];
