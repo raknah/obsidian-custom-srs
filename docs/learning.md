@@ -61,7 +61,9 @@ The plugin learns how long you take. Until you have done 20 reviews it assumes 5
 - **A real edit** restarts the memory of the cards you changed, and can bring the canvas back sooner.
 - **An edit made elsewhere**, on another device or by a script, is listed under *Check* on the Canvases page.
 - **An edit by an AI tool** can be told apart if the tool adds `"claude_write": {"id": "…", "at": "…"}` to the top level of the canvas file, with a new `id` each time. A signed-off canvas is then due at once, and the review opens on what changed.
-- **Renaming or moving** a canvas inside Obsidian keeps its history.
+- **Renaming or moving** a canvas keeps its history, inside Obsidian or outside it. If it was moved and edited at once outside Obsidian, or copied, *Vault check* on the Canvases page shows both and lets you link them.
+- **Splitting a canvas** keeps its date: when it newly shows or links to a canvas you have not signed off, only the new one starts unread.
+- **Deleting** a canvas takes it out of every count. Its history returns if you restore the file.
 
 ## Keys
 

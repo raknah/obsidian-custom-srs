@@ -57,8 +57,21 @@ export interface VocabSettings {
   mediaFolder: string;
   /** Saved sentences go to this note per language; {language} is the language's name in lower case, {name} as written (DEFAULT 'languages/{language}/{language}-sentences.md'). */
   sentenceNote: string;
+  /** Language code -> its sentence note, when you renamed or moved that note yourself. */
+  sentenceNotes?: Record<string, string>;
   /** Sentences asked for per practice round (DEFAULT 10). */
   sentencesPerRound: number;
+  /** Sentences of the course met a day, per language. DEFAULT 10. */
+  newSentences: number;
+  /** What each word means under a sentence of the course. DEFAULT on. */
+  wordByWord: boolean;
+  /** How each word sounds, in IPA, under a sentence of the course. DEFAULT on. */
+  wordSounds: boolean;
+  /** How often, and how fast, a sentence of the course is said each time it is heard; changed on the card. DEFAULT 1 and 1. */
+  voiceTimes: number;
+  voiceSpeed: number;
+  /** The course of a language, written as `sentenceNote` is (DEFAULT 'languages/{language}/{language}-course.json'). */
+  courseFile: string;
   /** A generated sentence with a word not yet met: 'mark' shows it marked (DEFAULT), 'drop' discards it. */
   unknownWords: 'mark' | 'drop';
   /** OpenAI-compatible local server (LM Studio's DEFAULT) and the models for sentences and for translation. */
@@ -126,6 +139,12 @@ export const DEFAULT_VOCAB: Readonly<VocabSettings> = Object.freeze({
   mediaFolder: 'languages/media',
   sentenceNote: 'languages/{language}/{language}-sentences.md',
   sentencesPerRound: 10,
+  newSentences: 10,
+  wordByWord: true,
+  wordSounds: true,
+  voiceTimes: 1,
+  voiceSpeed: 1,
+  courseFile: 'languages/{language}/{language}-course.json',
   unknownWords: 'mark',
   llm: { endpoint: 'http://127.0.0.1:1234', model: '', translateModel: '', wordModel: '' },
   template: '',
@@ -315,10 +334,11 @@ export function parseConcept(path: string, text: string, fm: Record<string, unkn
   const lines = visibleLines(text);
   const heads: { level: number; text: string; line: number }[] = [];
   lines.forEach((l, i) => { const m = HEADING_RE.exec(l.trim()); if (m) heads.push({ level: m[1].length, text: m[2], line: i }); });
-  const body = (k: number): string[] => {
+  /** The section under heading `k`; `from` the note as written, to keep what is hidden on cards (code, comments). */
+  const body = (k: number, from = lines): string[] => {
     const h = heads[k];
     const end = heads.slice(k + 1).find((x) => x.level <= h.level)?.line ?? lines.length;
-    return lines.slice(h.line + 1, end);
+    return from.slice(h.line + 1, end);
   };
   const top = lines.slice(0, heads[0]?.line ?? lines.length).join('\n');
   const pictures = mediaIn(top).filter((m) => IMAGE_EXT.test(m.split(/[?#]/)[0]) || /^https?:/i.test(m));
@@ -326,7 +346,8 @@ export function parseConcept(path: string, text: string, fm: Record<string, unkn
   const find = (pred: (t: string) => boolean) => heads.findIndex((h) => pred(h.text));
 
   const mk = find((t) => t.trim().toLowerCase() === s.memoryHeading.trim().toLowerCase());
-  const memory = mk >= 0 ? body(mk).join('\n').trim() : '';
+  // Whole, since you edit it in the memory box and the box writes back what it was given.
+  const memory = mk >= 0 ? body(mk, text.replace(/\r\n?/g, '\n').split('\n')).join('\n').trim() : '';
   const bk = find((t) => headingIs(t, s.base));
   let base = bk >= 0 ? body(bk).join('\n').trim() : '';
 
@@ -458,7 +479,7 @@ export function glossWithout(base: string, shown: readonly string[]): string {
 }
 
 /** A meaning often says its own word ("Spike sorting is ..."): on the front of a card every place of it is a gap. */
-export function hideWord(text: string, headwords: string[], code: string): string {
+function hideWord(text: string, headwords: string[], code: string): string {
   let t = text;
   for (let n = 0; n < 20; n++) { const g = gapOwn(t, headwords, [], code); if (!g) break; t = g.replace('[…]', '…'); }
   return t;
@@ -491,6 +512,7 @@ export interface VocabSummary {
   problems: { path: string; line: number; reason: string }[];
 }
 
+/** Counts for Settings > Languages, and the notes that cannot make a card yet. */
 export function summariseVocab(scans: ConceptScan[]): VocabSummary {
   const perLanguage: VocabSummary['perLanguage'] = {};
   const row = (code: string) => (perLanguage[code] ??= { concepts: 0, say: 0, hear: 0, read: 0, gaps: 0, missing: 0 });
@@ -525,6 +547,7 @@ export function wordSetsOf(s: Pick<VocabSettings, 'sets'>, code: string): WordSe
   ];
 }
 
+/** Whether a word belongs to a set for the language `code`. */
 export function inWordSet(c: Pick<Concept, 'path' | 'rank' | 'tags' | 'own'>, set: WordSet, code: string): boolean {
   const rank = c.rank?.[code] ?? 0;
   const v = (set.value ?? '').trim();

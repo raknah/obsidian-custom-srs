@@ -4,6 +4,7 @@
 
 - [What it writes](#what-it-writes)
 - [Sync](#sync)
+- [On a phone](#on-a-phone)
 - [Backups](#backups)
 - [What goes online](#what-goes-online)
 - [Uninstalling](#uninstalling)
@@ -27,6 +28,15 @@ Settings such as folders and your DeepL key are in the plugin's own `data.json`.
 Each device writes its own log, so two devices never edit the same file. The plugin reads them all and merges them. Your sync service must include hidden folders: iCloud and Git do. **Obsidian Sync does not sync hidden folders**; if you use it, choose a visible folder in *Settings > Storage*.
 
 If a log looks damaged or has not finished downloading, the plugin stops writing and says so.
+
+## On a phone
+
+You review as on the computer, by touch. The answers of each device reach the other as soon as your sync service has brought them, with no restart. *Last answer on …* at the bottom of Today says what has arrived.
+
+- **A card may come twice** if you answer on one device before the other has synced. Both answers are kept.
+- **While a computer has a history in the vault**, the phone writes only its own log and leaves decisions about new, moved or changed files to the computer.
+
+This has been tried in tests and at phone size, not on a real phone. Please [report what breaks](../../../issues).
 
 ## Backups
 

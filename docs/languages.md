@@ -10,6 +10,7 @@
 - [Which words come next](#which-words-come-next)
 - [Basic words](#basic-words)
 - [Sentences](#sentences)
+- [Sentences in order](#sentences-in-order)
 - [More words in English](#more-words-in-english)
 
 ## How a word is learnt
@@ -32,12 +33,18 @@ If you add a language later, the command *Add a language to your vocabulary note
 
 ## Add a word
 
-Press **New word** on the Languages page, or select a word in a note and right-click. Type it in any of your languages or in English, then press *Look up*. You get suggestions from several sources; correct them, tick pictures, and press *Create*. Nothing is written before that.
+Press the **Add a word** icon in the left ribbon, *New word* on the Languages page, or select a word in a note and run *Languages: add a word*.
 
-It works with no accounts at all. Two optional helpers do more of the typing:
+1. **Type the word** and press **Enter**. Words you already have show a tick while you type.
+2. **Look at what was found**: the word with its article, its English, an example, pictures. Correct anything. The round arrow by the example shows another one.
+3. **Cmd/Ctrl + Enter** adds it, and the window is ready for the next word. Nothing is written before that.
 
-- **DeepL** gives the word in your other languages. Add a key in *Settings > Languages*.
-- **A model on your own computer**, through [LM Studio](https://lmstudio.ai) or any OpenAI-compatible server, names the note and suggests picture searches.
+A word you already have shows its note as it is, and you can add an example or a picture to it. *Also in …* looks up the same thing in another of your languages.
+
+The words come from Wiktionary, the examples from Tatoeba. It works with no accounts at all. Two optional helpers:
+
+- **DeepL** translates. Add a key in *Settings > Languages*.
+- **A model on your own computer**, through [LM Studio](https://lmstudio.ai) or any OpenAI-compatible server, suggests picture searches and names words Wiktionary lacks.
 
 Press **P** on a word card to add pictures, a recording and IPA later. Files are saved in your vault with their credits.
 
@@ -110,6 +117,44 @@ The Words page decides where new words come from: *My own words* first, then the
 ## Sentences
 
 With a local model running, *Sentences* builds practice sentences from words you have met. Practice schedules nothing. Save a sentence and it becomes a card.
+
+## Sentences in order
+
+With a **course file**, *Sentences* gives you sentences in an order where each adds one new word or one new structure. [greek-course.json](../courses/greek-course.json) holds 150 for Greek. To use it, add Greek (`el`) as a language and save the file in your vault as `languages/greek/greek-course.json`.
+
+Press *Start* on the Sentences page, or use the command *Languages: sentence session*.
+
+- **A new sentence** shows its English, and the sentence with the sound and meaning of each word under it. Repeat it aloud. You can also write or dictate it. **Enter** goes on.
+- **A returning one** shows only the English. Say it first. **Enter** shows the sentence and puts dots under what you wrote differently. **Enter** again means you knew it; **Shift + Enter** asks it again soon.
+- **Cmd/Ctrl + Z** takes back the last step while the box is empty. **Esc** closes.
+
+What you write is compared, not graded, and not saved. How many new sentences you get a day is set on the Sentences page; they share the daily minutes of your words. *Word by word* and *Pronunciation* there turn off the lines under each word.
+
+Good to know about the Greek file:
+
+- **No native speaker has checked it.** The sentences were written by people on [Tatoeba](https://tatoeba.org). Their order, meanings and pronunciation were made with a language model and simple rules.
+- **Correct what looks wrong** in the file. The sentence keeps its history.
+- **It has no sound.** Give a sentence `"audio": "name.mp3"`, with the file anywhere in your vault, and it is spoken. *Times* and *Speed* on the card then set how often and how fast; **Cmd/Ctrl + ↑ ↓** changes the speed, with **Shift** the times.
+
+For another language, write a file of the same shape:
+
+```json
+{
+  "lang": "de",
+  "marks": true,
+  "items": [
+    {
+      "id": "1",
+      "text": "Ich habe Durst.",
+      "english": "I'm thirsty.",
+      "adds": { "word": "Durst" },
+      "gloss": ["I", "have", "thirst"]
+    }
+  ]
+}
+```
+
+Each sentence needs an `id` of its own and either a `word` or a `structure` in `adds`. `gloss` and `ipa` are optional, with one entry for each word. `"marks": true` means that accents and umlauts count when your text is compared.
 
 ## More words in English
 

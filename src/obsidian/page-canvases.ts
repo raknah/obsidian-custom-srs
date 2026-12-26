@@ -10,7 +10,7 @@ import type { Lifecycle } from '../core/replay.ts';
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
 /** The page's title and the line under it: the plan or what is ticked, then the curricula and subjects it takes in. */
-export function scopeWords(v: SrsView): { title: string; sub: string } {
+function scopeWords(v: SrsView): { title: string; sub: string } {
   const eng = v.plugin.engine!, plan = eng.activePlan(), sc = v.plugin.scope();
   const all = eng.subjectViews().filter((s) => s.total);
   const on = plan ? all.filter((s) => !plan.subjects.length || plan.subjects.includes(s.id)) : all.filter((s) => !sc.off.has(`s:${s.id}`));
@@ -107,8 +107,9 @@ export function canvasesPage(v: SrsView, el: HTMLElement): void {
     const r = row(tools, { title: 'Continue drill', sub: d.label, trail: `${d.cids.length} left`, lead: 'zap', end: 'out', on: () => p.startDrill(d.cids, d.label, d.query) });
     rowAction(r, 'Discard this drill', 'x', () => p.discardDrill());
   } else row(tools, { title: 'New drill', lead: 'zap', on: () => v.openSheet('drill') });
-  const found = eng.vaultCheck().findings;
-  if (found.length) row(tools, { title: 'Vault check', sub: `${plural(found.length, 'thing')} to look at`, lead: 'triangle-alert', on: () => v.push('vault') });
+  const asked = p.languages?.check();
+  const found = eng.vaultCheck(p.scope().tags).findings.length + (asked ? asked.questions.length + (asked.unreadable.length ? 1 : 0) : 0);
+  if (found) row(tools, { title: 'Vault check', sub: `${plural(found, 'thing')} to look at`, lead: 'triangle-alert', on: () => v.push('vault') });
 }
 
 function nextDue(v: SrsView): string {
@@ -251,16 +252,57 @@ export function checkPage(v: SrsView, el: HTMLElement): void {
 }
 
 export function vaultPage(v: SrsView, el: HTMLElement): void {
-  const findings = v.plugin.engine!.vaultCheck().findings;
+  const p = v.plugin, eng = p.engine!;
+  const findings = eng.vaultCheck(p.scope().tags).findings;
   v.head(el, { title: 'Vault check', sub: 'Nothing here stops you learning.', back: 'Canvases' });
-  if (!findings.length) { el.createDiv({ cls: 'csrs-empty', text: 'Nothing to look at.' }); return; }
+  const asked = wordChecks(v, el);
+  if (!findings.length) { if (!asked) el.createDiv({ cls: 'csrs-empty', text: 'Nothing to look at.' }); return; }
   findings.forEach((f, k) => {
     const g = group(el);
     g.createDiv({ cls: 'csrs-r-box', text: f.message });
     const key = `finding ${k} ${f.kind}`, few = f.paths.length <= 4, open = few || v.openGroups.has(key);
     if (!few) row(g, { title: open ? 'Hide them' : `Show all ${f.paths.length}`, end: 'act', key, on: () => { if (open) v.openGroups.delete(key); else v.openGroups.add(key); v.render(); } });
-    if (open) for (const path of f.paths) row(g, { title: name(path), sub: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '', end: 'out', key: `${key} ${path}`, on: () => v.openPath(path) });
+    if (open) for (const path of f.paths) {
+      const gone = f.kind === 'history-missing';
+      const r = row(g, { title: name(path), sub: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '', ...(gone ? {} : { end: 'out' as const, on: () => v.openPath(path) }), key: `${key} ${path}` });
+      if (f.kind === 'move-ambiguous' && f.cid) rowAction(r, `Same canvas: move the history to ${name(path)}`, 'link', () => p.run(() => eng.adopt(f.cid!, path), 'History moved')).addClass('is-boxed');
+    }
+    if (f.kind === 'move-ambiguous') groupNote(g, 'It was moved and edited at once, or copied. Press the link if it is the same canvas: its sign-off and reviews move there.');
   });
+}
+
+/** Word notes only you can match with their history. Returns how many things it showed. */
+function wordChecks(v: SrsView, el: HTMLElement): number {
+  const p = v.plugin, lc = p.languages;
+  if (!lc) return 0;
+  const { questions, unreadable } = lc.check();
+  const folder = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+  for (const q of questions) {
+    const g = group(el), was = Object.values(q.was).map((w) => w[0]).join(', ');
+    if (q.kind === 'replaced') {
+      const at = q.paths[0], c = lc.conceptAt(at), now = c ? Object.values(c.concept.headwords).map((w) => w[0]).join(', ') : '';
+      g.createDiv({ cls: 'csrs-r-box', text: `This note was ${was} and now says ${now}. Is it the same word, corrected?` });
+      row(g, { title: name(at), sub: folder(at), end: 'out', on: () => v.openPath(at), key: `word ${q.id}` });
+      const b = g.createDiv({ cls: 'csrs-r-box' }).createDiv({ cls: 'csrs-pair' });
+      secondary(b, 'Same word', null, () => p.run(() => lc.answer(q, at), 'History kept'));
+      secondary(b, 'Different word', null, () => p.run(() => lc.answer(q, null), 'It starts as a new word'));
+      groupNote(g, `It stays out of Learn until you say. If it is a different word, the history of ${was} is kept and comes back with that word.`);
+    } else {
+      g.createDiv({ cls: 'csrs-r-box', text: `The note of ${was} is gone. Is it one of these now?` });
+      for (const path of q.paths) {
+        const r = row(g, { title: name(path), sub: folder(path), end: 'out', on: () => v.openPath(path), key: `word ${q.id} ${path}` });
+        rowAction(r, `Same word: move the history to ${name(path)}`, 'link', () => p.run(() => lc.answer(q, path), 'History moved')).addClass('is-boxed');
+      }
+      secondary(g.createDiv({ cls: 'csrs-r-box' }).createDiv({ cls: 'csrs-pair' }), 'None of these', null, () => p.run(() => lc.answer(q, null)));
+      groupNote(g, 'It was moved and edited at once. Press the link if it is the same word: its reviews move there.');
+    }
+  }
+  if (unreadable.length) {
+    const g = group(el);
+    g.createDiv({ cls: 'csrs-r-box', text: `${plural(unreadable.length, 'studied word note')} no longer ${unreadable.length === 1 ? 'reads as one' : 'read as such'}. Check the properties at the top. The history is kept.` });
+    for (const path of unreadable) row(g, { title: name(path), sub: folder(path), end: 'out', on: () => v.openPath(path), key: `unread ${path}` });
+  }
+  return questions.length + unreadable.length;
 }
 
 /** "today 14:02", "yesterday 09:10", "3 Dec": when it was written. */

@@ -8,26 +8,42 @@
  * Sign off (Enter) and Next, walking a group's unread canvases in order. Mode 'review' is Learn: New,
  * learning and due canvases; a canvas still in its learning steps comes back in the same session.
  */
-import { FileView, Scope, TFile, setIcon, type KeymapEventHandler, type WorkspaceLeaf } from 'obsidian';
+import { FileView, Scope, TFile, setIcon, type KeymapEventHandler, type WorkspaceLeaf, Platform } from 'obsidian';
 import type CanvasSrsPlugin from './main.ts';
 import { RATING_LABEL, days, minutes, name } from './ui.ts';
 import { gapLabel } from '../core/steps.ts';
 import { FLAGS } from '../core/replay.ts';
 
+/** On a phone you tap. Asked when the plugin loads: a device does not change. */
+const TAP = Platform.isMobile ? 'Tap' : 'Click';
+
 const STATE_WORD: Record<string, string> = { new: 'New', learning: 'Learning', relearning: 'Relearning', review: 'Due' };
+
+/** One rating made in this session, with what Undo needs to take it back. */
+interface Rated {
+  /** The log event of the rating. */
+  event: string;
+  rating: string; cid: string;
+  /** Where in the queue it was made: a canvas skipped since does not count as the one before. */
+  at: number;
+  /** The canvas was put back at the end of the queue. */
+  pushed: boolean;
+  missed: string[];
+}
 
 interface Sidedock { collapsed: boolean; collapse(): void; expand(): void }
 
+/** One run through a list of canvases: Learn, a drill, or a single review. */
 export class ReviewSession {
   readonly plugin: CanvasSrsPlugin;
   readonly cids: string[];
   readonly label: string;
   readonly mode: 'review' | 'learn';
   i = 0;
-  /** Learn mode: paths signed off in this session, in order (for Undo mark). */
+  /** Learn mode: canvases signed off in this session, by id, in order (for Undo mark; a rename does not lose them). */
   signed: string[] = [];
   revealed = false;
-  ratings: string[] = [];
+  private readonly rated: Rated[] = [];
   private shownAt = Date.now();
   private readonly started = Date.now();
   private leaf: WorkspaceLeaf | null = null;
@@ -50,8 +66,6 @@ export class ReviewSession {
   };
   /** Cards you marked missed on the canvas under review, by node id (step 13). */
   private missed = new Set<string>();
-  /** The misses marked with each rating of this session, so Undo brings them back with the canvas. */
-  private missedLog: string[][] = [];
   /** The tab this session opened, so End closes it and nothing else. */
   private ownLeaf = false;
 
@@ -61,10 +75,6 @@ export class ReviewSession {
    * Again until it is rated better.
    */
   readonly drill: boolean;
-  /** Canvases put back at the end of this session after a rating, for Undo. */
-  private pushedLog: boolean[] = [];
-  /** What each rating was logged as, for Undo. */
-  private kinds: ('review' | 'drill')[] = [];
 
   constructor(plugin: CanvasSrsPlugin, cids: string[], label: string, mode: 'review' | 'learn' = 'review', drill = false) {
     this.plugin = plugin;
@@ -73,6 +83,10 @@ export class ReviewSession {
     this.mode = mode;
     this.drill = drill;
   }
+
+  get ratings(): string[] { return this.rated.map((r) => r.rating); }
+  /** Whether undoing this rating is this session's to do, so that it goes back to the canvas as well. */
+  made(event: string | undefined): boolean { return !!event && this.rated.at(-1)?.event === event; }
 
   get done(): boolean { return this.i >= this.cids.length; }
   get currentPath(): string | null { return this.done ? null : this.plugin.engine?.pathOf(this.cids[this.i]) ?? null; }
@@ -87,6 +101,7 @@ export class ReviewSession {
   // ---- moving through the queue -----------------------------------------------------------------
 
   private async load(): Promise<void> {
+    if (this.ended) return; // Escape while a rating was being saved: open nothing more
     while (!this.done && !this.fileOf(this.currentPath)) this.i++;
     this.revealed = false;
     this.showChanges = false;
@@ -94,6 +109,7 @@ export class ReviewSession {
     if (!this.done) {
       if (!this.leafAlive()) { this.leaf = this.plugin.app.workspace.getLeaf('tab'); this.ownLeaf = true; }
       await this.leaf!.openFile(this.fileOf(this.currentPath)!, { active: true });
+      if (this.ended) return;
     }
     this.shownAt = Date.now();
     // Claude changed it since the sign-off: show what changed first.
@@ -175,16 +191,13 @@ export class ReviewSession {
         const asReview = !this.drill || eng.countsNow(path);
         if (asReview) await eng.rate(path, rating, ms, [...this.missed]);
         else await eng.drill(path, rating, ms, [...this.missed]);
-        this.kinds.push(asReview ? 'review' : 'drill');
         // Back at the end: a canvas still in its learning steps (due within the learn-ahead), or practice failed.
         const it = eng.schedule.items.get(eng.canvasOf(path)?.cid ?? '');
         const ahead = eng.settings.scheduler.learnAhead * 60_000;
         const learning = asReview && !!it?.due_at && (it.state === 'learning' || it.state === 'relearning') && Date.parse(it.due_at) <= Date.now() + ahead;
         const pushed = (learning || (!asReview && (rating === 'again' || rating === 'fail'))) && !this.cids.slice(this.i + 1).includes(cid);
         if (pushed) this.cids.push(cid);
-        this.pushedLog.push(pushed);
-        this.ratings.push(rating);
-        this.missedLog.push([...this.missed]);
+        this.rated.push({ event: eng.lastReview()?.event ?? '', rating, cid, at: this.i, pushed, missed: [...this.missed] });
         this.i++;
         await this.load();
       } finally { this.busy = false; }
@@ -200,7 +213,7 @@ export class ReviewSession {
       try {
         const r = await this.plugin.engine!.markReviewed(path);
         this.plugin.notice(['Signed off: a New card in Learn', ...r.warnings].join('\n'));
-        this.signed.push(path);
+        this.signed.push(this.cids[this.i]);
         this.i++;
         await this.load();
       } finally { this.busy = false; }
@@ -216,42 +229,44 @@ export class ReviewSession {
   undo(): void {
     if (this.mode === 'learn') { this.undoMark(); return; }
     if (this.busy) return;
+    const last = this.rated.at(-1);
+    // Only what was rated here: a stray Z must not take back a rating of another day.
+    if (!last) { this.plugin.notice('Nothing rated in this session yet.'); return; }
     this.busy = true;
     this.plugin.run(async () => {
       try {
-        const eng = this.plugin.engine!;
-        const u = await eng.undoLastReview();
-        if (!u) return;
-        const cid = u.path ? eng.canvasOf(u.path)?.cid : undefined;
-        if (cid && this.i > 0 && this.cids[this.i - 1] === cid) {
-          if (this.pushedLog.pop() && this.cids[this.cids.length - 1] === cid && this.cids.length - 1 > this.i - 1) this.cids.pop();
-          this.kinds.pop();
-          this.i--;
-          this.ratings.pop();
-          const missed = this.missedLog.pop() ?? [];
-          await this.load();
-          this.missed = new Set(missed);
+        const eng = this.plugin.engine!, path = eng.pathOf(last.cid);
+        const undo = eng.lastReview()?.event === last.event; // else it was undone from the panel or by command
+        if (undo) await eng.undoLastReview();
+        this.rated.pop();
+        const again = last.pushed ? this.cids.lastIndexOf(last.cid) : -1;
+        if (again > last.at) this.cids.splice(again, 1);
+        this.i = last.at;
+        await this.load();
+        if (this.cids[this.i] === last.cid) {
+          this.missed = new Set(last.missed);
           this.revealed = true;
           this.attach();
           this.render();
         }
-        this.plugin.notice(`Undone: rating of ${u.path ? name(u.path) : 'a canvas'}`);
+        this.plugin.notice(`${undo ? 'Undone' : 'Undone before'}: rating of ${path ? name(path) : 'a canvas'}`);
       } finally { this.busy = false; }
     });
   }
 
   /** Learn mode: un-sign the canvas just marked and go back to it. */
   private undoMark(): void {
-    const path = this.signed[this.signed.length - 1];
-    if (!path || this.busy) return;
+    const cid = this.signed[this.signed.length - 1];
+    if (!cid || this.busy) return;
     this.busy = true;
     this.plugin.run(async () => {
       try {
         const eng = this.plugin.engine!;
+        const path = eng.pathOf(cid);
+        if (!path) { this.signed.pop(); return; }
         await eng.unsign(path);
         this.signed.pop();
-        const cid = eng.canvasOf(path)?.cid;
-        const at = cid ? this.cids.lastIndexOf(cid, this.i - 1) : -1;
+        const at = this.cids.lastIndexOf(cid, this.i - 1);
         if (at >= 0) { this.i = at; await this.load(); }
         this.plugin.notice('Sign-off undone');
       } finally { this.busy = false; }
@@ -332,7 +347,7 @@ export class ReviewSession {
     const canvas = (this.leaf?.view as unknown as { canvas?: { nodes?: Map<string, { id?: string; nodeEl?: HTMLElement }> } } | undefined)?.canvas;
     const out: { el: HTMLElement; id: string }[] = [];
     if (!(canvas?.nodes instanceof Map)) return out;
-    for (const [key, n] of canvas.nodes) if (n?.nodeEl instanceof HTMLElement) out.push({ el: n.nodeEl, id: n.id ?? key });
+    for (const [key, n] of canvas.nodes) if (n?.nodeEl?.instanceOf(HTMLElement)) out.push({ el: n.nodeEl, id: n.id ?? key });
     return out;
   }
 
@@ -441,7 +456,7 @@ export class ReviewSession {
       b.createEl('kbd', { text: 'Enter' });
       b.onclick = () => this.markReviewed();
     } else if (!this.revealed) {
-      mid.createDiv({ cls: 'csrs-rbar-hint', text: this.plugin.data.recallView === 'off' ? 'Recall what this canvas holds, then rate it.' : 'Recall each card. Click a card to peek.' });
+      mid.createDiv({ cls: 'csrs-rbar-hint', text: this.plugin.data.recallView === 'off' ? 'Recall what this canvas holds, then rate it.' : `Recall each card. ${TAP} a card to peek.` });
       const show = mid.createEl('button', { cls: 'mod-cta csrs-rbar-show' });
       show.createSpan({ text: 'Show' });
       show.createEl('kbd', { text: 'Space' });
@@ -452,7 +467,7 @@ export class ReviewSession {
       const pre: Record<string, number> = practice ? {} : eng.previewGaps(path, [...this.missed]);
       const n = this.missed.size;
       const lead = practice ? 'Practice: not due yet, so the schedule is not changed. ' : '';
-      mid.createDiv({ cls: 'csrs-rbar-hint', text: lead + (n ? `${n} ${n === 1 ? 'card' : 'cards'} missed: kept for next time. Click again to clear.` : 'Click any card you missed, then rate.') });
+      mid.createDiv({ cls: 'csrs-rbar-hint', text: lead + (n ? `${n} ${n === 1 ? 'card' : 'cards'} missed: kept for next time. ${TAP} again to clear.` : `${TAP} any card you missed, then rate.`) });
       const keys = this.ratingKeys();
       const grid = mid.createDiv({ cls: 'csrs-rbar-ratings' });
       keys.forEach((k, n) => {
@@ -554,7 +569,7 @@ export class ReviewSession {
   private flagButton(el: HTMLElement, path: string): void {
     const eng = this.plugin.engine!;
     const flag = eng.flagOf(path);
-    const b = this.iconButton(el, 'flag', flag ? `Flag: ${this.plugin.flagName(flag)} (Cmd+1 to 7)` : 'Flag (Cmd+1 to 7)');
+    const b = this.iconButton(el, 'flag', (flag ? `Flag: ${this.plugin.flagName(flag)}` : 'Flag') + (Platform.isMobile ? '' : ' (Cmd+1 to 7)'));
     if (flag) b.addClasses(['has-flag', `csrs-flag-${flag}`]);
     b.onclick = (e) => this.plugin.flagMenu(e, flag, (c) => this.toggleFlag(c));
   }

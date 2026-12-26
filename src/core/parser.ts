@@ -12,11 +12,12 @@
 import { DIGIT, WORD, WS, cpIndex, hasSurrogate, pyIntDigits, pyIsUpper, pyLen, pyLstrip, pyLstripChars, pyStrip } from './pyre.ts';
 import { sha1Hex } from './sha1.ts';
 
+/** The callout types you write with; any other is counted as unknown. */
 export const CALLOUTS = new Set([
   'cause', 'idea', 'example', 'feature', 'method', 'important', 'problem', 'drug', 'treatment',
   'thing', 'tldr', 'pathogen', 'definition',
 ]);
-export const OPERATORS = new Set(['NOT', 'ONLY', 'ALWAYS', 'NEVER', 'AVOID', 'IF', 'BUT', 'ALSO', 'NO', 'DO NOT', 'DOES NOT', 'ALL', 'NONE']);
+const OPERATORS = new Set(['NOT', 'ONLY', 'ALWAYS', 'NEVER', 'AVOID', 'IF', 'BUT', 'ALSO', 'NO', 'DO NOT', 'DOES NOT', 'ALL', 'NONE']);
 
 // `.` in Python matches everything but \n; JS `.` also refuses \r, \u2028, \u2029. Hence [^\n].
 const CALLOUT_RX = new RegExp(`^${WS}*>${WS}*\\[!(${WORD}+)(?:\\|([^\\]]*))?\\]${WS}*([^\\n]*)$`, 'u');
@@ -99,7 +100,7 @@ export function h(s: string, n = 12): string {
   return sha1Hex(s).slice(0, n);
 }
 
-export function stripMarkup(s: string): string {
+function stripMarkup(s: string): string {
   s = s.replace(WIKI_G, (_m, g1: string, g2: string | undefined) => g2 || g1);
   s = s.replace(DOLLAR_RX, '');
   s = s.replaceAll('==', '').replaceAll('`', '');
@@ -195,7 +196,7 @@ export function blocks(text: string): RawBlock[] {
 }
 
 /** Blocks with claims. A claim is one non-empty logical line. */
-export function parseNode(text: string): Block[] {
+function parseNode(text: string): Block[] {
   const out: Block[] = [];
   let beyond = false;
   for (const b of blocks(text)) {

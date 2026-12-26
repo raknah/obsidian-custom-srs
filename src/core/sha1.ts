@@ -7,7 +7,7 @@ function rotl(x: number, n: number): number {
   return (x << n) | (x >>> (32 - n));
 }
 
-export function sha1Bytes(msg: Uint8Array): string {
+function sha1Bytes(msg: Uint8Array): string {
   const ml = msg.length;
   const withPad = ((ml + 9 + 63) >> 6) << 6;
   const buf = new Uint8Array(withPad);

@@ -1,3 +1,4 @@
+// The browser's search language (core/browse-query.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { matches, parseQuery } from '../src/core/browse-query.ts';

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_VOCAB, gapSentence, parseConcept, type VocabSettings } from '../src/core/vocab.ts';
 import { BUILT_IN_TEMPLATE, conceptNote, mergeIntoNote, sentenceNotePath, setPronunciation, templateLacks } from '../src/core/note-text.ts';
-import { dictionaryEntry, findExamples, lookUp, nameWord, plainEnglish, translationsFromHtml } from '../src/core/new-word.ts';
+import { articleFor, dictionaryEntry, findExamples, lookUp, nameWord, plainEnglish, proposeWord, translationsFromHtml } from '../src/core/new-word.ts';
 import { findPictures, findPicturesOpenverse } from '../src/core/media.ts';
 import { listModels, translate, translateMany, type Http, type HttpRequest } from '../src/core/sentences.ts';
 import { guessColumns, planImport, readJson } from '../src/core/importers.ts';
@@ -168,6 +168,32 @@ test('dictionary entry and examples survive odd answers', async () => {
   assert.deepEqual(await findExamples(async () => { throw new Error('not asked'); }, 'a', { code: 'xx' }), [], 'no ISO code: not asked');
 });
 
+test('the add-word window: the dictionary answers alone, nothing waits for the local model', async () => {
+  const { http, seen } = world();
+  const p = await lookUp(http, { ...cfg(''), languages: [EL], naming: null }, 'μήλο', EL);
+  assert.deepEqual([p.english, p.kind, p.inDictionary, p.words.length], ['apple', 'noun', true, 1]);
+  assert.ok(!seen.some((r) => r.url.includes('/chat/')), 'the model was not asked');
+});
+
+test('the article comes from the dictionary when its gender is certain, and never for a plural-only noun', async () => {
+  const page = (line: string) => `<h2 id="German"></h2><h3 id="Noun"></h3><p>${line}</p><ol><li>x</li></ol>`;
+  const http = (line: string): Http => async (r) => (r.url.includes('action=parse') ? json({ parse: { text: page(line) } }) : json(null, 404));
+  const at = async (line: string) => (await proposeWord(http(line), { base: cfg().base, translate: cfg('').translate }, { english: 'x', kind: 'noun', page: null, typed: 'Wort' }, DE)).word;
+  assert.equal(await at('<abbr title="neuter gender">n</abbr>'), 'das Wort');
+  assert.equal(await at('<abbr title="neuter gender">n</abbr> <abbr title="masculine gender">m</abbr>'), 'Wort', 'two genders: his to choose');
+  assert.equal(await at('<abbr title="neuter gender">n</abbr> <abbr title="plural number">pl</abbr>'), 'Wort');
+  assert.equal(articleFor('fr', 'feminine'), '');
+});
+
+test('examples bring their English, and those with English are asked for first', async () => {
+  const asked: (string | null)[] = [];
+  const http: Http = async (r) => { const to = new URL(r.url).searchParams.get('to'); asked.push(to); return json({ results: to ? [{ id: 1, text: 'Das ist ein Turm.', translations: [[], [{ lang: 'fra', text: 'x' }, { lang: 'eng', text: 'This is a tower.' }]] }] : [] }); };
+  assert.equal((await findExamples(http, 'Turm', DE))[0].english, 'This is a tower.');
+  assert.deepEqual(asked, ['eng']);
+  const none: Http = async (r) => json({ results: new URL(r.url).searchParams.get('to') ? [] : [{ id: 2, text: 'Nur so ein Turm.' }] });
+  assert.deepEqual(Object.keys((await findExamples(none, 'Turm', DE))[0]), ['text', 'credit'], 'one without English is better than none');
+});
+
 // ---- pictures and batches ------------------------------------------------------------------------------
 
 test('pictures: Wikipedia leads first, a scene with no match is shortened, and Openverse says its limit', async () => {
@@ -274,4 +300,17 @@ test('the article of the local model is never used when a dictionary has the wor
   assert.deepEqual([de.word, de.source, de.confirmed], ['Apfel', 'local', true]);
   const d = await lookUp(world().http, cfg(), 'μήλο', EL);
   assert.equal(d.words.find((x) => x.code === 'de')!.word, 'der Apfel');
+});
+
+test('Partnerin is a word of its own, not a form of Partner; no address is asked twice', async () => {
+  const { http, seen } = stub((r) => { const u = decodeURIComponent(r.url);
+    if (u.endsWith('/definition/Partnerin')) return json({ de: [{ partOfSpeech: 'Noun', definitions: [{ definition: '<span>female equivalent of <span class="form-of-definition-link"><i><a href="/wiki/Partner" title="Partner">Partner</a></i></span></span>' }] }] });
+    if (u.endsWith('/definition/Partner')) return json({ de: [{ partOfSpeech: 'Noun', definitions: [{ definition: 'partner, associate' }] }] });
+    if (u.includes('page=Partnerin')) return json({ parse: { text: '<h2 id="German"></h2><h3 id="Noun"></h3><abbr title="feminine gender">f</abbr><ol></ol>' } });
+    if (u.includes('tatoeba')) return json({ results: [{ id: 1, text: 'Sie ist meine Partnerin.', translations: [[{ lang: 'eng', text: 'She is my partner.' }]] }] });
+    return undefined; });
+  const p = await lookUp(http, { ...cfg(''), languages: [DE], naming: null }, 'Partnerin', DE);
+  assert.deepEqual([p.lemma, p.english, p.words[0].word, p.words[0].examples[0].english], [null, 'female partner', 'die Partnerin', 'She is my partner.']);
+  const gets = seen.filter((r) => r.method === 'GET').map((r) => r.url);
+  assert.equal(new Set(gets).size, gets.length);
 });

@@ -43,9 +43,10 @@ export interface ConceptDraft {
 }
 
 /** One line, and never a Templater command: words come from dictionaries and models, and a template is run as code. */
-const inert = (s: string) => s.replace(/<%/g, '<\u200b%').replace(/%>/g, '%\u200b>');
+export const inert = (s: string) => s.replace(/<%/g, '<\u200b%').replace(/%>/g, '%\u200b>');
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
-const yamlString = (s: string) => (/^[\p{L}\p{M}\p{N}\s.,'()-]+$/u.test(s) && !/^\s|\s$/.test(s) && !/^(true|false|null|yes|no|\d+)$/i.test(s) ? s : JSON.stringify(s));
+/** A value starting with an apostrophe or a dash means something else to YAML ('s avonds), so only a letter or digit may start a plain one. */
+const yamlString = (s: string) => (/^[\p{L}\p{N}][\p{L}\p{M}\p{N}\s.,'()-]*$/u.test(s) && !/\s$/.test(s) && !/^(true|false|null|yes|no|\d+)$/i.test(s) ? s : JSON.stringify(s));
 
 /**
  * A vocabulary note. One note per thing, whatever languages it has:
@@ -64,9 +65,8 @@ export function conceptNote(d: ConceptDraft, languages: readonly Pick<Language, 
   const fm = [`${property}: vocab`];
   if (d.pos) fm.push(`pos: ${yamlString(oneLine(d.pos))}`);
   for (const c of codes) {
-    const hs = headwordList(d.headwords[c]);
-    // A comma in a plain value would be read as two words: such a headword is written as a list.
-    fm.push(`${c}: ${hs.length > 1 || hs[0].includes(',') ? flow(hs) : yamlString(hs[0])}`);
+    const hs = headwordValue(d.headwords[c]);
+    fm.push(`${c}: ${Array.isArray(hs) ? flow(hs) : yamlString(hs)}`);
     const forms = (d.forms?.[c] ?? []).map(oneLine).filter(Boolean);
     if (forms.length) fm.push(`${c}-forms: ${flow(forms)}`);
     if (d.rank?.[c]) fm.push(`${c}-rank: ${d.rank[c]}`);
@@ -90,7 +90,10 @@ export function conceptNote(d: ConceptDraft, languages: readonly Pick<Language, 
   });
 }
 
-const headwordList = (s: string) => { const x = s.split(/\s*\|\s*/).map(oneLine).filter(Boolean); return x.length ? x : ['']; };
+/** A word as you type it, `a | b` for two accepted forms, as a list. */
+export const headwordList = (s: string): string[] => { const x = s.split(/\s*\|\s*/).map(oneLine).filter(Boolean); return x.length ? x : ['']; };
+/** The same as a frontmatter value. A comma in plain text would be read as two words: such a headword is a list. */
+export const headwordValue = (s: string): string | string[] => { const hs = headwordList(s); return hs.length > 1 || hs[0].includes(',') ? hs : hs[0]; };
 
 /**
  * The built-in layout, and what "Make a template note" writes for you to change. Each {{name}} is filled in; a
@@ -163,11 +166,22 @@ function bodyStart(lines: string[]): number {
   return end < 0 ? 0 : end + 1;
 }
 
+/** Your lines, unable to end the section they stand in: a heading is written as plain text, an open code block is closed. */
+function ownLines(text: string): string[] {
+  let fence = '';
+  const out = text.split('\n').map((l) => {
+    const f = /^\s*(```|~~~)/.exec(l)?.[1];
+    if (f) fence = fence ? '' : f;
+    return !fence && HEADING_RE.test(l.trim()) ? l.replace('#', '\\#') : l;
+  });
+  return fence ? [...out, fence] : out;
+}
+
 /** Put your memory in the Memory section (replacing what was there), creating the section after the pictures if needed. */
 export function setMemory(text: string, memory: string, heading = 'Memory', base = 'en'): string {
   const lines = text.split('\n');
   const sec = findSection(lines, named(heading));
-  const body = memory.trim() ? memory.trim().split('\n') : [];
+  const body = memory.trim() ? ownLines(memory.trim()) : [];
   if (sec) {
     lines.splice(sec.start + 1, sec.end - sec.start - 1, ...body, '');
     return lines.join('\n');
@@ -257,11 +271,13 @@ export function addEnglish(text: string, lang: Pick<Language, 'code' | 'name'>, 
 
 // ---- sentence notes -------------------------------------------------------------------
 
-export const SENTENCE_TAG = '#sentence';
+const SENTENCE_TAG = '#sentence';
 
+/** One line whatever you typed, and the tag only where the plugin puts it. */
+const inLine = (s: string) => inert(oneLine(s)).replace(/#(?=sentence\b)/giu, '#\u200b');
 /** A line for the per-language sentence note. */
 export function sentenceLine(sentence: string, source: 'generated' | 'mine', english?: string): string {
-  return `- ${sentence.trim()} ${SENTENCE_TAG} *${source}*${english ? ` %%${english.replace(/%%/g, '')}%%` : ''}`;
+  return `- ${inLine(sentence)} ${SENTENCE_TAG} *${source}*${english ? ` %%${inert(oneLine(english.replace(/%%/g, '')))}%%` : ''}`;
 }
 
 export interface NoteSentence { text: string; source: string; english: string | null; line: number }
@@ -279,6 +295,7 @@ export function parseSentenceNote(text: string): NoteSentence[] {
   return out;
 }
 
+/** The path of a language's sentence note from the setting: `{language}` is the name in lower case, `{name}` as it is, `{code}` the code. */
 export function sentenceNotePath(template: string, lang: Pick<Language, 'name' | 'code'>): string {
   return template.replace(/\{language\}/g, (lang.name || lang.code).trim().toLowerCase().replace(/\s+/g, '-')).replace(/\{name\}/g, lang.name || lang.code).replace(/\{code\}/g, lang.code);
 }

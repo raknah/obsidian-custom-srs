@@ -64,9 +64,7 @@ test('New a day, decks and the deck tree', async () => {
   const subj = eng.decksOf(A1).find((d) => d.startsWith('s:'))!;
   assert.equal(eng.inDecks(A1, new Set([subj])), false);
   assert.equal(eng.learnQueue((p) => eng.inDecks(p, new Set(['g:parent']))).queue.some((e) => e.path === A1), false);
-  const tree = eng.deckTree();
-  const g = tree.flatMap((n) => n.children).find((c) => c.id === 'g:parent')!;
-  assert.ok(g && g.counts.new >= 1, JSON.stringify(tree));
+  assert.ok(eng.learnQueue((p) => eng.decksOf(p).includes('g:parent')).counts.new >= 1);
 });
 
 test('drill: New, learning and due canvases count; one not yet due is practice (misses kept, schedule untouched, Z undoes it)', async () => {

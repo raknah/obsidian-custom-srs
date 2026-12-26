@@ -1,3 +1,4 @@
+// Finding sounds and recognising dropped files, for the pictures and sound sheet (core/media.ts). No network: answers are stubs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findAudio, findSounds, findSoundsFreesound, ownFileKind } from '../src/core/media.ts';

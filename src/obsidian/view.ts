@@ -114,9 +114,9 @@ export class SrsView extends ItemView {
     // What a redraw must not lose: the scroll of page and sheet, the focus, and the cursor in a text box.
     if (this.scroller) this.place.scroll = this.drawn === this.place ? this.scroller.scrollTop : this.place.scroll;
     if (this.sheetBody && !this.opening) this.sheetScroll = this.sheetBody.scrollTop;
-    const was = document.activeElement instanceof HTMLElement && el.contains(document.activeElement) ? document.activeElement : null;
+    const at = el.ownerDocument.activeElement, was = at?.instanceOf(HTMLElement) && el.contains(at) ? at : null; // a pop-out window has its own page and classes
     const key = was?.getAttribute('data-k') ?? null;
-    const typed = was instanceof HTMLInputElement || was instanceof HTMLTextAreaElement ? { v: was.value, a: was.selectionStart, b: was.selectionEnd } : null;
+    const typed = was?.instanceOf(HTMLInputElement) || was?.instanceOf(HTMLTextAreaElement) ? { v: was.value, a: was.selectionStart, b: was.selectionEnd } : null;
     el.empty();
     this.scroller = null; this.sheetBody = null;
     const eng = this.plugin.engine;
@@ -152,7 +152,7 @@ export class SrsView extends ItemView {
     if (key) {
       const again = el.querySelector<HTMLElement>(`[data-k="${CSS.escape(key)}"]`);
       again?.focus({ preventScroll: true });
-      if (typed && (again instanceof HTMLInputElement || again instanceof HTMLTextAreaElement)) { again.value = typed.v; again.setSelectionRange(typed.a, typed.b); }
+      if (typed && (again?.instanceOf(HTMLInputElement) || again?.instanceOf(HTMLTextAreaElement))) { again.value = typed.v; again.setSelectionRange(typed.a, typed.b); }
     } else if (was) el.focus({ preventScroll: true });
   }
   private drawn: Place | null = null;
@@ -270,7 +270,7 @@ export class SrsView extends ItemView {
     const last = eng.lastReview();
     if (!last || last.at.slice(0, 10) !== eng.today()) return;
     m.addItem((i) => i.setTitle(`Undo ${RATING_LABEL[last.rating] ?? last.rating} on ${last.path ? name(last.path) : 'a canvas'}`).setIcon('undo-2').onClick(() => {
-      if (this.plugin.session) { this.plugin.session.undo(); return; }
+      if (this.plugin.session?.made(eng.lastReview()?.event)) { this.plugin.session.undo(); return; }
       this.plugin.run(async () => { const u = await eng.undoLastReview(); if (u) this.plugin.notice(`Undone: rating of ${u.path ? name(u.path) : 'a canvas'}`); });
     }));
   }

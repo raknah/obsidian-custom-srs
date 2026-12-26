@@ -50,6 +50,7 @@ const EXPECTED = /is not a tracked canvas|is not in the queue|has not had its fi
 
 /** What the runs did, by action (succeeded / refused on purpose), so a run that does nothing cannot pass unnoticed. */
 const done = new Map<string, [number, number]>();
+let followed = 0;
 const count = (what: string, ok: boolean) => { const k = what.split(' ')[0] + (what.includes('then undo') ? '+undo' : ''); const c = done.get(k) ?? [0, 0]; c[ok ? 0 : 1]++; done.set(k, c); };
 
 async function run(seed: number, steps: number): Promise<void> {
@@ -140,7 +141,52 @@ async function run(seed: number, steps: number): Promise<void> {
         const [p, json] = r.pick([...gone]);
         what = `restore ${p}`; gone.delete(p); vault.set(p, json); await eng.canvasChanged(p, json, false);
       }
-      else if (roll < 0.84) {
+      else if (roll < 0.81 && vault.size > 3) {
+        // Moved on disk: Obsidian reports a create and a delete, in either order; sometimes edited on the way.
+        const to = `${any.slice(0, any.lastIndexOf('/') + 1)}moved-${i}.canvas`;
+        const json = structuredClone(vault.get(any)!) as { nodes: { id: string; text?: string }[] };
+        const how = r.int(3);
+        if (how === 2) json.nodes.push(t(`mv${i}`, `added on the way ${i}`, 1600) as never);
+        what = `move ${any} to ${to}`;
+        const cid = eng.canvasOf(any)?.cid, fpHash = eng['live'].get(any)?.content_hash;
+        // Only a unique match is followed: another canvas, there or gone, that held the same content makes it a question for you.
+        const sameSeen = Object.values(eng.state.canvases).filter((c) => c.path !== null && c.path !== any
+          && [eng['hashAt'].get(c.path), c.last_hash, c.signoff?.fingerprint?.content_hash].includes(fpHash)).length;
+        const alone = sameSeen === 0 && json.nodes.length > 0;
+        const mine = !!eng.canvasOf(any)?.signoff;
+        vault.set(to, json as never); vault.delete(any);
+        if (how === 1) { await eng.canvasChanged(to, json as never, false); await eng.deleted(any); }
+        else { await eng.deleted(any); await eng.canvasChanged(to, json as never, false); }
+        if (how < 2 && alone && mine) { assert.equal(eng.canvasOf(to)?.cid, cid, where(i, 'a move on disk lost the history')); followed++; }
+      }
+      else if (roll < 0.82) {
+        // A redesign: the first card leaves for a new atomic, a portal comes in its place. The due date must hold.
+        const at = eng.itemOf(any), json = structuredClone(vault.get(any)!) as { nodes: { id: string; text?: string }[] };
+        const atomic = `year 4/haematology/individual/new-${i}.canvas`;
+        what = `redesign ${any}`;
+        for (const p of eng.dirtyPaths()) await eng.canvasClosed(p);
+        const due = eng.itemOf(any)?.due;
+        const out = json.nodes.splice(json.nodes.length > 1 ? 1 : 0, 1);
+        json.nodes.push({ id: `pt${i}`, type: 'file', file: atomic, x: 0, y: 900, width: 300, height: 300 } as never);
+        const born = { nodes: [...out, t(`at${i}`, `made for ${i}`, 400)], edges: [] };
+        vault.set(atomic, born as never); vault.set(any, json as never);
+        await eng.canvasChanged(atomic, born as never, false);
+        await eng.canvasChanged(any, json as never, false);
+        if (at) assert.equal(eng.itemOf(any)?.due, due, where(i, 'a redesign moved the due date'));
+        assert.equal(eng.canvasOf(atomic)!.signoff, null, where(i, 'a new atomic was not unread'));
+      }
+      else if (roll < 0.825) {
+        // A script regenerates every node id: no event, no schedule change.
+        what = `new ids ${any}`;
+        for (const p of eng.dirtyPaths()) await eng.canvasClosed(p);
+        const s0 = sched(eng);
+        const json = structuredClone(vault.get(any)!) as { nodes: { id: string }[] };
+        json.nodes.forEach((x, k) => { x.id = `g${i}-${k}`; });
+        vault.set(any, json as never);
+        await eng.canvasChanged(any, json as never, false);
+        assert.equal(sched(eng), s0, where(i, 'new node ids changed a schedule'));
+      }
+      else if (roll < 0.85) {
         // Settings, some of them nonsense: a bad value must be ignored, never break scheduling.
         const [key, value] = r.pick<[string, unknown]>([
           ['scheduler.newPerDay', r.int(4)], ['scheduler.newPerDay', -3], ['scheduler.newPerDay', 'lots'],
@@ -211,6 +257,7 @@ const SEEDS = Number(process.env.FUZZ_SEEDS) || 8;
 const STEPS = Number(process.env.FUZZ_STEPS) || 300;
 test(`random actions, ${SEEDS} seeds of ${STEPS} steps: log only grows, queue sane, undo and unflag exact, rebuild agrees`, async () => {
   for (let seed = 1; seed <= SEEDS; seed++) await run(seed, STEPS);
+  assert.ok(followed > SEEDS / 4, `only ${followed} moves on disk were checked`);
   const ratedOk = done.get('rate')?.[0] ?? 0;
   assert.ok(ratedOk > SEEDS * STEPS * 0.05, `only ${ratedOk} ratings went through: the run is not testing much`);
   for (const k of ['sign', 'rate+undo', 'flag', 'edit', 'rename', 'delete', 'restore', 'setting', 'wait', 'drill']) assert.ok((done.get(k)?.[0] ?? 0) > 0, `no ${k} went through`);

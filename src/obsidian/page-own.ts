@@ -17,7 +17,7 @@ export const emptyFinding = (text = ''): Finding => ({ text, asked: '', state: '
 /** The first question also loads the model. */
 const FIND_S = 150;
 
-export function saveStudy(v: SrsView, patch: Partial<StudySettings>): void { void saveVocab(v, { study: { ...v.plugin.vocabSettings().study, ...patch } }); }
+function saveStudy(v: SrsView, patch: Partial<StudySettings>): void { void saveVocab(v, { study: { ...v.plugin.vocabSettings().study, ...patch } }); }
 
 /** Do something of your and say if it failed. Not `plugin.run`: that holds the write queue, which logging needs itself. */
 const act = (v: SrsView, task: () => Promise<void>): void => { void task().catch((e: Error) => { new Notice(`Not saved: ${e.message}`, 8000); v.render(); }); };
@@ -97,7 +97,7 @@ export function findPage(v: SrsView, el: HTMLElement): void {
   ta.oninput = () => { f.text = ta.value; free(); };
   ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); if (!go.disabled) go.click(); } };
   free();
-  if (f.state === 'idle') { if (!f.text) window.setTimeout(() => { if (ta.isConnected && !document.activeElement?.closest('.csrs-own-field')) ta.focus({ preventScroll: true }); }, 30); return; }
+  if (f.state === 'idle') { if (!f.text) window.setTimeout(() => { if (ta.isConnected && !ta.ownerDocument.activeElement?.closest('.csrs-own-field')) ta.focus({ preventScroll: true }); }, 30); return; }
   if (f.state === 'asking') { el.createDiv({ cls: 'csrs-quiet-line', text: 'The model on this computer is reading your description. Usually under 10 seconds, up to a minute the first time. You can go on with something else.' }); return; }
 
   if (f.wait) { const a = el.createDiv({ cls: 'csrs-quiet-line' }); icon(a.createSpan(), 'info'); a.createSpan({ text: f.wait }); }

@@ -3,9 +3,12 @@
  * ticked stays ticked through further searches. Nothing is saved until `save` is called.
  */
 import { Notice, TFile, normalizePath, requestUrl, type App } from 'obsidian';
-import { creditLine, findPictures, findPicturesOpenverse, mediaFileName, USER_AGENT, type MediaCandidate } from '../core/media.ts';
+import { creditLine, downloadProblem, findPictures, findPicturesOpenverse, mediaFileName, USER_AGENT, type MediaCandidate } from '../core/media.ts';
 import { sha1Hex } from '../core/sha1.ts';
 import { obsidianHttp } from './language.ts';
+
+/** The type a server gave with a file, '' when it gave none. Header names come in either case. */
+export const typeOf = (r: { headers: Record<string, string> }): string => Object.entries(r.headers ?? {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
 
 export interface SavedPicture { file: string; credit: string }
 
@@ -84,6 +87,14 @@ export class PicturePicker {
     this.redraw(); this.onChange();
   }
 
+  /** Searches that came later. Not while you are typing or choosing here: they show at the next drawing. */
+  suggest(ideas: readonly string[]): void {
+    const more = ideas.filter((x) => !this.ideas.includes(x));
+    if (!more.length) return;
+    this.ideas = [...this.ideas, ...more];
+    if (!this.el?.contains(this.el.ownerDocument.activeElement)) this.redraw();
+  }
+
   private redraw(): void { if (this.el && !this.closed) this.render(this.el); }
 
   async search(): Promise<void> {
@@ -135,9 +146,9 @@ export class PicturePicker {
   async save(folder: string, name: string): Promise<SavedPicture[]> {
     const out: SavedPicture[] = [];
     for (const c of this.chosen.values()) {
-      const file = mediaFileName(name, c, sha1Hex);
-      const path = normalizePath(`${folder}/${file}`);
       try {
+        const file = mediaFileName(name, c, sha1Hex);
+        const path = normalizePath(`${folder}/${file}`);
         if (!this.app.vault.getAbstractFileByPath(path)) {
           const mine = this.own.get(c.url);
           if (mine) await this.app.vault.createBinary(path, mine);
@@ -146,6 +157,8 @@ export class PicturePicker {
           let r = await requestUrl({ url, method: 'GET', headers: { 'User-Agent': USER_AGENT }, throw: false });
           if (r.status >= 400 && url !== c.url) r = await requestUrl({ url: c.url, method: 'GET', headers: { 'User-Agent': USER_AGENT }, throw: false });
           if (r.status >= 400) throw new Error(`answered ${r.status}`);
+          const bad = downloadProblem(typeOf(r), r.arrayBuffer.byteLength);
+          if (bad) throw new Error(bad);
           await this.app.vault.createBinary(path, r.arrayBuffer);
           }
         }

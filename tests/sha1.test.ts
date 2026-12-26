@@ -1,3 +1,4 @@
+// The SHA-1 written here against Node's own.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

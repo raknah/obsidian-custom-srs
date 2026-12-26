@@ -79,7 +79,22 @@ export function todayPage(v: SrsView, el: HTMLElement): void {
   }
 
   week(v, el, c.canvasMinutes, c.wordMinutes);
+  synced(v, el);
 }
+
+/** When each other device last answered, so that you see whether its answers have arrived. Nothing with one device. */
+function synced(v: SrsView, el: HTMLElement): void {
+  const eng = v.plugin.engine!, days = (at: string): number => Math.round((noon(eng.today()).getTime() - noon(at.slice(0, 10)).getTime()) / 86_400_000);
+  const all = eng.others().filter((x) => days(x.at) <= SEEN_LATELY);
+  if (!all.length) return;
+  const box = el.createDiv({ cls: 'csrs-synced' });
+  for (const { name, at } of all) {
+    const n = days(at), when = n <= 0 ? at.slice(11, 16) : n === 1 ? `yesterday, ${at.slice(11, 16)}` : noon(at.slice(0, 10)).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+    box.createDiv({ text: `Last answer on ${name}: ${when}` });
+  }
+}
+/** Days after which a device no longer in use is left out (DEFAULT). */
+const SEEN_LATELY = 30;
 
 const hidden = (v: SrsView, page: string) => (v.plugin.data.panel?.hide ?? []).includes(page);
 

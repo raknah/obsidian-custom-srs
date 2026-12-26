@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_STUDY, DEFAULT_VOCAB, gapOwn, ownSets, parseConcept, type VocabSettings } from '../src/core/vocab.ts';
 import { emptyLanguage, extendLanguage, languageToday, replayLanguage, type KnownConcept } from '../src/core/language.ts';
-import { addMeant, addOwnSentence, addToList, asksForSentence, captured, checkExample, firstParagraph, ownProgress, definitionIn, replaceOwnSentence, findPrompt, mergeOwn, ownNote, parseFound, parseJudge, parseWordList, searchWords, wordsUsed, type OwnDraft, type OwnSource } from '../src/core/own-words.ts';
+import { addMeant, addOwnSentence, asksForSentence, captured, checkExample, firstParagraph, ownProgress, definitionIn, replaceOwnSentence, findPrompt, mergeOwn, ownNote, parseFound, parseJudge, parseWordList, searchWords, wordsUsed, type OwnDraft, type OwnSource } from '../src/core/own-words.ts';
 import type { SrsEvent } from '../src/core/log.ts';
 
 const GREEK = { code: 'el', name: 'Greek', dir: 'ltr' as const, now: true };
@@ -31,19 +31,6 @@ test('the list: groups, details, and lines that cannot be read are reported and 
   assert.deepEqual([w.group, w.pos, w.ipa, w.goesWith, w.sentence], ['Feelings', 'adjective', 'ˈwɪst.fʊl', ['a wistful smile', 'wistful about'], 'The old monk gave the valley a wistful look.']);
   assert.deepEqual(w.near, [{ word: 'elegiac', note: 'heavier: gone for good' }, { word: 'nostalgic', note: 'for a definite past' }]);
   assert.ok(r.entries[3].clinical && !w.clinical);
-});
-
-test('adding to the list keeps every line there and reads back', () => {
-  const add = { word: 'plangent', clinical: false, meaning: 'loud with sorrow', pos: 'adjective', ipa: '', goesWith: [], near: [{ word: 'mournful', note: '' }], sentence: 'A plangent bell.' };
-  for (const g of ['feelings', 'Altered states', 'New group']) {
-    const t = addToList(LIST, g, [add]);
-    let at = 0;
-    for (const l of LIST.split('\n')) { const i = t.split('\n').indexOf(l, l ? at : 0); assert.ok(i >= 0, l); if (l) at = i; }
-    const e = parseWordList(t).entries.find((x) => x.word === 'plangent')!;
-    assert.equal(e.group.toLowerCase(), g.toLowerCase());
-    assert.equal(e.sentence, 'A plangent bell.');
-    assert.equal(parseWordList(t).entries.length, E.length + 1);
-  }
 });
 
 test('a note: meaning, your sentences, Near lines are never sentences, two cards', () => {

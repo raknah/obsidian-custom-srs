@@ -253,7 +253,7 @@ test('a hidden canvas leaves the Inbox: the outside-groups count drops', async (
   assert.deepEqual([f.paths, f.message.split(' ')[0]], [['year 4/haematology/individual/stray2.canvas'], '1']);
 });
 
-test('study by tag: all chosen tags must match; Review all matching now includes canvases not yet due', async () => {
+test('study by tag: all chosen tags must match', async () => {
   const s = setup();
   const v = vault();
   v[0].json = withFm(v[0].json!, { tags: ['haematology'] });
@@ -261,10 +261,9 @@ test('study by tag: all chosen tags must match; Review all matching now includes
   v[2].json = withFm(v[2].json!, { tags: 'haematology, immunology' });
   await s.eng.open(v);
   for (const p of [P, A1, A2]) await s.eng.markReviewed(p);
-  assert.deepEqual(s.eng.tagCounts(), [{ tag: 'haematology', n: 3 }, { tag: 'immunology', n: 2 }, { tag: 'autoimmune', n: 1 }]);
   assert.deepEqual(s.eng.todayPlan(['haematology']).today, [], 'nothing due on the day they join');
-  assert.deepEqual(s.eng.matchingNow(['immunology', 'autoimmune']).map((c) => s.eng.pathOf(c)), [A1]);
   s.advance(1);
+  assert.deepEqual(s.eng.todayPlan(['immunology', 'autoimmune']).today.map((x) => s.eng.pathOf(x.cid)), [A1]);
   assert.deepEqual(s.eng.todayPlan(['immunology', 'HAEMATOLOGY']).today.map((x) => s.eng.pathOf(x.cid)).sort(), [A1, A2]);
 });
 
@@ -299,7 +298,7 @@ test('interval preview matches what a rating then does; forecast counts due canv
   const s = await queued();
   assert.deepEqual(s.eng.forecast(3).map((d) => d.count), [0, 3, 0]);
   s.advance(1);
-  const pre = s.eng.previewDays(A1);
+  const pre = previewDays(s.eng, A1);
   assert.deepEqual(pre, { again: 1, hard: 1, good: 3, easy: 7 });
   await s.eng.rate(A1, 'good', 10_000);
   assert.equal(s.eng.itemOf(A1)!.due, '2026-12-24');
@@ -344,14 +343,8 @@ test('a drill takes nothing from the minutes for due canvases', async () => {
   assert.equal(s.eng.learnQueue().counts.due, 1);
 });
 
-test('first-pass progress per subject names the unfinished group closest to clearing', async () => {
-  const s = setup(undefined, AUTHOR_SUBJECTS);
-  await s.eng.open(vault());
-  await s.eng.markReviewed(A1);
-  const haem = s.eng.firstPass().find((x) => x.subject === 'haematology')!;
-  assert.deepEqual([haem.members, haem.done, haem.groups, haem.cleared, haem.next],
-    [3, 1, 1, 0, { kind: 'group', key: 'parent', label: 'parent', left: 2 }]);
-});
+/** What the rating buttons show, in days. */
+const previewDays = (eng: Engine, path: string, missed: readonly string[] = []) => Object.fromEntries(Object.entries(eng.previewGaps(path, missed)).map(([k, min]) => [k, min / 1440]));
 
 const PH = 'year 4/pharmacology/beta-blockers.canvas';
 const STRAY = 'year 4/haematology/individual/stray.canvas';
@@ -404,10 +397,9 @@ test('subject views list every subject in order, with loose canvases and a Learn
   const v = s.eng.subjectViews();
   assert.deepEqual(v.map((x) => [x.id, x.label, x.gate, x.total]), [['haematology', 'Haematology', 'group', 4], ['pharmacology', 'Pharmacology', 'signoff', 1]]);
   assert.deepEqual(v[0].loose.map((m) => m.path), [STRAY]);
-  const ph = s.eng.firstPass().find((x) => x.subject === 'pharmacology')!;
-  assert.deepEqual(ph.next, { kind: 'subject', key: 'pharmacology', label: 'Pharmacology', left: 1 });
+  assert.equal(v[1].done, 0);
   await s.eng.markReviewed(PH);
-  assert.equal(s.eng.firstPass().find((x) => x.subject === 'pharmacology')!.next, null);
+  assert.equal(s.eng.subjectViews()[1].done, 1);
 });
 
 test('study plan: Today shows only the plan, with its budget; others are counted as outside', async () => {
@@ -430,7 +422,7 @@ test('study plan: a review under an exam plan uses its date as the interval cap,
   await s.eng.markReviewed(PH);
   await s.eng.savePlan({ name: 'Short', subjects: ['pharmacology'], tags: [], deadline: '2026-12-29', minutes: 30, examCap: true });
   s.advance(1); // 21 Dec: 9 days left, room for 4 reviews -> cap 2 days
-  assert.equal(s.eng.previewDays(PH).easy, 2);
+  assert.equal(previewDays(s.eng, PH).easy, 2);
   await s.eng.rate(PH, 'easy', 5000);
   assert.equal(s.eng.itemOf(PH)!.due, '2026-12-23');
   const last = s.eng.events.filter((e) => e.type === 'review').pop()!;
@@ -445,7 +437,6 @@ test('study plan: progress counts what is left to learn per day; invalid plans a
   await s.eng.savePlan({ name: 'Haem', subjects: ['haematology'], tags: [], deadline: '2026-12-21', minutes: 60 });
   await s.eng.markReviewed(A1);
   assert.deepEqual((({ daysLeft, total, toLearn, perDay }) => ({ daysLeft, total, toLearn, perDay }))(s.eng.planProgress()!), { daysLeft: 2, total: 4, toLearn: 3, perDay: 2 });
-  assert.deepEqual(s.eng.firstPass().map((f) => f.subject), ['haematology']);
   await assert.rejects(s.eng.savePlan({ name: 'Bad', subjects: [], tags: [], deadline: '3 Jan', minutes: 30 }));
   await s.eng.deletePlan(s.eng.activePlan()!.id);
   assert.equal(s.eng.activePlan(), null);
@@ -457,7 +448,7 @@ test('study plan: a deadline that is not an exam leaves intervals alone', async 
   await s.eng.markReviewed(PH);
   await s.eng.savePlan({ name: 'Break', subjects: ['pharmacology'], tags: [], deadline: '2026-12-29', minutes: 30 });
   s.advance(1);
-  assert.equal(s.eng.previewDays(PH).easy, 7);
+  assert.equal(previewDays(s.eng, PH).easy, 7);
 });
 
 test('cards: a rating logs the cards and the misses; the misses are shown next time; undo clears them', async () => {
@@ -476,7 +467,7 @@ test('cards: under FSRS a miss shortens the previewed intervals', async () => {
   const eng = new Engine({ files: s.eng['files'], scope: SCOPE, now: () => Date.UTC(2026, 11, 22, 8), offset: () => 120, newCid: (() => { let k = 0; return () => `f_${++k}`; })() });
   await eng.open(vault());
   for (const p of [P, A1, A2]) await eng.markReviewed(p);
-  const none = eng.previewDays(A1), one = eng.previewDays(A1, ['n1']);
+  const none = previewDays(eng, A1), one = previewDays(eng, A1, ['n1']);
   assert.ok(one.good <= none.good && one.easy <= none.easy && (one.good < none.good || one.easy < none.easy), JSON.stringify([none, one]));
 });
 
@@ -500,13 +491,14 @@ test('review fixes 2026-12-20: tag-included canvases count in first pass and can
   await s.eng.open(v);
   const haem = s.eng.subjectViews().find((x) => x.id === 'haematology')!;
   assert.deepEqual(haem.loose.map((m) => [m.path, m.joins]).sort(), [[lib, true], [STRAY, false]]);
-  const before = s.eng.firstPass().find((x) => x.subject === 'haematology')!;
+  const view = () => s.eng.subjectViews().find((x) => x.id === 'haematology')!;
+  const before = view();
   for (const p of [P, A1, A2]) await s.eng.markReviewed(p); // the group clears
-  const after = s.eng.firstPass().find((x) => x.subject === 'haematology')!;
-  assert.equal(after.members, before.members);
-  assert.deepEqual(after.next, { kind: 'subject', key: 'haematology', label: 'Haematology', left: 1 });
+  const after = view();
+  assert.equal(after.total, before.total);
+  assert.deepEqual([before.done, after.done], [0, 3]);
   await s.eng.markReviewed(lib);
-  assert.equal(s.eng.firstPass().find((x) => x.subject === 'haematology')!.next, null);
+  assert.equal(view().done, 4);
 });
 
 test('review fixes 2026-12-20: the week ahead follows the active plan; colours do not move with it', async () => {
@@ -576,12 +568,12 @@ test('curriculum: your right-click override beats the label, is logged, and clea
   const v = vault();
   v[2].json = withFm(v[2].json!, { curriculum: ['year-3'] });
   await s.eng.open(v);
-  await s.eng.setCurrent(A2, true);
+  await s.eng.setCurrentMany([A2], true);
   assert.equal(s.eng.curriculumOf(A2), 'current');
-  await s.eng.setCurrent(A1, false);
+  await s.eng.setCurrentMany([A1], false);
   assert.equal(s.eng.curriculumOf(A1), 'other');
   assert.deepEqual(s.eng.events.at(-1)!.data, { curriculum: 'year-4', member: false });
-  await s.eng.setCurrent(A2, null);
+  await s.eng.setCurrentMany([A2], null);
   assert.equal(s.eng.curriculumOf(A2), 'other');
   // The canvas JSON is never written: only the log changes.
   assert.ok([...s.store.files.keys()].every((k) => !k.endsWith('.canvas')));
@@ -595,7 +587,7 @@ test('curriculum: with no current curriculum set the feature is off and labels c
   assert.equal(s.eng.curriculumOf(A2), null);
   assert.equal(s.eng.hiddenBy(A2), null);
   assert.deepEqual(s.eng.unlabelled(), []);
-  await assert.rejects(() => s.eng.setCurrent(A2, true), /No curriculum is being studied now/);
+  await assert.rejects(() => s.eng.setCurrentMany([A2], true), /No curriculum is being studied now/);
 });
 
 // ---- Inbox = Claude's work; parents found automatically ---------------------
@@ -611,7 +603,7 @@ test('Inbox: a canvas Claude wrote and you never reviewed is listed newest first
   assert.ok(!s.eng.claudeWork().some((x) => x.path === P), 'unstamped: his own, not Claude work');
   await s.eng.markReviewed(A2);
   assert.deepEqual(s.eng.claudeWork().map((x) => x.path), [A1]);
-  await s.eng.setCurrent(A1, false);
+  await s.eng.setCurrentMany([A1], false);
   // Your rule changed 2026-12-22 ("all new canvases visible in the inbox"): another curriculum no longer hides it here.
   assert.deepEqual(s.eng.claudeWork().map((x) => x.path), [A1], 'not current: still in the Inbox');
   await s.eng.setExcluded(A1, true);
@@ -647,7 +639,7 @@ test('curriculum: marking many at once logs only real changes, and the views can
   assert.equal(await s.eng.setCurrentMany([P, A1, A2], true), 3);
   assert.equal(await s.eng.setCurrentMany([P, A1, A2], true), 0, 'already current: nothing logged');
   assert.equal(s.eng.events.length - before, 3);
-  await s.eng.setCurrent(A2, false);
+  await s.eng.setCurrentMany([A2], false);
   assert.ok(!s.eng.groupViews()[0].members.some((m) => m.path === A2), 'not current: out of the normal view');
   assert.ok(s.eng.groupViews(true)[0].members.some((m) => m.path === A2), 'but shown when marking years');
   assert.equal(s.eng.subjectViews(true)[0].total, 3);

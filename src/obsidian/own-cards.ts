@@ -32,16 +32,19 @@ export class OwnCards {
   private text = '';
   private textOf = '';
   private comment: Comment | null = null;
-  /** The sentence on the front of Understand, and what the model wrote for a word with none: kept while it is on screen. */
+  /** The sentence on the front of Understand, kept while it is on screen. */
   private shown = '';
-  private example = '';
+  /** What the model wrote for a word with no sentence, by word: one that arrives after you moved on must not land on the
+   *  next word's card, nor in its note. */
+  private readonly examples = new Map<string, string>();
+  private exampleFor(word: string): string { return this.examples.get(word) ?? ''; }
   /** Draws the comment and the button again without touching the text box you are typing in. */
   private update: (() => void) | null = null;
   act: (() => void) | null = null;
 
   constructor(h: OwnHost) { this.h = h; }
 
-  reset(): void { this.text = ''; this.textOf = ''; this.comment = null; this.shown = ''; this.example = ''; this.update = null; this.act = null; }
+  reset(): void { this.text = ''; this.textOf = ''; this.comment = null; this.shown = ''; this.update = null; this.act = null; }
 
   private info(c: Concept | null, e: ListEntry | null): WordInfo {
     const o = c?.own, code = this.h.lc.settings.base.code, word = o ? c!.headwords[code][0] : e?.word ?? '';
@@ -61,7 +64,7 @@ export class OwnCards {
     this.headline(body, w);
     if (w.meant) this.meant(body, w.meant);
     if (w.goesWith.length) body.createDiv({ cls: 'csrs-own-with', text: w.goesWith.join(', ') });
-    const ex = w.sentences.filter((s) => !s.mine)[0]?.text ?? this.example;
+    const ex = w.sentences.filter((s) => !s.mine)[0]?.text ?? this.exampleFor(w.word);
     if (ex) this.sentence(body, ex, w.word);
     else {
       const b = body.createEl('button', { cls: 'csrs-link is-accent csrs-own-ask', text: 'Show me an example' });
@@ -99,7 +102,7 @@ export class OwnCards {
       const lc = this.h.lc;
       const path = c?.path ?? lc.ownOf(w.word)?.concept.path ?? await lc.makeOwnNote({ word: w.word, set: e?.group ?? '', pos: w.pos, ipa: w.ipa, meaning: w.meaning, near: w.near, meant: '',
         sentences: [...w.sentences.filter((s) => !s.mine)] });
-      const r = await lc.wroteSentence(path, text, true, this.example);
+      const r = await lc.wroteSentence(path, text, true, this.exampleFor(w.word));
       this.h.met(r.id, r.events.map((x) => x.id));
     });
   }
@@ -109,8 +112,10 @@ export class OwnCards {
   private async writeExample(w: WordInfo): Promise<void> {
     const lc = this.h.lc, s = lc.settings, about = s.study.interests;
     try {
-      for (let k = 0; k < 2 && !this.example; k++) this.example = checkExample(await lc.ask(examplePrompt(s.base.name, w.word, w.meaning, about[Math.floor(Math.random() * about.length)] ?? ''), COMMENT_S, 80), w.word, s.base.code) ?? '';
-      if (!this.example) new Notice('The model left the word out twice. Nothing is shown.');
+      let got = '';
+      for (let k = 0; k < 2 && !got; k++) got = checkExample(await lc.ask(examplePrompt(s.base.name, w.word, w.meaning, about[Math.floor(Math.random() * about.length)] ?? ''), COMMENT_S, 80), w.word, s.base.code) ?? '';
+      if (got) this.examples.set(w.word, got);
+      else if (this.textOf === w.word) new Notice('The model left the word out twice. Nothing is shown.');
     } catch (e) { new Notice(`No example: ${(e as Error).message}`); }
     if (this.textOf === w.word) this.h.redraw();
   }

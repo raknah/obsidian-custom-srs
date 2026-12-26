@@ -5,17 +5,21 @@
  *
  * Every number and rule below is a DEFAULT unless SPEC says SETTLED, and lives in SchedulerSettings.
  */
-import { withoutUndone, type SrsEvent } from './log.ts';
+import { resolveAlias, withoutUndone, type SrsEvent } from './log.ts';
 import type { ScheduleEffect } from './diff.ts';
 import { fsrsModel, nextPosition, type CardState, type Position } from './steps.ts';
 
 // ---- dates (local calendar days, 'YYYY-MM-DD', taken from the event's own local timestamp) -------
 
-export const dayOf = (ts: string): string => ts.slice(0, 10);
+const dayOf = (ts: string): string => ts.slice(0, 10);
 const toUtc = (day: string) => Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10));
+/** `day` moved by `n` calendar days. */
 export function addDays(day: string, n: number): string {
   return new Date(toUtc(day) + n * 86_400_000).toISOString().slice(0, 10);
 }
+/** YYYY-MM-DD and on the calendar: 30 February would silently become 2 March. */
+export function realDay(d: string): boolean { return /^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(toUtc(d)) && addDays(d, 0) === d; }
+/** Calendar days from `a` to `b`; negative when `b` is earlier. */
 export const daysBetween = (a: string, b: string): number => Math.round((toUtc(b) - toUtc(a)) / 86_400_000);
 
 // ---- settings ---------------------------------------------------------------------------------
@@ -27,7 +31,7 @@ export interface SchedulerSettings {
   ladder: number[];
   /** 'four' (Again, Hard, Good, Easy) or 'two' (fail = Again, pass = Good). DEFAULT four. */
   buttons: 'four' | 'two';
-  /** Finals start. Null turns the cap off. */
+  /** The exam the interval cap looks to. Null (DEFAULT) turns the cap off. */
   examDate: string | null;
   /** Intervals never stretch past the point where this many reviews still fit before the exam (DEFAULT 4). */
   reviewsBeforeExam: number;
@@ -57,7 +61,7 @@ export interface SchedulerSettings {
 export const DEFAULT_SCHEDULER: Readonly<SchedulerSettings> = Object.freeze({
   ladder: [1, 3, 7, 14, 30],
   buttons: 'four',
-  examDate: '2027-05-10',
+  examDate: null,
   reviewsBeforeExam: 4,
   claudeChangeDueDays: 0,
   algorithm: 'fsrs-6',
@@ -72,6 +76,7 @@ export const DEFAULT_SCHEDULER: Readonly<SchedulerSettings> = Object.freeze({
   learnAhead: 20,
 });
 
+/** A rating from the log as one of the four, pass and fail included. Null for one the settings do not allow. */
 export function normaliseRating(r: string, s: SchedulerSettings): Rating | null {
   const x = r.toLowerCase();
   if (x === 'pass') return 'good';
@@ -146,7 +151,7 @@ export function examCap(day: string, s: SchedulerSettings): number | null {
   return Math.max(1, Math.floor(left / s.reviewsBeforeExam));
 }
 
-export const ladderAlgorithm: Algorithm = {
+const ladderAlgorithm: Algorithm = {
   id: 'ladder-v1',
   join(day, s) {
     return { step: 0, due: addDays(day, rungDays(0, s.ladder)), last_review: null, reviews: 0, lapses: 0 };
@@ -284,7 +289,10 @@ export interface ScheduleResult {
  *  - your change applied (`change.detected` action apply, or a sign-off carrying `effect`): cut the
  *    strength, and bring the due date forward to `due_within_days` if that is sooner;
  *  - Claude's change to a queued canvas (action await-signoff, origin claude): cut, due at once;
- *  - an unstamped change held for sign-off (origin outside-unstamped): schedule unchanged.
+ *  - an unstamped change held for sign-off (origin outside-unstamped): schedule unchanged;
+ *  - neither a change nor a sign-off ever moves a due date later: only a rating does;
+ *  - an effect with `keep_due` (a redesign into atomics, cards only removed): the cards follow the canvas, the due
+ *    date stays, through the sign-off that accepts it, until the next rating.
  */
 export function scheduleAll(all: readonly SrsEvent[], settings: Partial<SchedulerSettings> = {},
   aliases: Record<string, string> = {}, algo?: Algorithm): ScheduleResult {
@@ -296,22 +304,38 @@ export function scheduleAll(all: readonly SrsEvent[], settings: Partial<Schedule
   const cardIds = new Map<string, string[]>();
   const idsOf = (fp: unknown) => ((fp as { nodes?: { id: string; kind: string }[] } | undefined)?.nodes ?? [])
     .filter((n) => n.kind === 'text' || n.kind === 'file').map((n) => n.id);
+  // A change of cards may bring the canvas back sooner, never later: only a rating postpones it. The day worked out
+  // from the cards is tomorrow at the earliest, so an edit used to take a due canvas out of today.
   const sync = (cid: string, day: string, reset: readonly string[] = []) => {
     const it = items.get(cid);
     const ids = cardIds.get(cid);
-    if (it && ids?.length && algorithm.syncCards) items.set(cid, algorithm.syncCards(it, ids, day, s, size.get(cid) ?? s.sizeRef, reset));
+    if (!it || !ids?.length || !algorithm.syncCards) return;
+    const next = algorithm.syncCards(it, ids, day, s, size.get(cid) ?? s.sizeRef, reset);
+    items.set(cid, { ...next, due: minDay(it.due, next.due) });
   };
   const items = new Map<string, ItemSchedule>();
   const excluded = new Set<string>();
   const problems: ScheduleResult['problems'] = [];
-  const resolve = (cid: string) => {
-    let c = cid;
-    for (let i = 0; i < 64 && aliases[c]; i++) c = aliases[c];
-    return c;
-  };
+  const resolve = (cid: string) => resolveAlias(aliases, cid);
   // Cuts already applied for a change still awaiting sign-off. A later write is diffed against the
   // same sign-off, so its cut includes the earlier one: apply only the increase.
   const heldCut = new Map<string, number>();
+  /** Due dates held by `keep_due`, and the due date before the first change that still awaits sign-off. */
+  const kept = new Set<string>();
+  const heldDue = new Map<string, string>();
+  const setDue = (cid: string, due: string | undefined) => { const it = items.get(cid); if (it && due !== undefined) items.set(cid, { ...it, due }); };
+  /** Node ids regenerated by a script or a paste: each card keeps its memory under its new id. */
+  const renameCards = (cid: string, map: unknown) => {
+    const it = items.get(cid);
+    if (!it?.cards || !map || typeof map !== 'object') return;
+    const cards = { ...it.cards };
+    for (const [from, to] of Object.entries(map as Record<string, unknown>)) {
+      if (typeof to !== 'string' || !cards[from] || cards[to]) continue;
+      cards[to] = cards[from];
+      delete cards[from];
+    }
+    items.set(cid, { ...it, cards });
+  };
   const applyEffect = (cid: string, effect: ScheduleEffect | undefined, day: string, dueNow: boolean, held = false) => {
     const it = items.get(cid);
     if (!it) return;
@@ -347,28 +371,48 @@ export function scheduleAll(all: readonly SrsEvent[], settings: Partial<Schedule
         // A review made under a study plan carries that plan's deadline (null = none), which replaces the global one.
         const ids = Array.isArray(e.data.card_ids) ? (e.data.card_ids as string[]) : null;
         if (ids) cardIds.set(cid, ids);
+        renameCards(cid, e.data.cards_renamed);
         const cards: CardReview | undefined = ids ? { ids, missed: Array.isArray(e.data.missed) ? (e.data.missed as string[]) : [] } : undefined;
-        items.set(cid, algorithm.rate(it, r, day, 'deadline' in e.data ? { ...s, examDate: (e.data.deadline as string | null) ?? null } : s, cards, e.ts));
-        heldCut.delete(cid);
+        items.set(cid, algorithm.rate(items.get(cid)!, r, day, 'deadline' in e.data ? { ...s, examDate: (e.data.deadline as string | null) ?? null } : s, cards, e.ts));
+        heldCut.delete(cid); heldDue.delete(cid); kept.delete(cid);
         break;
       }
       case 'change.detected': {
         const action = e.data.action, origin = e.data.origin;
         const effect = e.data.effect as ScheduleEffect | undefined;
         // Per card (step 13): the cards you or Claude edited start again; the canvas-level cut below stays for canvases without cards.
-        if (action === 'apply' || (action === 'await-signoff' && origin === 'claude')) {
+        const held = action === 'await-signoff' && origin === 'claude';
+        const before = items.get(cid)?.due;
+        if (held && before !== undefined && !heldDue.has(cid)) heldDue.set(cid, before);
+        if (action === 'apply' || held) {
+          renameCards(cid, e.data.cards_renamed);
           if (e.data.fingerprint) cardIds.set(cid, idsOf(e.data.fingerprint));
           sync(cid, day, Array.isArray(e.data.cards_reset) ? (e.data.cards_reset as string[]) : []);
         }
+        if (effect?.keep_due && (action === 'apply' || held)) {
+          // A change awaiting sign-off is compared with what you signed, so it answers for the earlier ones too.
+          setDue(cid, held ? heldDue.get(cid) : before);
+          kept.add(cid);
+          break;
+        }
+        if (action === 'apply' || held) kept.delete(cid);
         if (action === 'apply') applyEffect(cid, effect, day, false);
-        else if (action === 'await-signoff' && origin === 'claude') applyEffect(cid, effect, day, true, true);
+        else if (held) applyEffect(cid, effect, day, true, true);
         break;
       }
       case 'signoff':
         { const n = (e.data.fingerprint as { nodes?: unknown[] } | undefined)?.nodes?.length; if (n) size.set(cid, n); }
-        if (e.data.fingerprint) { cardIds.set(cid, idsOf(e.data.fingerprint)); sync(cid, day); }
+        if (e.data.fingerprint) {
+          const effect = e.data.effect as ScheduleEffect | undefined;
+          const hold = kept.has(cid) || effect?.keep_due ? items.get(cid)?.due : undefined;
+          renameCards(cid, e.data.cards_renamed);
+          cardIds.set(cid, idsOf(e.data.fingerprint));
+          sync(cid, day);
+          setDue(cid, hold);
+        }
+        heldDue.delete(cid); kept.delete(cid);
         // A sign-off after a held change carries the effect of the diff you have now accepted.
-        if (e.data.effect && !e.data.with_review) applyEffect(cid, e.data.effect as ScheduleEffect, day, false, true);
+        if (e.data.effect && !e.data.with_review && !(e.data.effect as ScheduleEffect).keep_due) applyEffect(cid, e.data.effect as ScheduleEffect, day, false, true);
         heldCut.delete(cid);
         break;
     }

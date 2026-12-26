@@ -9,19 +9,20 @@
  */
 import { inPlan, validPlan, type StudyPlan } from './plans.ts';
 import { GENERAL_SUBJECTS, gateRule, sortSubjects, subjectLabel, subjectOf as folderSubjectOf, subjectsOf, visible, type GateRule, type SubjectConfig } from './subjects.ts';
-import { changeAction, changeOrigin, diffFingerprints, scheduleEffect, DEFAULT_NOVELTY, DEFAULT_ORIGIN,
-  type DiffResult, type NoveltySettings, type OriginSettings } from './diff.ts';
-import { claudeWriteId, fingerprint, isSourceLine, lineBody, type FpNode, type Fingerprint } from './fingerprint.ts';
+import { changeAction, changeOrigin, diffFingerprints, scheduleEffect, DEFAULT_NOVELTY, KEEP_DUE, DEFAULT_ORIGIN,
+  type DiffResult, type NoveltySettings, type OriginSettings, type ScheduleEffect } from './diff.ts';
+import { embeddedNotes, embeddedText, type NoteText } from './embed.ts';
+import { claudeWriteId, fingerprint, isSourceLine, notesHash, lineBody, type FpNode, type Fingerprint } from './fingerprint.ts';
 import { computeGroups, type CanvasRow, type GroupResult, type Scope } from './groups.ts';
-import { localIso, mergeLogs, ulidFactory, type SrsEvent } from './log.ts';
-import { fsrsParamsOf } from './steps.ts';
-import { FLAGS, hasHistory, lifecycle, replay, stableStringify, type CanvasState, type Lifecycle, type SrsState } from './replay.ts';
-import { rowFromCanvas } from './rows.ts';
-import { findMoved } from './moved.ts';
+import { deviceName, isImport, localIso, mergeLogs, resolveAlias, ulidFactory, type SrsEvent } from './log.ts';
+import { fsrsParamsOf, msOf } from './steps.ts';
+import { FLAGS, lifecycle, studied, replay, stableStringify, type CanvasState, type Lifecycle, type SrsState } from './replay.ts';
+import { isIgnored, rowFromCanvas } from './rows.ts';
+import { overlap } from './moved.ts';
 import { addDays, algorithmFor, daysBetween, normaliseRating, scheduleAll, DEFAULT_SCHEDULER, type ItemSchedule, type ScheduleResult, type SchedulerSettings } from './schedule.ts';
 import { planDay, planDays, reviewPace, DEFAULT_DAILY, type DailySettings, type DayPlan } from './daily.ts';
-import { gate, groupMembers, isTracked, startupCheck, statusExport, type Finding, type VaultCanvas } from './integrity.ts';
-import { canvasCurricula, canvasTags, hasAllTags, hiddenByFrontmatter, normCurriculum, normTag } from './meta.ts';
+import { gate, groupMembers, isTracked, lostFindings, matchLost, startupCheck, statusExport, type Finding, type VaultCanvas } from './integrity.ts';
+import { canvasCurricula, canvasTags, carriesTags, hasAllTags, hiddenByFrontmatter, normCurriculum, normTag } from './meta.ts';
 import type { Loaded, SrsFiles } from './files.ts';
 
 /** One Inbox row: Claude's work (or an unstamped outside change) waiting for your review. */
@@ -57,6 +58,8 @@ export interface EngineDeps {
    * Default: only canvases the engine knows, by path or by name.
    */
   linkResolves?: (target: string, from: string) => boolean;
+  /** Text of a markdown note embedded in a canvas, if read. Without it embedded notes are not followed. */
+  noteText?: NoteText;
 }
 
 export interface Settings {
@@ -67,7 +70,7 @@ export interface Settings {
 }
 
 /** Settings in force: defaults, overridden by `setting.set` events (`novelty.fuzzyThreshold`, ...). */
-export function settingsFrom(state: SrsState, scheduler: Partial<SchedulerSettings> = {}): Settings {
+function settingsFrom(state: SrsState, scheduler: Partial<SchedulerSettings> = {}): Settings {
   const pick = <T extends object>(prefix: string, base: T): T => {
     const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
     for (const [k, v] of Object.entries(state.settings)) if (k.startsWith(prefix + '.') && k.slice(prefix.length + 1) in base) out[k.slice(prefix.length + 1)] = v;
@@ -92,7 +95,7 @@ function checkedScheduler(s: SchedulerSettings): SchedulerSettings {
 }
 
 /** The cards a canvas is scheduled by (step 13): its text and file nodes, by node id. */
-export const cardIdsOf = (fp: { nodes: { id: string; kind: string }[] }): string[] =>
+const cardIdsOf = (fp: { nodes: { id: string; kind: string }[] }): string[] =>
   fp.nodes.filter((n) => n.kind === 'text' || n.kind === 'file').map((n) => n.id);
 
 export interface ChangedNode { change: 'added' | 'removed' | 'edited'; before: string | null; after: string | null; share: number }
@@ -151,14 +154,11 @@ export interface CanvasQueue {
   /** Of those, the due canvases held back by the daily minutes: what *Keep going* brings. */
   over: number;
 }
-/** One deck in the Learn panel's tree: a subject, its groups as subdecks. */
-export interface DeckNode { id: string; label: string; counts: CanvasQueue['counts']; total: number; children: DeckNode[] }
 
-export interface FirstPass {
-  subject: string; label: string; gate: GateRule; members: number; done: number; groups: number; cleared: number;
-  next: { kind: 'group' | 'subject'; key: string; label: string; left: number } | null;
-}
-
+/**
+ * See the head of this file. Open it once with every canvas of the vault, then report each change as it happens.
+ * Every method that changes something appends to the log and folds the new events in before it returns; a read never writes.
+ */
 export class Engine {
   readonly files: SrsFiles;
   readonly scope: Scope;
@@ -170,6 +170,7 @@ export class Engine {
   private readonly newCid: () => string;
   private readonly offset: () => number;
   private readonly linkResolves: (target: string, from: string) => boolean;
+  private readonly noteOf: ((file: string, subpath: string | null) => string | null) | null;
 
   loaded!: Loaded;
   events: SrsEvent[] = [];
@@ -182,6 +183,12 @@ export class Engine {
   private live = new Map<string, Fingerprint>();
   private json = new Map<string, Record<string, unknown>>();
   private pathOfName = new Map<string, string>();
+  /** Every canvas file on disk, readable or not: only a file that is really gone can have moved. */
+  private present = new Set<string>();
+  /** The last content seen at each path, kept after the file goes, so a later move is recognised. */
+  private hashAt = new Map<string, string>();
+  /** Every name a canvas has had, by cid, from the renames in the log. */
+  private names = new Map<string, Set<string>>();
   /** Canvases open here that changed: judged when closed. */
   private dirty = new Set<string>();
   /** Frontmatter `srs: hide`, and frontmatter tags, per path. */
@@ -200,12 +207,45 @@ export class Engine {
     this.offset = d.offset ?? (() => -new Date(this.now()).getTimezoneOffset());
     this.subjects = d.subjects ?? { ...GENERAL_SUBJECTS, defaultGate: 'group' };
     this.schedulerDefaults = d.scheduler ?? {};
+    const read = d.noteText;
+    this.noteOf = read ? (file, subpath) => embeddedText(read, file, subpath) : null;
     this.linkResolves = d.linkResolves ?? ((target) => {
       const t = target.split('#')[0].trim();
       if (this.json.has(t) || this.json.has(`${t}.canvas`)) return true;
       const name = t.replace(/\.canvas$/, '').split('/').pop()!;
       return [...this.json.keys()].some((p) => p.slice(p.lastIndexOf('/') + 1).replace(/\.canvas$/, '') === name);
     });
+  }
+
+  /** Whether this device does the vault's bookkeeping (new, moved and changed canvases). A phone leaves it to the computer:
+   *  half of the files may still be on their way, and each missing one would look like a change. */
+  get keeps(): boolean { return this.files.keeps; }
+
+  /** Read what other devices have logged meanwhile. Returns how many events came. Not during a review. */
+  async pull(): Promise<number> {
+    const r = await this.files.pull(this.events);
+    if (!r) return 0;
+    this.events = mergeLogs([this.events, r.events]).events;
+    this.loaded.incomplete = r.incomplete;
+    this.recompute();
+    this.regroup();
+    if (!this.readOnly) await this.gateAndExport();
+    return r.events.length;
+  }
+
+  private othersMemo: { ev: readonly SrsEvent[]; all: { name: string; at: string }[] } | null = null;
+  /** When each other device last answered something, the latest first, so that you can see whether it has been synced. */
+  others(): { name: string; at: string }[] {
+    if (this.othersMemo?.ev === this.events) return this.othersMemo.all;
+    const last = new Map<string, string>(), mine = deviceName(this.files.dev);
+    for (const e of this.events) {
+      if (e.dev === this.files.dev || isImport(e.dev) || !ANSWERS.has(e.type)) continue;
+      const n = deviceName(e.dev);
+      if (n !== mine && !(Date.parse(last.get(n) ?? '') >= Date.parse(e.ts))) last.set(n, e.ts);
+    }
+    const all = [...last].map(([name, at]) => ({ name, at })).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    this.othersMemo = { ev: this.events, all };
+    return all;
   }
 
   get readOnly(): string | null { return this.loaded?.readOnly ?? this.files.stopped ?? null; }
@@ -230,35 +270,53 @@ export class Engine {
 
   // ---- start-up --------------------------------------------------------------------------------
 
-  async open(vault: readonly VaultCanvas[]): Promise<void> {
+  async open(files: readonly VaultCanvas[]): Promise<void> {
     this.loaded = await this.files.load();
     this.events = this.loaded.events;
     this.recompute();
+    const vault = files.map((c) => (c.blank && this.mayBeBlank(c.path) ? { path: c.path, json: BLANK() } : c));
+    this.hashAt = await this.files.readHashes();
+    for (const c of vault) this.present.add(c.path);
     for (const c of vault) if (c.json) { this.json.set(c.path, c.json); this.indexMeta(c.path, c.json); }
-    const r = startupCheck(this.state, vault, this.scope, this.newCid, undefined, { allParents: this.allParents });
+    const r = startupCheck(this.state, vault, this.scopeNow(), this.newCid, undefined, { allParents: this.allParents, hashAt: this.hashAt, noteOf: this.noteOf });
     this.findings = r.findings;
     this.live = r.live;
+    for (const [p, fp] of r.live) this.hashAt.set(p, fp.content_hash);
     this.pathOfName = r.pathOfName;
-    for (const c of vault) if (c.json) { const row = rowFromCanvas(c.path, c.json); if (row) this.rows.set(c.path, row); }
+    for (const c of vault) if (c.json && !isIgnored(c.path)) { const row = rowFromCanvas(c.path, c.json); if (row) this.rows.set(c.path, row); }
     this.groups = r.groups;
-    if (this.readOnly) return;
+    if (this.readOnly || !this.keeps) return;
     await this.log(r.identity.map((x) => this.ev(x.type, x.cid, x.data)));
+    for (const x of r.identity) if (x.type === 'canvas.moved') { this.regroup(); await this.judge(String(x.data.to), false); }
     for (const ch of r.changed) await this.judge(ch.path, false);
     await this.gateAndExport();
   }
 
   // ---- vault events ----------------------------------------------------------------------------
 
-  /** A canvas was created or modified. `openHere`: a canvas view on this device shows it. */
-  async canvasChanged(path: string, json: Record<string, unknown> | null, openHere: boolean): Promise<void> {
+  /** A file with no bytes is a canvas Obsidian has just made, unless you have studied it: then it is half a
+   *  write or not downloaded, and reads as unavailable. */
+  private mayBeBlank(path: string): boolean { const c = this.canvasOf(path); return !c || !studied(c); }
+
+  /** A canvas was created or modified. `openHere`: a canvas view on this device shows it. `blank`: the file has no bytes. */
+  async canvasChanged(path: string, read: Record<string, unknown> | null, openHere: boolean, blank = false): Promise<void> {
+    const json = !read && blank && this.mayBeBlank(path) ? BLANK() : read;
+    this.present.add(path);
     if (!isTracked(path) && !path.startsWith('01 library/')) return;
+    const wasHere = this.json.has(path);
     this.updateVault(path, json);
     if (!isTracked(path) || !json || this.readOnly) return;
+    if (!this.keeps) { if (openHere && this.state.paths[path]) this.dirty.add(path); return; }
+    const owner = this.canvasOf(path);
+    if (owner && !wasHere && this.isAnother(owner, path)) {
+      // Deleted, then a new canvas made under the same name: it starts unread. The old history stays in the log.
+      await this.log([this.ev('canvas.moved', owner.cid, { from: path, to: null, how: 'replaced' })]);
+    }
     if (!this.state.paths[path]) {
       // A canvas moved on disk while Obsidian is open arrives as a create (and a delete, in either order):
       // an exact, unique content match with a signed-off canvas whose file is gone keeps its history.
-      const m = this.matchMoves(null, [path])[0];
-      if (m) await this.log([this.ev('canvas.moved', m.cid, { from: this.state.canvases[m.cid].path, to: path, how: 'fingerprint' })]);
+      const m = this.matchMoves({ paths: [path] })[0];
+      if (m) await this.moved(m.cid, path, 'fingerprint');
       else await this.log([this.ev('canvas.seen', this.newCid(), { path })]);
       await this.gateAndExport();
       return;
@@ -266,6 +324,14 @@ export class Engine {
     if (openHere) { this.dirty.add(path); return; }
     await this.judge(path, false);
     await this.gateAndExport();
+  }
+
+  /** A markdown note changed: the canvases that show it are judged as if you had edited that card. */
+  async noteEdited(file: string): Promise<void> {
+    if (this.readOnly || !this.keeps) return;
+    const paths = [...this.json].filter(([p, j]) => isTracked(p) && !this.dirty.has(p) && embeddedNotes(j).includes(file)).map(([p]) => p);
+    for (const p of paths) await this.judge(p, true);
+    if (paths.length) await this.gateAndExport();
   }
 
   /** The canvas is no longer open here (leaf closed, another file shown, plugin unloading). */
@@ -279,47 +345,82 @@ export class Engine {
 
   async renamed(oldPath: string, newPath: string): Promise<void> {
     const json = this.json.get(oldPath) ?? null;
+    this.present.delete(oldPath);
+    this.present.add(newPath);
     this.updateVault(oldPath, null);
-    this.updateVault(newPath, json);
+    // Nothing known under the old name says nothing about the canvas now at the new one.
+    if (json || !this.json.has(newPath)) this.updateVault(newPath, json);
     if (this.dirty.delete(oldPath)) this.dirty.add(newPath);
+    if (this.readOnly) return;
     const cid = this.state.paths[oldPath];
-    if (!cid || this.readOnly) return;
+    if (!cid) {
+      // From a folder that is not read (the library, a set-aside folder): it is new here.
+      if (json && !this.state.paths[newPath]) await this.canvasChanged(newPath, json, this.dirty.has(newPath));
+      return;
+    }
     if (isTracked(newPath)) await this.log([this.ev('canvas.moved', cid, { from: oldPath, to: newPath, how: 'obsidian' })]);
     else await this.log([this.ev('canvas.moved', cid, { from: oldPath, to: newPath, how: 'obsidian', untracked: true })]);
+    this.regroup();
     await this.gateAndExport();
   }
 
   async deleted(path: string): Promise<void> {
-    const cid = this.state.paths[path];
+    this.present.delete(path);
     this.updateVault(path, null);
     this.dirty.delete(path);
-    // The create came first and was seen under a fresh cid: take that path back.
-    if (cid && !this.readOnly && this.state.canvases[cid]?.signoff?.fingerprint) {
-      const fresh = [...this.live.keys()].filter((p) => {
-        const o = this.state.paths[p];
-        return o !== undefined && o !== cid && this.state.canvases[o] !== undefined && !hasHistory(this.state.canvases[o]);
-      });
-      const m = this.matchMoves([cid], fresh)[0];
-      if (m) await this.log([this.ev('canvas.moved', cid, { from: path, to: m.path, how: 'fingerprint' })]);
-    }
-    if (!this.readOnly) await this.gateAndExport(); // history stays; integrity reports it at start-up
+    // When the create came first it was seen under a fresh cid: the gate below takes that path back.
+    if (!this.readOnly) await this.gateAndExport(); // history stays; Vault check lists it
+  }
+
+  /** A canvas is now at `to`: log it, rebuild the groups under its new name, and judge what changed on the way. */
+  private async moved(cid: string, to: string, how: string): Promise<void> {
+    await this.log([this.ev('canvas.moved', cid, { from: this.state.canvases[cid].path, to, how })]);
+    this.regroup();
+    await this.judge(to, false);
+  }
+
+  /**
+   * Your answer to "moved and edited at once" (Vault check): the canvas at `path` is the one whose file is gone.
+   * Its history moves there; a canvas already studied on its own is never taken over.
+   */
+  async adopt(cid: string, path: string): Promise<void> {
+    const c = this.state.canvases[cid], o = this.need(path).c;
+    if (!c || c.path === null || this.present.has(c.path)) throw new Error('That canvas is not missing.');
+    if (studied(o)) throw new Error(`${path} has its own sign-off or reviews: nothing was changed.`);
+    await this.moved(cid, path, 'chosen');
+    await this.gateAndExport();
+  }
+
+  /** Whether the file now at the path of `c`, which had gone, is a different canvas: nothing in common with what you
+   *  signed (no card, no card id), and not written by Claude since. */
+  private isAnother(c: CanvasState, path: string): boolean {
+    const now = this.live.get(path);
+    if (!now || !studied(c)) return false;
+    const old = c.signoff?.fingerprint;
+    if (!old) return now.nodes.length === 0;
+    if (now.claude_write_id !== null && now.claude_write_id !== old.claude_write_id) return false;
+    const ids = new Set(old.nodes.map((n) => n.id));
+    return !now.nodes.some((n) => ids.has(n.id)) && overlap(old, now) === 0;
   }
 
   // ---- your actions -----------------------------------------------------------------------------
 
   /** Mark reviewed. Returns advisory warnings (source lines still present). */
   async markReviewed(path: string): Promise<{ warnings: string[] }> {
+    // An edit made while the canvas is open counts before the sign-off, as before a rating: a reworded card starts again.
+    if (this.dirty.delete(path)) await this.judge(path, true);
+    // On a phone a canvas may be here before the computer has met it. If both meet it, the earlier one keeps the history.
+    if (!this.keeps && !this.state.paths[path] && this.json.has(path) && isTracked(path)) await this.log([this.ev('canvas.seen', this.newCid(), { path })]);
     const { cid, json, c } = this.need(path);
     const fp = this.fp(path, json);
-    const data: Record<string, unknown> = { fingerprint: fp, claude_write_id: claudeWriteId(json) };
+    const data: Record<string, unknown> = { fingerprint: fp, claude_write_id: claudeWriteId(json), ...this.renamedCards(c, fp) };
     // A held unstamped change, accepted now: its effect reaches the schedule at this sign-off.
     if (c.queued && c.pending?.origin === 'outside-unstamped' && c.signoff?.fingerprint) {
-      const eff = scheduleEffect(diffFingerprints(c.signoff.fingerprint, fp, this.settings.novelty));
+      const eff = this.effectOf(c, c.signoff.fingerprint, fp, diffFingerprints(c.signoff.fingerprint, fp, this.settings.novelty)).effect;
       if (eff) data.effect = eff;
     }
-    this.dirty.delete(path);
     await this.log([this.ev('signoff', cid, data)]);
-    await this.gateAndExport();
+    await this.gateAndExport(cid);
     const src = fp.nodes.filter((n) => n.kind === 'text' && n.raw.split('\n').some((l) => isSourceLine(lineBody(l)))).length;
     return { warnings: src ? [src === 1 ? '1 node still carries a source line' : `${src} nodes still carry a source line`] : [] };
   }
@@ -372,37 +473,14 @@ export class Engine {
     await this.log([this.ev('drill', cid, { rating, ms: Math.round(ms), queued: !!c.queued, ...this.cardStamp(path, missed) })]);
   }
 
-  /**
-   * Just learned and not yet recalled: signed off today with no rating since, so they come up in
-   * today's review like a new card after its first viewing. With `wanted`, only those with all these tags.
-   */
-  newlyLearned(wanted: readonly string[] = []): string[] {
-    const day = this.today();
-    const rated = new Set(this.events.filter((e) => (e.type === 'review' || e.type === 'drill') && e.ts.slice(0, 10) === day && e.unit).map((e) => e.unit!.id));
-    const undone = new Set(this.events.filter((e) => e.type === 'review.undone').flatMap((e) => (e.data.events as string[]) ?? []));
-    for (const e of this.events) if (undone.has(e.id) && e.unit && e.ts.slice(0, 10) === day) {
-      // A rating undone today does not count: the canvas is back in today's review.
-      if (!this.events.some((x) => (x.type === 'review' || x.type === 'drill') && x.unit?.id === e.unit!.id && x.ts.slice(0, 10) === day && !undone.has(x.id))) rated.delete(e.unit.id);
-    }
-    return this.learnedOn(day).filter((cid) => !rated.has(cid) && hasAllTags(this.tagsOf(this.pathOf(cid)!), wanted));
-  }
-
-  /** Canvases first learned (signed off with the button or an import) on `day`, visible, oldest first. */
-  learnedOn(day = this.today()): string[] {
-    const out: { cid: string; at: string }[] = [];
-    for (const c of Object.values(this.state.canvases)) {
-      if (!c.signoff || c.signoff.source === 'review' || !c.path || !this.live.has(c.path) || this.hiddenBy(c.path)) continue;
-      if (c.signoff.at.slice(0, 10) === day) out.push({ cid: c.cid, at: c.signoff.at });
-    }
-    return out.sort((a, b) => (a.at < b.at ? -1 : 1)).map((x) => x.cid);
-  }
-
   /** Card ids on the canvas now, and the misses among them, for a review event. */
-  private cardStamp(path: string, missed: readonly string[]): { card_ids?: string[]; missed?: string[] } {
+  private cardStamp(path: string, missed: readonly string[]): { card_ids?: string[]; missed?: string[]; cards_renamed?: Record<string, string> } {
     const json = this.json.get(path);
     if (!json) return {};
-    const ids = cardIdsOf(this.fp(path, json));
-    return { card_ids: ids, missed: missed.filter((id) => ids.includes(id)) };
+    const fp = this.fp(path, json);
+    const ids = cardIdsOf(fp);
+    const c = this.canvasOf(path);
+    return { card_ids: ids, missed: missed.filter((id) => ids.includes(id)), ...(c ? this.renamedCards(c, fp) : {}) };
   }
 
   /** Cards you marked missed at this canvas's last review still in force (highlighted at the next one, step 13). */
@@ -412,7 +490,7 @@ export class Engine {
     const undone = new Set(this.events.filter((e) => e.type === 'review.undone').flatMap((e) => (e.data.events as string[]) ?? []));
     for (let i = this.events.length - 1; i >= 0; i--) {
       const e = this.events[i];
-      if ((e.type === 'review' || e.type === 'drill') && e.unit?.id === cid && !undone.has(e.id)) return Array.isArray(e.data.missed) ? (e.data.missed as string[]) : [];
+      if ((e.type === 'review' || e.type === 'drill') && e.unit && resolveAlias(this.state.aliases, e.unit.id) === cid && !undone.has(e.id)) return Array.isArray(e.data.missed) ? (e.data.missed as string[]) : [];
     }
     return [];
   }
@@ -440,29 +518,9 @@ export class Engine {
     return { path: last.path };
   }
 
-  /** Days until the next review for each rating, as the scheduler would set them now (buttons show these). */
-  previewDays(path: string, missed: readonly string[] = []): Record<string, number> {
-    const cid = this.state.paths[path];
-    if (!cid || !this.schedule.items.has(cid)) return {};
-    const ratings = this.settings.scheduler.buttons === 'two' ? ['fail', 'pass'] : ['again', 'hard', 'good', 'easy'];
-    const ts = localIso(this.now(), this.offset());
-    const out: Record<string, number> = {};
-    // The scheduler keeps every canvas apart, so this canvas's events (under any alias) and the undo
-    // records give the same answer as the whole log, at a fraction of the cost.
-    const own = this.eventsOf(cid);
-    const stamp = { ...this.planStamp(path), ...this.cardStamp(path, missed) };
-    for (const rating of ratings) {
-      const fake: SrsEvent = { v: 1, id: '~preview', ts, dev: this.files.dev, type: 'review', unit: { kind: 'canvas', id: cid }, data: { rating, ...stamp } };
-      const it = scheduleAll([...own, fake], this.settings.scheduler, this.state.aliases).items.get(cid);
-      if (it) out[rating] = daysBetween(this.today(), it.due);
-    }
-    return out;
-  }
-
   /** The events the scheduler reads for one canvas: those on it under any of its ids, and every undo record. */
   private eventsOf(cid: string): SrsEvent[] {
-    const aliases = this.state.aliases;
-    const resolve = (c: string) => { for (let i = 0; i < 64 && aliases[c]; i++) c = aliases[c]; return c; };
+    const aliases = this.state.aliases, resolve = (c: string) => resolveAlias(aliases, c);
     return this.events.filter((e) => e.type === 'review.undone' || (e.unit?.kind === 'canvas' && resolve(e.unit.id) === cid));
   }
 
@@ -477,7 +535,7 @@ export class Engine {
     const reviews = new Map<string, ItemSchedule>();
     for (const [cid, it] of this.schedule.items) {
       const p = this.pathOf(cid);
-      if (!p || this.hiddenBy(p) || (plan && !this.inPlan(p, plan)) || it.state === 'new' || !include(p)) continue;
+      if (!p || !this.live.has(p) || this.hiddenBy(p) || (plan && !this.inPlan(p, plan)) || it.state === 'new' || !include(p)) continue;
       if ((it.state ?? 'review') === 'review') { reviews.set(cid, it); continue; }
       const i = Math.max(0, daysBetween(today, it.due));
       if (i >= days) continue;
@@ -501,8 +559,7 @@ export class Engine {
     const today = this.today();
     const key = `${today} ${this.events.length} ${this.events[this.events.length - 1]?.id ?? ''}`;
     if (this.dueRated?.key === key) return this.dueRated.list;
-    const aliases = this.state.aliases;
-    const resolve = (c: string) => { for (let i = 0; i < 64 && aliases[c]; i++) c = aliases[c]; return c; };
+    const aliases = this.state.aliases, resolve = (c: string) => resolveAlias(aliases, c);
     const undone = this.events.filter((e) => e.type === 'review.undone');
     const gone = new Set(undone.flatMap((e) => (e.data.events as string[]) ?? []));
     const first = new Map<string, string>();
@@ -627,38 +684,6 @@ export class Engine {
     return sortSubjects(by.keys(), this.subjects).map((s) => by.get(s)!);
   }
 
-  /**
-   * First pass per subject. A group-gated subject counts group memberships and cleared groups and
-   * names the unfinished group closest to clearing; a sign-off subject counts canvases and offers
-   * its unreviewed canvases as the next thing to learn.
-   */
-  firstPass(): FirstPass[] {
-    const left = (g: GroupView) => g.members.filter((m) => m.state === 'draft' || m.state === 'missing').length;
-    const plan = this.activePlan();
-    return this.subjectViews().filter((v) => !plan || !plan.subjects.length || plan.subjects.includes(v.id)).map((v) => {
-      if (v.gate === 'group') {
-        const open = v.groups.filter((g) => !g.cleared).sort((a, b) => left(a) - left(b));
-        // Canvases in no group that still join on sign-off (seen through a tag rule) count here too.
-        const joining = v.loose.filter((m) => m.joins);
-        const joinTodo = joining.filter((m) => m.state === 'draft' || m.state === 'changed').length;
-        return {
-          subject: v.id, label: v.label, gate: v.gate, groups: v.groups.length, cleared: v.groups.filter((g) => g.cleared).length,
-          members: v.groups.reduce((n, g) => n + g.members.length, 0) + joining.length,
-          done: v.groups.reduce((n, g) => n + g.members.length - left(g), 0) + joining.length - joinTodo,
-          next: open.length ? { kind: 'group' as const, key: open[0].parent, label: open[0].parent, left: left(open[0]) }
-            : joinTodo ? { kind: 'subject' as const, key: v.id, label: v.label, left: joinTodo } : null,
-        };
-      }
-      const todo = v.loose.filter((m) => m.state === 'draft' || m.state === 'changed').length
-        + v.groups.reduce((n, g) => n + left(g), 0);
-      return {
-        subject: v.id, label: v.label, gate: v.gate, groups: v.groups.length, cleared: v.groups.filter((g) => g.cleared).length,
-        members: v.total, done: v.done,
-        next: todo ? { kind: 'subject' as const, key: v.id, label: v.label, left: todo } : null,
-      };
-    });
-  }
-
   /** Schedule facts for one canvas: due date, current interval, reviews, lapses. */
   itemOf(path: string): { due: string; interval: number | null; reviews: number; lapses: number; lastReview: string | null } | null {
     const cid = this.state.paths[path];
@@ -683,7 +708,12 @@ export class Engine {
     return cid ? this.state.canvases[cid] : null;
   }
 
-  pathOf(cid: string): string | null { return this.state.canvases[cid]?.path ?? null; }
+  /** Where a canvas is now; an id folded into another (a move matched later) follows it. */
+  pathOf(cid: string): string | null {
+    let c = cid;
+    for (let i = 0; i < 64 && this.state.aliases[c]; i++) c = this.state.aliases[c];
+    return this.state.canvases[c]?.path ?? null;
+  }
 
   // ---- hiding and tags ----------------------------------------------------------------
 
@@ -724,9 +754,6 @@ export class Engine {
     const list = Array.isArray(c) ? c : typeof c === 'string' ? [c] : [];
     return [...new Set(list.map(normCurriculum).filter(Boolean))];
   }
-
-  /** The first curriculum studied now, or null: where a single default is needed. */
-  currentCurriculum(): string | null { return this.studyingNow()[0] ?? null; }
 
   /** Every curriculum known: the settings list in its order, then any other found on canvases or in your choices, alphabetically. */
   knownCurricula(): { id: string; label: string; now: boolean }[] {
@@ -781,8 +808,6 @@ export class Engine {
   }
 
   /** Current (true: into the first curriculum studied now), not current (false: out of every one), or back to the file (null). */
-  async setCurrent(path: string, member: boolean | null): Promise<void> { await this.setCurrentMany([path], member); }
-
   async setCurrentMany(paths: readonly string[], member: boolean | null): Promise<number> {
     const now = this.studyingNow();
     if (!now.length) throw new Error('No curriculum is being studied now (Settings, What it sees).');
@@ -821,8 +846,9 @@ export class Engine {
     const missed = new Map<string, number>();
     for (const e of this.events) {
       if ((e.type !== 'drill' && e.type !== 'review') || !e.unit || undone.has(e.id)) continue;
-      if (e.type === 'drill') drills.set(e.unit.id, (drills.get(e.unit.id) ?? 0) + 1);
-      missed.set(e.unit.id, Array.isArray(e.data.missed) ? e.data.missed.length : 0);
+      const cid = resolveAlias(this.state.aliases, e.unit.id);
+      if (e.type === 'drill') drills.set(cid, (drills.get(cid) ?? 0) + 1);
+      missed.set(cid, Array.isArray(e.data.missed) ? e.data.missed.length : 0);
     }
     const out: BrowseCanvas[] = [];
     for (const [path, fp] of this.live) {
@@ -867,7 +893,7 @@ export class Engine {
   }
 
   async setTag(paths: readonly string[], tag: string, on: boolean): Promise<number> {
-    const t = tag.replace(/^#/, '').trim();
+    const t = normTag(tag);
     if (!t) return 0;
     const evs: SrsEvent[] = [];
     for (const p of paths) {
@@ -914,23 +940,6 @@ export class Engine {
     await this.log([this.ev('canvas.note', cid, { text: text.trim() })]);
   }
 
-  /** Tags on canvases that can be reviewed (queued, not hidden), with counts, most common first. */
-  tagCounts(): { tag: string; n: number }[] {
-    const n = new Map<string, number>();
-    for (const cid of this.schedule.items.keys()) {
-      const p = this.pathOf(cid);
-      if (!p || this.hiddenBy(p)) continue;
-      for (const t of this.tagsOf(p)) n.set(t, (n.get(t) ?? 0) + 1);
-    }
-    return [...n].map(([tag, k]) => ({ tag, n: k })).sort((a, b) => b.n - a.n || (a.tag < b.tag ? -1 : 1));
-  }
-
-  /** Review all matching now: every queued, unhidden canvas with all the tags, most overdue first. */
-  matchingNow(wanted: readonly string[]): string[] {
-    return [...this.schedule.items].filter(([cid]) => { const p = this.pathOf(cid); return p !== null && !this.hiddenBy(p) && hasAllTags(this.tagsOf(p), wanted); })
-      .sort(([a, x], [b, y]) => (x.due < y.due ? -1 : x.due > y.due ? 1 : a < b ? -1 : 1)).map(([cid]) => cid);
-  }
-
   // ---- Learn ----------------------------------------------------------------------------
 
   /** Deck ids a canvas belongs to: `s:<subject>` for each subject, `g:<parent>` for each group it is in. */
@@ -975,13 +984,14 @@ export class Engine {
       const st = it.state ?? 'review';
       // A New card whose sign-off you undid stays out of Learn until you sign it off again (nothing in the log changes).
       if (st === 'new' && !this.state.canvases[cid]?.signoff) continue;
-      if (st === 'new') fresh.push({ cid, path, bucket: 'new', at: null, k: this.state.canvases[cid]?.signoff?.at ?? '' });
+      if (st === 'new') fresh.push({ cid, path, bucket: 'new', at: null, k: `${this.state.canvases[cid]?.queued?.at ?? ''} ${this.state.canvases[cid]?.signoff?.at ?? ''}` });
       else if (st === 'learning' || st === 'relearning') {
         if (Date.parse(it.due_at!) <= horizon) learning.push({ cid, path, bucket: 'learning', at: it.due_at! });
         else if (it.due <= today) later.push({ cid, path, at: it.due_at! });
       } else if (it.due <= today) due.set(cid, it);
     }
-    learning.sort((a, b) => (a.at! < b.at! ? -1 : a.at! > b.at! ? 1 : a.cid < b.cid ? -1 : 1));
+    // By the moment, not the text: a time written in another time zone reads earlier or later than it is.
+    learning.sort((a, b) => msOf(a.at!) - msOf(b.at!) || (a.cid < b.cid ? -1 : 1));
     fresh.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.cid < b.cid ? -1 : 1));
     const pace = this.pace();
     const day = planDay(today, due, (cid) => this.live.get(this.pathOf(cid)!)?.nodes.length ?? 0, pace, plan ? plan.minutes : this.settings.daily.capMinutes, this.minutesUsed(pace.secondsPerNode));
@@ -989,26 +999,8 @@ export class Engine {
     const newTaken = fresh.slice(0, newLeft === Infinity ? fresh.length : newLeft);
     const queue: QueueEntry[] = [...learning, ...day.today.map((x) => ({ cid: x.cid, path: this.pathOf(x.cid)!, bucket: 'due' as const, at: null })),
       ...newTaken.map(({ k: _k, ...e }) => e)];
-    later.sort((a, b) => (a.at < b.at ? -1 : 1));
+    later.sort((a, b) => msOf(a.at) - msOf(b.at) || (a.cid < b.cid ? -1 : 1));
     return { queue, counts: { new: newTaken.length, learning: learning.length, due: day.today.length }, later, carried: day.carried.length + fresh.length - newTaken.length, over: day.carried.length };
-  }
-
-  /** The deck tree with counts per deck (each deck counted as if chosen alone, as Anki does). */
-  deckTree(): DeckNode[] {
-    const q = this.learnQueue();
-    const count = (pred: (path: string) => boolean) => {
-      const c = { new: 0, learning: 0, due: 0 };
-      for (const e of q.queue) if (pred(e.path)) c[e.bucket]++;
-      return c;
-    };
-    return this.subjectViews().map((v) => ({
-      id: `s:${v.id}`, label: v.label, total: v.total,
-      counts: count((p) => this.subjectsOf(p).includes(v.id)),
-      children: v.groups.map((g) => {
-        const paths = new Set(g.members.map((m) => m.path).filter((p): p is string => !!p));
-        return { id: `g:${g.parent}`, label: g.parent, total: paths.size, counts: count((p) => paths.has(p)), children: [] };
-      }),
-    }));
   }
 
   /** Minutes until the next showing for each rating (a learning step, or whole days), for the rating buttons. */
@@ -1017,6 +1009,8 @@ export class Engine {
     if (!cid || !this.schedule.items.has(cid)) return {};
     const ratings = this.settings.scheduler.buttons === 'two' ? ['fail', 'pass'] : ['again', 'hard', 'good', 'easy'];
     const ts = this.nowIso();
+    // The scheduler keeps every canvas apart, so this canvas's events (under any alias) and the undo
+    // records give the same answer as the whole log, at a fraction of the cost.
     const own = this.eventsOf(cid);
     const stamp = { ...this.planStamp(path), ...this.cardStamp(path, missed) };
     const out: Record<string, number> = {};
@@ -1038,7 +1032,7 @@ export class Engine {
     const items = new Map([...this.schedule.items].filter(([cid, it]) => {
       if ((it.state ?? 'review') !== 'review') return false; // New and learning canvases are counted by learnQueue
       const p = this.pathOf(cid);
-      if (p === null || this.hiddenBy(p)) return false;
+      if (p === null || !this.live.has(p) || this.hiddenBy(p)) return false;
       if (plan && !this.inPlan(p, plan)) { if (it.due <= this.today()) outside++; return false; }
       return hasAllTags(this.tagsOf(p), want);
     }));
@@ -1094,7 +1088,7 @@ export class Engine {
 
   /** Your edits judged while the canvas was closed here, not yet dismissed. */
   changedElsewhere(): { event: string; path: string; at: string; summary: unknown }[] {
-    return this.events.filter((e) => e.type === 'change.detected' && e.data.origin === 'his-elsewhere' && !this.state.dismissed[e.id])
+    return this.events.filter((e) => e.type === 'change.detected' && e.data.origin === 'his-elsewhere' && !this.state.dismissed[e.id] && this.live.has(this.pathOf(e.unit!.id) ?? ''))
       .map((e) => ({ event: e.id, path: this.pathOf(e.unit!.id) ?? '?', at: e.ts, summary: e.data.summary }));
   }
 
@@ -1140,22 +1134,59 @@ export class Engine {
     return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.path < b.path ? -1 : 1));
   }
 
+  /** A deck id saved under a parent's old name (`g:<parent>`), as it is called now. */
+  deckNow(id: string): string {
+    if (!id.startsWith('g:')) return id;
+    const was = id.slice(2);
+    if (this.groups.parents.some((p) => p.name === was)) return id;
+    const now = this.groups.parents.find((p) => this.wasCalled(p.name, was));
+    return now ? `g:${now.name}` : id;
+  }
+
   /** Vault check: problems in the log or the vault, shown with Subjects, not in the Inbox. */
-  vaultCheck(): { findings: Finding[]; notices: string[] } {
+  vaultCheck(chosenTags: readonly string[] = []): { findings: Finding[]; notices: string[] } {
     const notices: string[] = [];
     if (this.readOnly) notices.push(`Read only: ${this.readOnly}`);
     if (this.loaded.incomplete.length) notices.push(`Waiting for sync from: ${this.loaded.incomplete.join(', ')}. Counts may be incomplete.`);
     for (const f of this.loaded.findings) notices.push(`${f.file}: ${f.problem}`);
     for (const f of this.state.findings) notices.push(`log: ${f.problem}`);
     // Hidden canvases leave the Inbox too; a finding about only hidden canvases goes with them.
-    const findings = this.findings.map((f) => {
-      const paths = f.paths.filter((p) => !this.hiddenBy(p));
+    const all = [...this.findingsNow(), ...this.tagFindings(chosenTags)];
+    const findings = all.map((f) => {
+      const paths = f.kind === 'history-missing' ? f.paths : f.paths.filter((p) => !this.hiddenBy(p));
       const message = f.kind === 'outside-groups'
         ? `${paths.length} canvases are linked by no parent in their subject: ${this.subjects.orphans === 'wait' ? 'they wait until a parent links them' : 'each joins the queue when you review it'}`
         : f.message;
       return { ...f, paths, message };
-    }).filter((f, i) => f.paths.length || !this.findings[i].paths.length);
+    }).filter((f, i) => f.paths.length || !all[i].paths.length);
     return { findings, notices };
+  }
+
+  /** The start-up findings brought up to date with what was renamed, deleted or made since. */
+  private findingsNow(): Finding[] {
+    const out: Finding[] = [];
+    for (const f of this.findings) {
+      if (f.kind === 'move-ambiguous' || f.kind === 'history-missing' || (f.kind === 'unreadable' && !f.paths.some((p) => this.present.has(p) && !this.json.has(p)))) continue;
+      if (f.kind === 'outside-groups') { out.push({ ...f, paths: this.groups.outside.map((n) => this.pathOfName.get(n) ?? n) }); continue; }
+      if (f.kind === 'duplicate-basename') {
+        const paths = f.paths.filter((p) => this.present.has(p));
+        if (paths.length > 1) out.push({ ...f, paths });
+        continue;
+      }
+      out.push(f);
+    }
+    const said = new Set(out.flatMap((f) => (f.kind === 'unreadable' ? f.paths : [])));
+    for (const p of [...this.present].sort()) if (!this.json.has(p) && !isIgnored(p) && !said.has(p)) out.push({ kind: 'unreadable', message: `cannot read ${p}`, paths: [p] });
+    return [...out, ...lostFindings(this.state, matchLost(this.state, this.live, this.present, this.hashAt))];
+  }
+
+  /** A plan, or the tags ticked under What counts, asking for a tag no canvas carries: renamed, probably. */
+  private tagFindings(chosen: readonly string[]): Finding[] {
+    const carried = [...this.live.keys()].map((p) => this.tagsOf(p));
+    const none = (t: string) => !carried.some((have) => carriesTags(have, [t]));
+    const say = (who: string, tags: readonly string[]): Finding[] => tags.filter(none)
+      .map((t) => ({ kind: 'plan-tag', paths: [], message: `${who} asks for the tag #${t}, which no canvas carries: was it renamed?` }));
+    return [...this.plans().flatMap((p) => say(`The plan "${p.name}"`, p.tags)), ...say('What counts', chosen)];
   }
 
   /** What changed since your last sign-off, node by node, before and after. */
@@ -1218,13 +1249,13 @@ export class Engine {
     const aliasesBefore = this.state ? stableStringify(this.state.aliases) : null;
     this.state = replay(this.events);
     this.settings = settingsFrom(this.state, this.schedulerDefaults);
+    if (!added || added.some((e) => e.type === 'canvas.moved')) this.readNames();
     const sameAliases = aliasesBefore === stableStringify(this.state.aliases);
     if (!added || !this.schedule || !sameAliases || added.some((e) => e.type === 'setting.set')) {
       this.schedule = scheduleAll(this.events, this.settings.scheduler, this.state.aliases);
       return;
     }
-    const aliases = this.state.aliases;
-    const resolve = (c: string) => { for (let i = 0; i < 64 && aliases[c]; i++) c = aliases[c]; return c; };
+    const aliases = this.state.aliases, resolve = (c: string) => resolveAlias(aliases, c);
     const touched = new Set<string>();
     const byId = new Map<string, SrsEvent>();
     for (const e of added) {
@@ -1243,22 +1274,54 @@ export class Engine {
     this.schedule = { ...this.schedule, items };
   }
 
-  /** Exact, unique fingerprint matches between signed-off canvases whose file is gone and candidate paths. */
-  private matchMoves(only: string[] | null, candidates: string[]): { cid: string; path: string }[] {
-    const lost = Object.values(this.state.canvases).filter((c) => c.path !== null && isTracked(c.path) && !this.json.has(c.path)
-      && c.signoff?.fingerprint && (only === null || only.includes(c.cid)));
-    const found = candidates.filter((p) => this.live.has(p)).map((p) => ({ path: p, fp: this.live.get(p)! }));
-    if (!lost.length || !found.length) return [];
-    return findMoved(lost.map((c) => ({ cid: c.cid, fp: c.signoff!.fingerprint! })), found).moved;
+  private readNames(): void {
+    this.names = new Map();
+    const aliases = this.state.aliases;
+    for (const e of this.events) {
+      if (e.type !== 'canvas.moved' || !e.unit) continue;
+      const cid = resolveAlias(aliases, e.unit.id);
+      const names = this.names.get(cid) ?? new Set<string>();
+      for (const p of [e.data.from, e.data.to]) if (typeof p === 'string') names.add(nameOf(p));
+      this.names.set(cid, names);
+    }
   }
+
+  /** Exact, unique content matches between your canvases whose file is gone and canvases never studied. */
+  private matchMoves(only: { paths?: string[] } = {}): { cid: string; path: string }[] {
+    return matchLost(this.state, this.live, this.present, this.hashAt, only).moved;
+  }
+
+  /** Whether the canvas now called `name` was once called `was`. */
+  private wasCalled(name: string, was: string): boolean {
+    for (const [cid, names] of this.names) {
+      const p = names.has(was) ? this.state.canvases[cid]?.path : null;
+      if (p && nameOf(p) === name) return true;
+    }
+    return false;
+  }
+
+  /** The parent list with renamed parents under their new names, in their old places. */
+  private scopeNow(): Scope {
+    const now = new Map<string, string>();
+    for (const [cid, names] of this.names) {
+      const p = this.state.canvases[cid]?.path;
+      if (p && !p.includes('/individual/')) for (const n of names) if (n !== nameOf(p)) now.set(n, nameOf(p));
+    }
+    if (!now.size) return this.scope;
+    const taken = new Set([...this.present].map(nameOf));
+    const follow = (xs: string[]) => [...new Set(xs.map((n) => (taken.has(n) ? n : now.get(n) ?? n)))];
+    return Object.fromEntries(Object.entries(this.scope).map(([k, xs]) => [k, follow(xs)])) as Scope;
+  }
+
+  private regroup(): void { this.groups = computeGroups([...this.rows.values()], this.scopeNow(), { allParents: this.allParents }); }
 
   private updateVault(path: string, json: Record<string, unknown> | null): void {
     this.indexMeta(path, json);
     if (json) {
       this.json.set(path, json);
-      const row = rowFromCanvas(path, json);
+      const row = isIgnored(path) ? null : rowFromCanvas(path, json);
       if (row) this.rows.set(path, row); else this.rows.delete(path);
-      if (isTracked(path)) this.live.set(path, fingerprint(path, json));
+      if (isTracked(path)) { const fp = fingerprint(path, json, undefined, this.noteOf); this.live.set(path, fp); this.hashAt.set(path, fp.content_hash); }
     } else {
       this.json.delete(path);
       this.rows.delete(path);
@@ -1269,7 +1332,7 @@ export class Engine {
       const name = p.slice(p.lastIndexOf('/') + 1).replace(/\.canvas$/, '');
       if (p.startsWith('year 4/') && !this.pathOfName.has(name)) this.pathOfName.set(name, p);
     }
-    this.groups = computeGroups([...this.rows.values()], this.scope, { allParents: this.allParents });
+    this.regroup();
   }
 
   private indexMeta(path: string, json: Record<string, unknown> | null): void {
@@ -1279,7 +1342,7 @@ export class Engine {
   }
 
   private fp(path: string, json: Record<string, unknown>): Fingerprint {
-    const fp = fingerprint(path, json, this.state.paths[path]);
+    const fp = fingerprint(path, json, this.state.paths[path], this.noteOf);
     this.live.set(path, fp);
     return fp;
   }
@@ -1293,45 +1356,116 @@ export class Engine {
 
   /** Judge one canvas against its sign-off and log what it means. */
   private async judge(path: string, wasOpenHere: boolean): Promise<void> {
-    const c = this.canvasOf(path);
+    let c = this.canvasOf(path);
     const json = this.json.get(path);
     if (!c || !json || !c.signoff?.fingerprint) return; // never signed off: Draft, edits are free
     const live = this.fp(path, json);
-    if (live.content_hash === c.last_hash) {
+    const sameFile = live.content_hash === c.last_hash, notes = notesHash(live);
+    if (!sameFile && !wasOpenHere && this.isBehind(c.cid, live.content_hash)) return;
+    if (sameFile && !c.pending && notes && notes !== c.last_notes) {
+      const base = new Map(c.signoff.fingerprint.nodes.map((n) => [n.key, n]));
+      const met = live.nodes.flatMap((n) => { const b = base.get(n.key); return n.kind === 'file' && n.note !== undefined && b?.kind === 'file' && b.file === n.file && b.note === undefined ? [[n.key, n.note]] : []; });
+      if (met.length) { await this.log([this.ev('embed.seen', c.cid, { notes: Object.fromEntries(met) as Record<string, string> })]); c = this.canvasOf(path)!; }
+    }
+    if (sameFile && notes === (c.last_notes ?? null)) {
       // Same content, new stamp (e.g. Claude wrote only frontmatter): adopt the stamp, or your next edit would be blamed on Claude.
-      if (live.claude_write_id !== c.signoff.claude_write_id) await this.log([this.ev('stamp.seen', c.cid, { claude_write_id: live.claude_write_id, content_hash: live.content_hash })]);
+      if (live.claude_write_id !== c.signoff!.claude_write_id) await this.log([this.ev('stamp.seen', c.cid, { claude_write_id: live.claude_write_id, content_hash: live.content_hash })]);
       return;
     }
     // A link that names a file which no longer exists, rewritten to one that does, followed a rename.
-    const relinked = (o: string, n: string) => !this.linkResolves(o, path) && this.linkResolves(n, path);
-    const d = diffFingerprints(c.signoff.fingerprint, live, this.settings.novelty, relinked);
-    const origin = changeOrigin(c.signoff.claude_write_id, live.claude_write_id, wasOpenHere, this.settings.origin);
+    // Or the renames in the log say so: the old name may still resolve, to another canvas of that name.
+    const relinked = (o: string, n: string) => (!this.linkResolves(o, path) && this.linkResolves(n, path)) || this.wasCalled(nameOf(n), nameOf(o));
+    const signed = c.signoff!, was = signed.fingerprint!;
+    const d = diffFingerprints(was, live, this.settings.novelty, relinked);
+    const origin = sameFile && live.claude_write_id === signed.claude_write_id ? 'his' : changeOrigin(signed.claude_write_id, live.claude_write_id, wasOpenHere, this.settings.origin);
     const action = changeAction(origin, d);
     const relinks = d.relinks.map((r) => ({ from: r.from, to: r.to }));
     if (action === 'nothing') {
-      // Only links that followed a rename: no schedule effect, but logged (nothing silent) and the baseline moves on,
-      // unless a change awaits your sign-off (that baseline must stay what you signed).
-      if (relinks.length && !c.pending) await this.log([this.ev('change.relinked', c.cid, { content_hash: live.content_hash, relinks, fingerprint: live })]);
+      // Only links that followed a rename, or source lines: no schedule effect, but logged (nothing silent) and the
+      // baseline moves on, unless a change awaits your sign-off (that baseline must stay what you signed).
+      if ((relinks.length || d.sourceOnly.length) && !c.pending) {
+        await this.log([this.ev('change.relinked', c.cid, { content_hash: live.content_hash, ...(notes ? { notes_hash: notes } : {}), relinks, ...(d.sourceOnly.length ? { source_lines: d.sourceOnly.length } : {}), fingerprint: live }),
+          // Your next edit is measured from here, so it must not be taken for the one who wrote this.
+          ...(live.claude_write_id !== signed.claude_write_id ? [this.ev('stamp.seen', c.cid, { claude_write_id: live.claude_write_id, content_hash: live.content_hash })] : [])]);
+      }
       return;
     }
     const summary = {
       verdict: d.verdict, added: d.nodes.filter((n) => n.change === 'added').length, removed: d.nodes.filter((n) => n.change === 'removed').length,
       edited: d.nodes.filter((n) => n.change === 'edited').length, edges: d.edges.length, canvas_share: d.canvasShare,
     };
-    const base = { content_hash: live.content_hash, summary, settings: d.settings, ...(relinks.length ? { relinks } : {}) };
+    const base = { content_hash: live.content_hash, ...(notes ? { notes_hash: notes } : {}), summary, settings: d.settings, ...(relinks.length ? { relinks } : {}) };
     if (action === 'quiet') {
       // Kept against the last counted version, not replaced: small edits add up until they count.
       await this.log([this.ev('change.quiet', c.cid, base)]);
       return;
     }
     // Edited cards (old id -> live id), so the scheduler starts just those again (step 13). Added and removed cards follow the fingerprint.
-    const oldId = new Map(c.signoff.fingerprint.nodes.map((n) => [n.key, n.id]));
+    const oldId = new Map(was.nodes.map((n) => [n.key, n.id]));
     const liveId = new Map(live.nodes.map((n) => [n.key, n.id]));
     const cardsReset = d.nodes.filter((n) => n.change === 'edited' && !n.markupOnly && (n.effect !== 'none' || n.strengthCut > 0))
       .map((n) => liveId.get(n.liveKey ?? n.key) ?? oldId.get(n.key)).filter((x): x is string => !!x);
-    const data: Record<string, unknown> = { ...base, origin, action, effect: scheduleEffect(d), cards_reset: cardsReset };
-    if (action === 'apply') data.fingerprint = live;
+    const { effect, redesign } = this.effectOf(c, was, live, d);
+    const data: Record<string, unknown> = { ...base, origin, action, effect, cards_reset: cardsReset, ...(redesign.length ? { redesign } : {}) };
+    if (action === 'apply') Object.assign(data, { fingerprint: live }, this.renamedCards(c, live));
     await this.log([this.ev('change.detected', c.cid, data)]);
+  }
+
+  /**
+   * Whether the file is an older version than the log speaks of: another device logged a newer one, and its canvas has
+   * not arrived here yet (the log syncs first). It is waited for; taken as an edit, it changed the due date.
+   * An old version you put back in Obsidian is an edit all the same, and so is any on the device that logged last.
+   */
+  private isBehind(cid: string, hash: string): boolean {
+    let last = true;
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      const e = this.events[i];
+      if (e.unit?.kind !== 'canvas' || resolveAlias(this.state.aliases, e.unit.id) !== cid) continue;
+      const h = e.data.content_hash ?? (e.data.fingerprint as Fingerprint | undefined)?.content_hash;
+      if (typeof h !== 'string') continue;
+      if (last && e.dev === this.files.dev) return false;
+      if (h === hash) return true;
+      last = false;
+    }
+    return false;
+  }
+
+  /**
+   * What a change does to the schedule. A canvas that now portals or links to a new atomic keeps its due date: the material is
+   * learnt in the atomic, which starts unread. So does one that only lost cards. Anything else as SPEC 7.3 says.
+   */
+  private effectOf(c: CanvasState, old: Fingerprint, live: Fingerprint, d: DiffResult): { effect: ScheduleEffect | null; redesign: string[] } {
+    if (d.verdict !== 'changed') return { effect: scheduleEffect(d), redesign: [] };
+    const had = canvasLinks(old), followed = new Set(d.relinks.map((r) => nameOf(r.to)));
+    const redesign = [...canvasLinks(live)].filter((n) => !had.has(n) && !followed.has(n) && this.isNewAtomic(n, c));
+    const onlyFewer = d.edges.length === 0 && d.nodes.every((n) => n.change === 'removed');
+    return { effect: redesign.length || onlyFewer ? KEEP_DUE : scheduleEffect(d), redesign };
+  }
+
+  /** A canvas you have not signed off, or made since you signed off `parent`; or a name with no file yet. */
+  private isNewAtomic(name: string, parent: CanvasState): boolean {
+    const known = [...this.json.keys()].filter((p) => nameOf(p) === name);
+    if (!known.length) return true;
+    return known.some((p) => {
+      const c = this.canvasOf(p);
+      return !!c && c.cid !== parent.cid && (!studied(c) || (c.first_seen ?? '') > (parent.signoff?.at ?? ''));
+    });
+  }
+
+  /** Cards whose node id was regenerated since you signed off (a script, a paste): old id -> id now. A card also
+   *  reworded beyond a typo is left out, so it starts again like any edited card. */
+  private renamedCards(c: CanvasState, live: Fingerprint): { cards_renamed?: Record<string, string> } {
+    const old = c.signoff?.fingerprint;
+    if (!old) return {};
+    const now = new Set(cardIdsOf(live));
+    if (cardIdsOf(old).every((id) => now.has(id))) return {};
+    const d = diffFingerprints(old, live, this.settings.novelty);
+    const reworded = new Set(d.nodes.filter((n) => n.change === 'edited' && !n.markupOnly && n.share >= d.settings.quietNodeShare).map((n) => n.key));
+    const idOf = (fp: Fingerprint) => new Map(fp.nodes.map((n) => [n.key, n.id]));
+    const a = idOf(old), b = idOf(live);
+    const map = Object.fromEntries(d.matches.filter((m) => !reworded.has(m.old) && a.get(m.old) !== b.get(m.live) && !now.has(a.get(m.old)!))
+      .map((m) => [a.get(m.old)!, b.get(m.live)!]));
+    return Object.keys(map).length ? { cards_renamed: map } : {};
   }
 
   /**
@@ -1348,12 +1482,18 @@ export class Engine {
     if (!this.readOnly) await this.gateAndExport();
   }
 
-  get gateIsHeld(): boolean { return this.gateHeld; }
-
   private gateHeld = false;
 
-  private async gateAndExport(): Promise<void> {
+  /** `signed`: the canvas you have just signed off. On a phone that one alone joins; the rest is the computer's to do. */
+  private async gateAndExport(signed?: string): Promise<void> {
+    if (!this.keeps) {
+      const c = signed ? this.state.canvases[signed] : undefined;
+      if (c && c.path !== null && !this.subjects.waitForGroup && !this.hiddenSet().has(c.path) && lifecycle(c) === 'reviewed') await this.log([this.ev('queue.join', c.cid, { group: 'signoff' })]);
+      return;
+    }
     if (this.gateHeld) return;
+    // The same matching as at start-up, so a restart never finds a move the running plugin missed.
+    for (const m of this.matchMoves()) await this.moved(m.cid, m.path, 'fingerprint');
     const g = gate(this.state, this.groups, this.pathOfName, this.hiddenSet(), this.ungrouped, this.otherCurriculum());
     const evs: SrsEvent[] = [];
     for (const parent of g.cleared) if (!(parent in this.state.groups_cleared)) evs.push(this.ev('group.cleared', null, { parent }));
@@ -1370,12 +1510,30 @@ export class Engine {
     if (evs.length) await this.log(evs);
     const due = (cid: string) => this.schedule.items.get(cid)?.due ?? null;
     await this.files.writeStatus(statusExport(this.state, this.groups, this.pathOfName, localIso(this.now(), this.offset()), due, this.hiddenFm,
-      (p) => this.curriculumOf(p)));
+      (p) => this.curriculumOf(p), this.hashAt));
   }
+}
+
+/** What you do with a card. */
+const ANSWERS = new Set(['review', 'drill', 'signoff', 'vocab.review', 'vocab.wrote', 'vocab.exposed']);
+
+const BLANK = (): Record<string, unknown> => ({ nodes: [], edges: [] });
+
+/** A canvas's name as links write it: no folder, no extension. */
+const nameOf = (p: string): string => p.split('#')[0].trim().split('/').pop()!.replace(/\.canvas$/u, '');
+
+/** Names of the canvases a fingerprint portals or links to. */
+function canvasLinks(fp: Fingerprint): Set<string> {
+  const out = new Set<string>();
+  for (const n of fp.nodes) {
+    if (n.kind === 'file' && n.file?.endsWith('.canvas')) out.add(nameOf(n.file));
+    if (n.kind === 'text') for (const m of n.raw.matchAll(/\[\[([^\]|#]+?\.canvas)(?:[|#][^\]]*)?\]\]/gu)) out.add(nameOf(m[1]));
+  }
+  return out;
 }
 
 function describe(n: FpNode): string {
   if (n.kind === 'text') return n.raw;
-  if (n.kind === 'file') return `${n.portal ? 'portal' : 'file'}: ${n.file}`;
+  if (n.kind === 'file') return n.note !== undefined ? n.note : `${n.portal ? 'portal' : 'file'}: ${n.file}`;
   return `${n.type}: ${n.data}`;
 }

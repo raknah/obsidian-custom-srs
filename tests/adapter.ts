@@ -1,0 +1,109 @@
+// Runs a source file that needs Obsidian: bundled in memory by esbuild, with a stub 'obsidian' module and just enough of
+// a page to press buttons and type. It proves what the code does when they are pressed, not that anything renders.
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import esbuild from 'esbuild';
+
+const ROOT = process.env.SRC_ROOT ?? join(import.meta.dirname, '..');
+
+/** One element: children, text, value and handlers; `find` looks below it. */
+export class El {
+  [k: string]: any;
+  tag: string; cls: string; text: string; children: El[] = []; parent: El | null = null; value = ''; disabled = false; attrs: Record<string, string> = {}; on: Record<string, ((e: any) => void)[]> = {};
+  scrollTop = 0; selectionStart = 0; selectionEnd = 0; style = { setProperty() {} }; dataset: Record<string, string> = {}; ownerDocument: any = doc;
+  constructor(tag = 'div', o: { cls?: string; text?: string; attr?: Record<string, string>; type?: string; value?: string } = {}) {
+    this.tag = tag; this.cls = o.cls ?? ''; this.text = o.text ?? ''; this.attrs = { ...o.attr, ...(o.type ? { type: o.type } : {}) }; if (o.value) this.value = o.value;
+  }
+  get tagName() { return this.tag.toUpperCase(); }
+  get parentElement() { return this.parent; }
+  get isConnected(): boolean { return this.parent ? this.parent.isConnected : !!this.root; }
+  createEl(tag: string, o?: any) { const e = new El(tag, typeof o === 'string' ? { cls: o } : o); e.parent = this; this.children.push(e); return e; }
+  createDiv(o?: any) { return this.createEl('div', o); }
+  createSpan(o?: any) { return this.createEl('span', o); }
+  appendChild(e: El) { e.parent = this; this.children.push(e); return e; }
+  insertBefore(e: El, before: El) { e.remove(); e.parent = this; this.children.splice(this.children.indexOf(before), 0, e); return e; }
+  get nextElementSibling(): El | null { const all = this.parent?.children ?? []; return all[all.indexOf(this) + 1] ?? null; }
+  appendText(t: string) { this.text += t; }
+  setText(t: string) { this.text = t; }
+  empty() { for (const c of this.children) { c.parent = null; } if (doc.activeElement && !doc.activeElement.isConnected) doc.activeElement.blur(); /* as Chrome may */ this.children = []; this.text = ''; }
+  setAttr(k: string, v: string) { this.attrs[k] = v; } setAttrs(o: Record<string, string>) { Object.assign(this.attrs, o); }
+  getAttribute(k: string) { return this.attrs[k] ?? null; }
+  addClass(...c: string[]) { this.cls = [...new Set([...this.cls.split(' '), ...c])].filter(Boolean).join(' '); }
+  removeClass(...c: string[]) { this.cls = this.cls.split(' ').filter((x) => !c.includes(x)).join(' '); }
+  toggleClass(c: string, on: boolean) { if (on) this.addClass(c); else this.removeClass(c); }
+  hasClass(c: string) { return this.cls.split(' ').includes(c); }
+  addEventListener(t: string, f: (e: any) => void) { (this.on[t] ??= []).push(f); }
+  removeEventListener() {}
+  fire(t: string, e: any = {}) { const ev = { target: this, preventDefault() {}, stopPropagation() {}, ...e }; this[`on${t}`]?.(ev); for (const f of this.on[t] ?? []) f(ev); }
+  focus() { doc.activeElement = this; } blur() { if (doc.activeElement === this) { doc.activeElement = null; this.fire('blur'); this.fire('change'); } }
+  /** As large as the test says, or as the element around it. */
+  get clientWidth(): number { return this.wide ?? this.parent?.clientWidth ?? 0; } set clientWidth(v: number) { this.wide = v; }
+  get clientHeight(): number { return this.high ?? this.parent?.clientHeight ?? 0; } set clientHeight(v: number) { this.high = v; }
+  tabIndex = 0;
+  setPointerCapture() {} releasePointerCapture() {}
+  getContext() { return { drawImage() {}, getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }) }; }
+  toBlob(f: (b: Blob) => void) { f(new Blob(["picture"])); }
+  getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }; }
+  remove() { const p = this.parent; if (p) p.children = p.children.filter((c) => c !== this); this.parent = null; }
+  setSelectionRange(a: number, b: number) { this.selectionStart = a; this.selectionEnd = b; }
+  scrollIntoView() {} select() {} hide() { this.hidden = true; } show() { this.hidden = false; }
+  /** What `type` in a browser does: focus, the text, the input event. */
+  type(t: string) { this.focus(); this.value = t; this.selectionStart = this.selectionEnd = t.length; this.fire('input'); }
+  all(): El[] { return this.children.flatMap((c) => [c, ...c.all()]); }
+  contains(e: El | null): boolean { return e === this || this.all().includes(e as El); }
+  private is(s: string): boolean {
+    return s.split(',').some((y) => { const [x, ...above] = y.trim().split(/\s+/).reverse(); if (above.length && !this.parent?.closest(above.reverse().join(' '))) return false; const m = /^(\w*)((?:\.[\w-]+)*)$/.exec(x.trim()); return !!m && (!m[1] || m[1] === this.tag) && m[2].split('.').filter(Boolean).every((c) => this.hasClass(c)); });
+  }
+  matches(s: string) { return this.is(s); }
+  instanceOf(type: any): boolean { return this instanceof type; }
+  closest(s: string): El | null { return this.is(s) ? this : this.parent?.closest(s) ?? null; }
+  querySelector(s: string): El | null { return this.all().find((e) => e.is(s)) ?? null; }
+  querySelectorAll(s: string): El[] { return this.all().filter((e) => e.is(s)); }
+  button(text: string | RegExp): El { const b = this.all().find((e) => e.tag === 'button' && (typeof text === 'string' ? e.text === text : text.test(e.text))); if (!b) throw new Error(`no button ${text}`); return b; }
+}
+export const page = (): El => { const e = new El(); e.root = true; return e; };
+export const doc: any = { activeElement: null, on: {} as Record<string, unknown>, createElement: (t: string) => new El(t), addEventListener() {}, removeEventListener() {} };
+doc.body = new El('body');
+
+export const notices: string[] = [];
+class Setting {
+  el: El; name = '';
+  constructor(el: El) { this.el = el.createDiv(); }
+  setName(n: string) { this.name = n; this.el.createDiv({ text: n }); return this; }
+  setDesc(n: string) { this.el.createDiv({ text: n }); return this; }
+  setHeading() { return this; }
+  addButton(f: (b: any) => void) {
+    const e = this.el.createEl('button');
+    const b: any = { buttonEl: e, get disabled() { return e.disabled; }, setButtonText(t: string) { e.text = t; return b; }, setCta() { return b; }, setWarning() { return b; }, setDisabled(d: boolean) { e.disabled = d; return b; }, setTooltip() { return b; }, setIcon() { return b; },
+      onClick(g: () => unknown) { e.press = async () => { if (!e.disabled) await g(); }; return b; } };
+    f(b); return this;
+  }
+  addText(f: (t: any) => void) { const e = this.el.createEl('input'); const t: any = { inputEl: e, setValue(v: string) { e.value = v; return t; }, setPlaceholder() { return t; }, onChange(g: (v: string) => void) { e.oninput = () => g(e.value); return t; } }; f(t); return this; }
+  addDropdown(f: (d: any) => void) { const d: any = new Proxy({}, { get: (_t, k) => (k === 'then' ? undefined : () => d) }); f(d); return this; }
+  addToggle(f: (d: any) => void) { return this.addDropdown(f); }
+}
+class Component { load() {} unload() {} register() {} registerEvent() {} registerInterval() {} registerEditorExtension() {} registerMarkdownPostProcessor() {} registerDomEvent(el: El, t: string, f: (e: any) => void) { el.addEventListener?.(t, f); } addChild(c: unknown) { return c; } }
+class Modal extends Component { setTitle() {} app: any; contentEl = page(); titleEl = page(); modalEl = page(); constructor(app: any) { super(); this.app = app; } shut = false; open() { (this as any).onOpen?.(); } close() { this.shut = true; (this as any).onClose?.(); } }
+class Plugin extends Component { app: any; manifest = { id: 'x', name: 'X' }; constructor(app: any) { super(); this.app = app; }
+  registerView() {} addRibbonIcon() {} addCommand() {} addSettingTab() {} addStatusBarItem() { return new El(); } async loadData() { return null; } async saveData() {} }
+class ItemView extends Component { addAction() {} async onOpen() {} app: any; leaf: any; contentEl = page(); containerEl = page(); constructor(leaf: any) { super(); this.leaf = leaf; this.app = leaf?.app; } async setState() {} getState() { return {}; } }
+export class TFile { path: string; name: string; basename: string; extension: string; parent: { path: string }; stat = { size: 1 };
+  constructor(path = '') { this.path = path; this.name = path.split('/').pop()!; this.basename = this.name.replace(/\.[^.]*$/, ''); this.extension = this.name.split('.').pop()!; this.parent = { path: path.split('/').slice(0, -1).join('/') }; } }
+export class FileSystemAdapter { base: string; constructor(base = '') { this.base = base; } getBasePath() { return this.base; } }
+class Notice { constructor(t: string) { notices.push(String(t)); } }
+
+export const obsidian: Record<string, any> = { Platform: { isMacOS: true, isMobile: false } as Record<string, boolean>, Component, Modal, Plugin, ItemView, FileView: ItemView, TextFileView: ItemView, PluginSettingTab: Component, Setting, Notice, TFile, TAbstractFile: TFile, TFolder: class TFolder {}, FileSystemAdapter, Menu: Component, Scope: Component,
+  setIcon() {}, loadPdfJs: async () => ({}), getLinkpath: (l: string) => l.split('|')[0].split('#')[0], normalizePath: (p: string) => p.replace(/\/+/g, '/').replace(/^\/|\/$/g, ''), debounce: (f: unknown) => f, requestUrl: async () => ({ status: 500, headers: {} }), parseYaml: (t: string) => Object.fromEntries(t.split('\n').filter((l) => /^[\w()-]+:/.test(l)).map((l) => { const i = l.indexOf(':'); return [l.slice(0, i), l.slice(i + 1).trim().replace(/^"|"$/g, '')]; })), getFrontMatterInfo: () => ({ contentStart: 0 }), MarkdownRenderer: { async render() {} } };
+
+/** The exports of one source file, run against the stubs. */
+export function adapter<T = Record<string, any>>(file: string): T {
+  const code = esbuild.buildSync({ entryPoints: [join(ROOT, file)], bundle: true, write: false, format: 'cjs', platform: 'node', external: ['obsidian', 'electron', '@codemirror/*', '@lezer/*'], logLevel: 'silent' }).outputFiles[0].text;
+  const mod = { exports: {} as T };
+  const real = createRequire(import.meta.url);
+  const need = (n: string) => (obsidian.Platform.isMobile && ['fs', 'os', 'path'].includes(n) ? (() => { throw new Error(`no ${n} on a phone`); })() : n === 'obsidian' ? obsidian : n === '@codemirror/view' ? { ViewPlugin: { fromClass: () => ({}) }, EditorView: { updateListener: { of: () => ({}) } } } : n.startsWith('@') || n === 'electron' ? {} : real(n));
+  const window: any = { setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, document: doc, matchMedia: () => ({ matches: true }) };
+  runInNewContext(code, { module: mod, exports: mod.exports, require: need, console, process, Buffer, TextEncoder, TextDecoder, URL, URLSearchParams, Blob, Response, CompressionStream, DecompressionStream, structuredClone, setTimeout, clearTimeout, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, crypto, CSS: { escape: (s: string) => s },
+    window, activeWindow: window, document: doc, activeDocument: doc, HTMLElement: El, HTMLInputElement: El, HTMLTextAreaElement: El, Node: El, Element: El, navigator: { platform: 'MacIntel' }, Map, Date, Math, JSON, Intl, performance });
+  return mod.exports;
+}

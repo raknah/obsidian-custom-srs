@@ -118,6 +118,15 @@ export function strip(el: HTMLElement, c: { new: number; learning: number; due: 
   for (const [k, n] of [['gone', gone], ['new', c.new], ['learning', c.learning], ['due', c.due]] as const) if (n) box.createSpan({ cls: `is-${k}`, attr: { style: `flex:${n}` } });
 }
 
+/**
+ * The Latin letter of a key, lower case, or the key's own name. By the letter where the keyboard has Latin ones (Z is
+ * elsewhere on a German one), by the key's place where it has not (Greek).
+ */
+export function letterOf(e: KeyboardEvent): string {
+  const place = /^Key([A-Z])$/.exec(e.code ?? '')?.[1];
+  return (place && /^\p{L}$/u.test(e.key) && !/^\p{Script=Latin}$/u.test(e.key) ? place : e.key).toLowerCase();
+}
+
 /** A key you can press, drawn as a key. */
 export const kbd = (el: HTMLElement, key: string): void => { el.createEl('kbd', { cls: 'csrs-kbd', text: key }); };
 /** A button that says what it does and shows its key. */

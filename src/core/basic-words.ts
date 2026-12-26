@@ -38,6 +38,7 @@ export function parseBasicWords(text: string, languages: readonly Pick<Language,
 
 export interface BasicSection { name: string; words: { words: string[]; meaning: string }[] }
 
+/** The text of a new list note. */
 export function basicNote(sections: readonly BasicSection[]): string {
   return ['---', `cards: ${BASIC_MODE}`, '---',
     'Words listed here make no cards. Delete a line to get its cards back, with their history; add a line to take a word out.', '',

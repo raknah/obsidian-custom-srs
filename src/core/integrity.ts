@@ -4,17 +4,18 @@
  * Identity events (first sight, a move followed by an exact unique fingerprint match) are returned
  * for logging; every other problem is a finding for the Inbox and nothing is fixed automatically.
  */
-import { fingerprint, type Fingerprint } from './fingerprint.ts';
+import { fingerprint, notesHash, type Fingerprint } from './fingerprint.ts';
 import { computeGroups, type CanvasRow, type GroupResult, type Scope } from './groups.ts';
-import { findMoved } from './moved.ts';
-import { hasHistory, lifecycle, type Lifecycle, type SrsState } from './replay.ts';
+import { findMoved, type MoveResult } from './moved.ts';
+import { hasHistory, lifecycle, studied, type CanvasState, type Lifecycle, type SrsState } from './replay.ts';
 import { DEFAULT_IGNORE, isIgnored, rowFromCanvas } from './rows.ts';
 
-export interface VaultCanvas { path: string; json?: Record<string, unknown>; error?: string }
+/** `blank`: the file has no bytes at all, as Obsidian leaves a canvas it has just made. */
+export interface VaultCanvas { path: string; json?: Record<string, unknown>; error?: string; blank?: boolean }
 
 export type FindingKind =
   | 'unreadable' | 'duplicate-basename' | 'parent-missing' | 'outside-groups'
-  | 'history-missing' | 'move-ambiguous';
+  | 'history-missing' | 'move-ambiguous' | 'plan-tag';
 export interface Finding { kind: FindingKind; message: string; paths: string[]; cid?: string }
 
 export interface StartupResult {
@@ -35,8 +36,44 @@ const LIBRARY = '01 library/';
 export const isTracked = (path: string, ignore = DEFAULT_IGNORE) => !isIgnored(path, ignore) && !path.startsWith(LIBRARY);
 const base = (p: string) => p.slice(p.lastIndexOf('/') + 1).replace(/\.canvas$/, '');
 
+/**
+ * Canvases of your whose file is gone, matched to canvases never studied. `present`: every canvas file on
+ * disk, readable or not, because an unreadable canvas is not a missing one. `hashAt`: the last content seen at a path.
+ */
+export function matchLost(state: SrsState, live: ReadonlyMap<string, Fingerprint>, present: ReadonlySet<string>, hashAt: ReadonlyMap<string, string>,
+  only: { paths?: readonly string[] } = {}): MoveResult & { lost: CanvasState[] } {
+  const lost = Object.values(state.canvases).filter((c) => c.path !== null && !present.has(c.path) && hasHistory(c));
+  if (!lost.length) return { moved: [], ambiguous: [], missing: [], lost };
+  const free = (only.paths ?? [...live.keys()]).filter((p) => {
+    const o = state.paths[p] !== undefined ? state.canvases[state.paths[p]] : undefined;
+    return live.has(p) && (!o || !studied(o));
+  });
+  const hashes = (c: CanvasState) => [hashAt.get(c.path!), c.last_hash].filter((h): h is string => !!h);
+  return { ...findMoved(lost.map((c) => ({ cid: c.cid, fp: c.signoff?.fingerprint ?? null, hashes: hashes(c) })), free.map((p) => ({ path: p, fp: live.get(p)! }))), lost };
+}
+
+/** What to tell you about the canvases no move explains. */
+export function lostFindings(state: SrsState, m: ReturnType<typeof matchLost>): Finding[] {
+  const out: Finding[] = [];
+  for (const a of m.ambiguous) {
+    out.push({
+      kind: 'move-ambiguous', cid: a.cid, paths: a.candidates.map((x) => x.path),
+      message: `${state.canvases[a.cid].path} is gone; ${a.candidates.length} possible new location${a.candidates.length > 1 ? 's' : ''} (${a.candidates.map((x) => `${x.path} ${Math.round(x.overlap * 100)}%`).join(', ')})`,
+    });
+  }
+  for (const cid of m.missing) {
+    const c = state.canvases[cid];
+    if (studied(c) && !isIgnored(c.path!)) out.push({ kind: 'history-missing', cid, paths: [c.path!], message: `history kept for ${c.path}, which no longer exists` });
+  }
+  return out;
+}
+
+/**
+ * Compare the vault with the state from the log at start-up: gives each new canvas an identity, follows moves made
+ * while Obsidian was closed, and lists what you should look at. Writes nothing: the caller appends the events returned.
+ */
 export function startupCheck(state: SrsState, vault: readonly VaultCanvas[], scope: Scope, newCid: () => string,
-  ignore = DEFAULT_IGNORE, opts: { allParents?: boolean } = {}): StartupResult {
+  ignore = DEFAULT_IGNORE, opts: { allParents?: boolean; hashAt?: ReadonlyMap<string, string>; noteOf?: Parameters<typeof fingerprint>[3] } = {}): StartupResult {
   const findings: Finding[] = [];
   const rows: CanvasRow[] = [];
   const live = new Map<string, Fingerprint>();
@@ -55,7 +92,7 @@ export function startupCheck(state: SrsState, vault: readonly VaultCanvas[], sco
     if (c.path.startsWith('year 4/') && (!pathOfName.has(base(c.path)) || !pathOfName.get(base(c.path))!.startsWith('year 4/'))) {
       pathOfName.set(base(c.path), c.path);
     }
-    if (isTracked(c.path, ignore)) live.set(c.path, fingerprint(c.path, c.json));
+    if (isTracked(c.path, ignore)) live.set(c.path, fingerprint(c.path, c.json, undefined, opts.noteOf));
   }
   for (const [name, paths] of byBase) {
     if (paths.length > 1) findings.push({ kind: 'duplicate-basename', message: `${name}.canvas exists ${paths.length} times; links resolve to one of them`, paths });
@@ -76,39 +113,21 @@ export function startupCheck(state: SrsState, vault: readonly VaultCanvas[], sco
   const identity: StartupResult['identity'] = [];
   const known = new Set(Object.keys(state.paths));
   const unseen = [...live.keys()].filter((p) => !known.has(p));
-  const lost = Object.values(state.canvases).filter((c) => c.path !== null && !live.has(c.path) && !isIgnored(c.path, ignore));
-  const lostWithFp = lost.filter((c) => c.signoff?.fingerprint).map((c) => ({ cid: c.cid, fp: c.signoff!.fingerprint! }));
-  // A canvas moved on disk while Obsidian was open is already known under a fresh cid with no history
-  //: its path is a candidate too, so the lost canvas can take it back.
-  const adoptable = [...live.keys()].filter((p) => {
-    const cid = state.paths[p];
-    return cid !== undefined && state.canvases[cid] !== undefined && !hasHistory(state.canvases[cid]);
-  });
-  const moves = findMoved(lostWithFp, [...unseen, ...adoptable].map((p) => ({ path: p, fp: live.get(p)! })));
+  const moves = matchLost(state, live, new Set(vault.map((c) => c.path)), opts.hashAt ?? new Map());
   const claimed = new Set<string>();
   for (const m of moves.moved) {
     const from = state.canvases[m.cid].path;
     identity.push({ type: 'canvas.moved', cid: m.cid, data: { from, to: m.path, how: 'fingerprint' } });
     claimed.add(m.path);
   }
-  for (const a of moves.ambiguous) {
-    findings.push({
-      kind: 'move-ambiguous', cid: a.cid, paths: a.candidates.map((x) => x.path),
-      message: `${state.canvases[a.cid].path} is gone; ${a.candidates.length} possible new locations (${a.candidates.map((x) => `${x.path} ${Math.round(x.overlap * 100)}%`).join(', ')})`,
-    });
-  }
-  const movedCids = new Set(moves.moved.map((m) => m.cid));
-  for (const c of lost) {
-    if (movedCids.has(c.cid) || moves.ambiguous.some((a) => a.cid === c.cid)) continue;
-    const history = c.signoff !== null || c.reviews.length > 0 || c.queued !== null;
-    if (history) findings.push({ kind: 'history-missing', cid: c.cid, paths: [c.path!], message: `history kept for ${c.path}, which no longer exists` });
-  }
+  findings.push(...lostFindings(state, moves));
   for (const p of unseen) if (!claimed.has(p)) identity.push({ type: 'canvas.seen', cid: newCid(), data: { path: p } });
 
   const changed: StartupResult['changed'] = [];
   for (const c of Object.values(state.canvases)) {
     const fp = c.path !== null ? live.get(c.path) : undefined;
-    if (fp && c.signoff?.fingerprint && fp.content_hash !== c.signoff.fingerprint.content_hash) changed.push({ cid: c.cid, path: c.path! });
+    // A new write stamp alone counts too: unseen, your next edit would be taken for Claude's.
+    if (fp && c.signoff?.fingerprint && (fp.content_hash !== c.signoff.fingerprint.content_hash || fp.claude_write_id !== (c.signoff.claude_write_id ?? null) || notesHash(fp) !== (c.last_notes ?? null))) changed.push({ cid: c.cid, path: c.path! });
   }
   return { identity, findings, groups, changed, live, pathOfName };
 }
@@ -155,7 +174,14 @@ export function gate(state: SrsState, g: GroupResult, pathOfName: Map<string, st
       if (s === 'draft') { if (!opt) waiting.push(name); }
       else cids.push(c.cid);
     }
-    if (waiting.length) { blocked.set(parent, waiting); continue; }
+    if (waiting.length) {
+      blocked.set(parent, waiting);
+      // A group already in the queue: an atomic added later joins on its own sign-off.
+      const pp = pathOfName.get(parent);
+      const pc = pp !== undefined ? state.canvases[state.paths[pp]] : undefined;
+      if (pc?.queued && pc.queued.group !== 'signoff') for (const cid of cids) if (!state.canvases[cid].queued && !joining.has(cid)) { joins.push({ cid, group: parent }); joining.add(cid); }
+      continue;
+    }
     cleared.push(parent);
     for (const cid of cids) {
       if (!state.canvases[cid].queued && !joining.has(cid)) { joins.push({ cid, group: parent }); joining.add(cid); }
@@ -175,7 +201,7 @@ export function gate(state: SrsState, g: GroupResult, pathOfName: Map<string, st
 /** status.json: read-only export for your scripts. `due` is filled by the scheduler (step 6). */
 export function statusExport(state: SrsState, g: GroupResult, pathOfName: Map<string, string>, generatedAt: string,
   due: (cid: string) => string | null = () => null, hidden: ReadonlySet<string> = new Set(),
-  curriculum: (path: string) => 'current' | 'other' | 'unlabelled' | null = () => null) {
+  curriculum: (path: string) => 'current' | 'other' | 'unlabelled' | null = () => null, hashAt: ReadonlyMap<string, string> = new Map()) {
   const members = groupMembers(g);
   const groupsOf = new Map<string, string[]>();
   for (const [parent, ms] of members) for (const n of ms) groupsOf.set(n, [...(groupsOf.get(n) ?? []), parent]);
@@ -188,6 +214,7 @@ export function statusExport(state: SrsState, g: GroupResult, pathOfName: Map<st
     const st = lifecycle(c);
     const hiddenBy = hidden.has(c.path) ? 'frontmatter' : st === 'excluded' ? 'button' : null;
     canvases[c.path] = { cid: c.cid, state: hiddenBy ? 'hidden' : st, ...(hiddenBy ? { hidden_by: hiddenBy } : {}), groups: groupsOf.get(base(c.path)) ?? [], due: due(c.cid), last_review: last ? last.at : null,
+      ...(hashAt.has(c.path) ? { content_hash: hashAt.get(c.path) } : {}),
       ...(curriculum(c.path) !== null ? { curriculum: curriculum(c.path) } : {}) };
   }
   const groups: Record<string, unknown> = {};

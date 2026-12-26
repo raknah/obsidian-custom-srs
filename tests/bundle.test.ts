@@ -14,7 +14,7 @@ test('Custom SRS: main.js loads; onload registers its view, commands, ribbon ico
   class Base { constructor(..._a: unknown[]) {} }
   class Plugin {
     app = {
-      vault: new Proxy({}, { get: (_t, k) => () => { calls.push(`vault.${String(k)}`); } }),
+      vault: new Proxy({}, { get: (_t, k) => k === 'on' ? () => ({}) : () => { calls.push(`vault.${String(k)}`); } }),
       workspace: { onLayoutReady: () => calls.push('onLayoutReady') },
     };
     async loadData() { return null; }
@@ -25,7 +25,7 @@ test('Custom SRS: main.js loads; onload registers its view, commands, ribbon ico
     addStatusBarItem() { calls.push('statusbar'); return { addClass() {}, setText() {}, setAttr() {} }; }
     registerEditorExtension() { calls.push('editor-extension'); }
   }
-  const obsidian = { debounce: (f: unknown) => f, editorInfoField: {}, Plugin, ItemView: Base, FileView: Base, FileSystemAdapter: Base, Menu: Base, Notice: Base, TFile: Base,
+  const obsidian = { Platform: {}, debounce: (f: unknown) => f, editorInfoField: {}, Plugin, ItemView: Base, FileView: Base, FileSystemAdapter: Base, Menu: Base, Notice: Base, TFile: Base,
     TAbstractFile: Base, PluginSettingTab: Base, Setting: Base, Modal: Base, TextFileView: Base };
   const mod = { exports: {} as Record<string, unknown> };
   const req = (name: string) => {
@@ -40,12 +40,12 @@ test('Custom SRS: main.js loads; onload registers its view, commands, ribbon ico
   await new P().onload();
   // Since the split no canvas tool is registered here: no portal or scroll command, no editor extension.
   assert.deepEqual(calls.sort(), ['command:end-review', 'command:flag-blue', 'command:flag-green', 'command:flag-orange', 'command:flag-pink', 'command:flag-purple', 'command:flag-red', 'command:flag-turquoise',
-    'command:mark-reviewed', 'command:new-drill', 'command:open-browser', 'command:open-view', 'command:own-capture-word', 'command:own-find-word', 'command:rate-again', 'command:rate-easy', 'command:rate-good', 'command:rate-hard', 'command:reveal', 'command:start-review', 'command:undo-rating', 'command:unsign', 'command:vocab-add-language', 'command:vocab-basic-words', 'command:vocab-import', 'command:vocab-learn', 'command:vocab-media', 'command:vocab-new-concept', 'command:vocab-practice', 'command:vocab-review',
-    'onLayoutReady', 'ribbon', 'settings', 'statusbar', 'view:canvas-srs-main', 'view:csrs-browser', 'view:csrs-vocab']);
+    'command:mark-reviewed', 'command:new-drill', 'command:open-browser', 'command:open-view', 'command:own-capture-word', 'command:own-find-word', 'command:rate-again', 'command:rate-easy', 'command:rate-good', 'command:rate-hard', 'command:reveal', 'command:start-review', 'command:undo-rating', 'command:unsign', 'command:vocab-add-language', 'command:vocab-basic-words', 'command:vocab-import', 'command:vocab-learn', 'command:vocab-media', 'command:vocab-new-concept', 'command:vocab-practice', 'command:vocab-review', 'command:vocab-sentences',
+    'onLayoutReady', 'ribbon', 'ribbon', 'settings', 'statusbar', 'view:canvas-srs-main', 'view:csrs-browser', 'view:csrs-vocab']);
   const manifest = JSON.parse(readFileSync(join(SRS, 'manifest.json'), 'utf-8'));
   assert.equal(manifest.id, 'canvas-srs'); // kept, so your data.json, log folder setting and hotkeys carry over
   assert.equal(manifest.name, 'Custom SRS');
-  assert.equal(manifest.isDesktopOnly, true);
+  assert.equal(manifest.isDesktopOnly, false); // since 2026-12-25
 });
 
 test('open-canvas tracking survives a deferred tab (no addAction) and buttons only real canvas views', { skip: !existsSync(join(SRS, 'main.js')) && 'run npm run build first' }, () => {
@@ -57,7 +57,7 @@ test('open-canvas tracking survives a deferred tab (no addAction) and buttons on
     app = { workspace: { getLeavesOfType: () => [{ view: deferred }, { view: real }], on: () => ({}) } };
     registerEvent() {}
   }
-  const obsidian = { setIcon() {}, Plugin, ItemView: Base, FileView, FileSystemAdapter: Base, Menu: Base, Notice: Base, TFile: Base,
+  const obsidian = { Platform: {}, setIcon() {}, Plugin, ItemView: Base, FileView, FileSystemAdapter: Base, Menu: Base, Notice: Base, TFile: Base,
     TAbstractFile: Base, PluginSettingTab: Base, Setting: Base, Modal: Base, TextFileView: Base };
   const mod = { exports: {} as Record<string, unknown> };
   runInNewContext(readFileSync(join(SRS, 'main.js'), 'utf-8'), { module: mod, exports: mod.exports, require: (n: string) => (n === 'obsidian' ? obsidian : {}), console, TextEncoder });

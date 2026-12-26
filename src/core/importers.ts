@@ -16,7 +16,7 @@ export interface ColumnMap { field: Field; lang?: string }
 export interface Table { headers: string[]; rows: string[][]; html: boolean; comments: string[] }
 
 /** RFC 4180 rows (quotes, doubled quotes, newlines inside quotes) with the given separator. */
-export function parseDelimited(text: string, sep: string): string[][] {
+function parseDelimited(text: string, sep: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [], cell = '', q = false;
   for (let i = 0; i < text.length; i++) {
@@ -109,9 +109,12 @@ export function guessColumns(headers: readonly string[], languages: readonly Pic
 
 export interface CellMedia { text: string; pictures: string[]; audio: string[] }
 
+/** A file name as Anki writes it in HTML: percent-encoded, or not (a bare `%`, as in 100%.jpg). */
+const decoded = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
+
 /** Anki HTML to text: `<img src>` and `[sound:]` become file names, `<br>` a new line, other tags dropped. */
 export function fromAnkiHtml(s: string, html: boolean): CellMedia {
-  const pictures = [...s.matchAll(/<img[^>]*\bsrc\s*=\s*["']?([^"'>\s]+)/gi)].map((m) => decodeURIComponent(m[1]));
+  const pictures = [...s.matchAll(/<img[^>]*\bsrc\s*=\s*["']?([^"'>\s]+)/gi)].map((m) => decoded(m[1]));
   const audio = [...s.matchAll(/\[sound:([^\]]+)\]/g)].map((m) => m[1]);
   let t = s.replace(/\[sound:[^\]]+\]/g, '');
   if (html || /<[a-z][^>]*>/i.test(t)) {

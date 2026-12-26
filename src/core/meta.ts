@@ -4,6 +4,7 @@
  */
 type Json = Record<string, unknown>;
 
+/** A canvas's frontmatter, or an empty object. */
 export function frontmatterOf(json: Json): Json {
   const meta = json.metadata;
   const fm = meta && typeof meta === 'object' ? (meta as Json).frontmatter : undefined;
@@ -13,11 +14,15 @@ export function frontmatterOf(json: Json): Json {
 /** `#Immunology` and `immunology` are the same tag. */
 export function normTag(t: string): string { return t.trim().replace(/^#+/, '').toLowerCase(); }
 
-/** Tags as a sorted, de-duplicated list. Accepts a list or a comma- or space-separated string. */
-export function canvasTags(json: Json): string[] {
-  const raw = frontmatterOf(json).tags;
+/** A `tags` value as written, without '#': a list, or text with commas or spaces between the tags. */
+export function tagList(raw: unknown): string[] {
   const parts = Array.isArray(raw) ? raw.map(String) : typeof raw === 'string' ? raw.split(/[,\s]+/) : [];
-  return [...new Set(parts.map(normTag).filter(Boolean))].sort();
+  return parts.map((t) => t.trim().replace(/^#+/, '')).filter(Boolean);
+}
+
+/** Tags as a sorted, de-duplicated list. */
+export function canvasTags(json: Json): string[] {
+  return [...new Set(tagList(frontmatterOf(json).tags).map(normTag))].sort();
 }
 
 /** `srs: hide` (any case; a one-item list from the properties panel also counts). Anything else: shown. */
@@ -43,6 +48,7 @@ export function carriesTags(tags: readonly string[], wanted: readonly string[]):
   return wanted.every((w) => { const n = normTag(w); return tags.some((t) => t === n || t.startsWith(`${n}/`)); });
 }
 
+/** Whether every wanted tag is there exactly. For a tag that also covers its nested ones, use carriesTags. */
 export function hasAllTags(tags: readonly string[], wanted: readonly string[]): boolean {
   return wanted.every((w) => tags.includes(normTag(w)));
 }

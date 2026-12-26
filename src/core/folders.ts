@@ -5,6 +5,7 @@
  * fall away. Pure: no Obsidian, no file system.
  */
 import type { SubjectConfig } from './subjects.ts';
+import { DEFAULT_VOCAB, type VocabSettings } from './vocab.ts';
 
 const clean = (f: string) => f.trim().replace(/^\/+|\/+$/g, '');
 
@@ -93,4 +94,20 @@ export function renameInList(list: readonly string[], from: string, to: string):
   let changed = false;
   const out = list.map((p) => { const m = movePath(p, from, to); if (m !== null && m !== p) changed = true; return m ?? p; });
   return changed ? out : null;
+}
+
+/**
+ * The languages settings that name the renamed folder, under its new name; null when none does. A setting never saved
+ * still names its default folder, so that follows too.
+ */
+export function moveVocabFolders(v: Partial<VocabSettings>, from: string, to: string): Partial<VocabSettings> | null {
+  const out: Partial<VocabSettings> = {};
+  const follow = (p: string): string | null => { const m = p ? movePath(p, from, to) : null; return m !== null && m !== p ? m : null; };
+  for (const k of ['conceptFolder', 'mediaFolder', 'template', 'sentenceNote'] as const) { const m = follow(v[k] ?? DEFAULT_VOCAB[k]); if (m !== null) out[k] = m; }
+  const notes = Object.entries(v.sentenceNotes ?? {}).map(([k, p]) => [k, follow(p) ?? p] as const);
+  if (notes.some(([k, p]) => p !== v.sentenceNotes![k])) out.sentenceNotes = Object.fromEntries(notes);
+  let any = false;
+  const sets = Object.fromEntries(Object.entries(v.sets ?? {}).map(([k, xs]) => [k, xs.map((x) => { const m = x.kind === 'folder' && x.value ? follow(x.value) : null; if (m !== null) any = true; return m !== null ? { ...x, value: m } : x; })]));
+  if (any) out.sets = sets;
+  return Object.keys(out).length ? out : null;
 }

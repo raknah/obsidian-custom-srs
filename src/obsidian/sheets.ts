@@ -133,7 +133,7 @@ export function planSheet(v: SrsView, s: SheetParts): void {
   groupNote(w, d.id && eng.activePlan()?.id !== d.id ? 'Choose the plan, then change these in What counts.' : 'Change these in What counts, where they are ticked.');
   if (d.id) { const id = d.id; row(group(s.body), { title: 'Delete plan', sub: 'Your canvases and history stay', lead: 'trash-2', end: 'act', on: () => { v.planDraft = null; v.closeSheet(); p.run(() => eng.deletePlan(id), `Deleted ${d.name}`); } }); }
   const say = s.foot.createDiv({ cls: 'csrs-sheet-sum', text: `${plural(eng.countInPlan({ ...d, id: d.id ?? 'draft' }), 'canvas', 'canvases')} in this plan.` });
-  if (!d.name && !d.id) window.setTimeout(() => { if (name.isConnected && document.activeElement?.closest('.csrs-sheet')) name.focus(); }, 0);
+  if (!d.name && !d.id) window.setTimeout(() => { if (name.isConnected && name.ownerDocument.activeElement?.closest('.csrs-sheet')) name.focus(); }, 0);
 }
 
 // ---- a drill ------------------------------------------------------------------------------------------------

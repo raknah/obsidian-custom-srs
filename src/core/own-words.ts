@@ -4,6 +4,7 @@
  * Pure: no Obsidian, no file system, no clock.
  */
 import { visibleLines } from './notecards.ts';
+import { inert } from './note-text.ts';
 import { daysBetween } from './schedule.ts';
 import type { LanguageState, KnownConcept, QueueCard } from './language.ts';
 import { gapOwn, inWordSet, ownSets, words, type NearWord, type VocabSettings, type WordSet } from './vocab.ts';
@@ -81,20 +82,6 @@ export function listLines(e: Omit<ListEntry, 'line' | 'group'>): string[] {
   if (e.near.length) out.push(`\t- near: ${e.near.map((n) => `${flat(n.word)}${n.note ? ` (${flat(n.note)})` : ''}`).join('; ')}`);
   if (e.sentence) out.push(`\t- ${flat(e.sentence)}`);
   return out;
-}
-
-/** Entries put at the end of a group; the group is made if the note lacks it. Nothing else changes. */
-export function addToList(text: string, group: string, entries: readonly Omit<ListEntry, 'line' | 'group'>[]): string {
-  const add = entries.flatMap(listLines);
-  if (!add.length) return text;
-  const lines = text.replace(/\s*$/, '').split('\n');
-  const at = lines.findIndex((l) => /^#{1,6}\s/.test(l) && wordKey(l.replace(/^#+/, '')) === wordKey(group));
-  if (at < 0) return `${lines.join('\n')}\n\n## ${group}\n\n${add.join('\n')}\n`;
-  let end = lines.findIndex((l, i) => i > at && /^#{1,6}\s/.test(l));
-  if (end < 0) end = lines.length;
-  let last = end;
-  while (last > at + 1 && !lines[last - 1].trim()) last--;
-  return `${[...lines.slice(0, last), ...(last === at + 1 ? [''] : []), ...add, ...lines.slice(last)].join('\n')}\n`;
 }
 
 /** Which of these words a text uses, as whole words. */
@@ -297,13 +284,14 @@ export function checkExample(reply: string, word: string, code: string): string 
 
 // ---- notes --------------------------------------------------------------------------------------------------
 
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** One line, and never a Templater command: meanings and sentences come from dictionaries and models. */
+const oneLine = (s: string) => inert(s.replace(/\s+/g, ' ').trim());
 /** Text put under a heading must not start one, or a list the reader takes for a sentence. */
 const plainText = (s: string) => s.split('\n').map((l) => oneLine(l).replace(/^(?:#{1,6}|[-*+]|\d+[.)])\s+/, '')).filter(Boolean).join('\n');
 
 export interface OwnDraft { word: string; set: string; pos: string; ipa: string; meaning: string; near: readonly NearWord[]; sentences: readonly { text: string; mine: boolean }[]; meant: string }
 
-export const markedSentence = (text: string, mine: boolean): string => `- ${oneLine(text)} *${mine ? 'mine' : 'generated'}*`;
+const markedSentence = (text: string, mine: boolean): string => `- ${oneLine(text)} *${mine ? 'mine' : 'generated'}*`;
 
 function ownBody(d: OwnDraft): string[] {
   return [

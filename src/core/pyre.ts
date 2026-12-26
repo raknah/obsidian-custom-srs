@@ -5,7 +5,7 @@
  */
 
 /** Characters CPython treats as whitespace (`str.isspace`, `re` `\s` on str patterns). */
-export const PY_WS_CHARS =
+const PY_WS_CHARS =
   '\\t\\n\\u000b\\f\\r\\u001c-\\u001f \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
 /** Regex source for one Python `\s` character. Use with the `u` flag. */
 export const WS = `[${PY_WS_CHARS}]`;

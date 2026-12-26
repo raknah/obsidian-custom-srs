@@ -7,7 +7,7 @@ Spaced repetition for [Obsidian](https://obsidian.md) canvases and languages. Yo
 ![The same canvas after Show: two missed cards are ringed in red, and the four ratings show the next interval](images/review-after.jpg)
 
 - **Canvases**: hide the text, recall it, show it, click the cards you missed. Missed cards bring the canvas back sooner.
-- **Languages**: one note per word, for any number of languages at once.
+- **Languages**: one note per word, for any number of languages at once, and sentences in an order that adds one new thing at a time.
 - **Your files stay yours**: the plugin never writes inside a canvas. Your history is a plain text log in your vault.
 
 ## Contents
@@ -18,14 +18,14 @@ Spaced repetition for [Obsidian](https://obsidian.md) canvases and languages. Yo
 | [First ten minutes](#first-ten-minutes) | From an empty plugin to your first review |
 | [Learning](docs/learning.md) | Reading, signing off, reviewing, keys, what happens when a canvas changes |
 | [Choosing what you study](docs/choosing.md) | Subjects, curricula, plans, drills, flags, hiding |
-| [Languages](docs/languages.md) | Word notes, new words, importing, English vocabulary |
+| [Languages](docs/languages.md) | Word notes, new words, sentences in order, importing, English vocabulary |
 | [Browser and search](docs/browser.md) | Every search term, bulk actions |
 | [Settings and scheduling](docs/settings.md) | Where each setting is, how FSRS is used |
 | [Your data](docs/data.md) | Files, sync, backups, what goes online |
 
 ## Install
 
-Needs Obsidian 1.8.7 or later, on a computer. It does not run on phones or tablets.
+Needs Obsidian 1.8.7 or later. It is made for a computer. Since 0.4.0 it can also be switched on on a phone, where you review by touch, but it has only been tried in tests and at phone size, not on a real phone. See [Your data](docs/data.md#on-a-phone).
 
 **By hand**
 
@@ -43,7 +43,7 @@ Needs Obsidian 1.8.7 or later, on a computer. It does not run on phones or table
 4. **Press Learn.** Recall what each card says, press **Space** to show it, click the cards you missed, then rate with **1** to **4**.
 5. **Come back tomorrow** and press **Learn** again.
 
-To learn a language as well, add it in *Settings > Custom SRS > Languages*, then press **New word** on the Languages page. See [Languages](docs/languages.md).
+To learn a language as well, add it in *Settings > Custom SRS > Languages*, then press the **Add a word** icon in the left ribbon. See [Languages](docs/languages.md).
 
 ![The three pages of the panel: Today, Canvases and Languages](images/panel.jpg)
 
@@ -55,7 +55,7 @@ To learn a language as well, add it in *Settings > Custom SRS > Languages*, then
 
 ## Related
 
-- [Canvas Tools](https://github.com/raknah/obsidian-canvas-tools): open portals like links, cards that fit their text, mouse and trackpad scrolling.
+- [Canvas Tools](https://github.com/raknah/obsidian-canvas-tools): open portals like links, cards that fit their text, a ruler and an eraser for a whole canvas.
 - [Theme Settings](https://github.com/raknah/obsidian-theme-settings): a settings page for your theme.
 
 The three work alone or together. The pictures show the author's own theme; the plugin takes its colours from yours.

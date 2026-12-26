@@ -28,6 +28,7 @@ export interface StudyPlan {
   noCurriculum?: boolean;
 }
 
+/** Whether something read from the log is a usable plan. */
 export function validPlan(p: unknown): p is StudyPlan {
   const x = p as StudyPlan;
   return !!x && typeof x.id === 'string' && x.id !== '' && typeof x.name === 'string' && Array.isArray(x.subjects) && Array.isArray(x.tags)

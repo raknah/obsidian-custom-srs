@@ -129,10 +129,10 @@ export async function findSoundsFreesound(http: Http, query: string, n = 6): Pro
   const res = (r.json as { results?: Record<string, unknown>[] })?.results ?? [];
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
   const got = res.filter((x) => str(x.url) && Number(x.duration) > 0 && Number(x.duration) <= SOUND_MAX * 1000).map((x) => ({
-    kind: 'audio' as const, url: str(x.url), preview: str(x.url), ext: (str(x.filetype) || ext(str(x.url).split('?')[0])).toLowerCase(),
+    kind: 'audio' as const, url: str(x.url), preview: str(x.url), ext: knownExt('audio', str(x.filetype), str(x.url)),
     title: str(x.title) || query, author: str(x.creator) || 'unknown', licence: `${str(x.license).toUpperCase()} ${str(x.license_version)}`.trim() || 'see page',
     page: str(x.foreign_landing_url) || str(x.url), source: 'freesound' as const, seconds: Number(x.duration) / 1000,
-  }));
+  })).filter((c) => c.ext);
   // The search's own order, but what is over ten seconds after what is not.
   return [...got.filter((x) => x.seconds <= 10), ...got.filter((x) => x.seconds > 10)].slice(0, n);
 }
@@ -147,6 +147,27 @@ export function ownFileKind(name: string, type: string): { kind: 'picture' | 'au
   return null;
 }
 
+/** The file type a catalogue gives, else its address: only one a card can show or play, else ''. It goes into a file
+ *  name in the vault, so what a catalogue says is never taken as it is. */
+function knownExt(kind: 'picture' | 'audio', type: unknown, url: string): string {
+  for (const e of [typeof type === 'string' ? type.toLowerCase() : '', ext(url.split(/[?#]/)[0])]) {
+    const k = /^[a-z0-9]+$/.test(e) ? ownFileKind(`x.${e}`, '') : null;
+    if (k?.kind === kind) return k.ext;
+  }
+  return '';
+}
+
+/** Largest file taken from the web, in MB (DEFAULT). */
+const MAX_MB = 50;
+/** Why what a server sent is not to be saved as a picture or a sound; null when it may be. */
+export function downloadProblem(contentType: string, bytes: number): string | null {
+  const t = contentType.split(';')[0].trim().toLowerCase();
+  if (!bytes) return 'the file is empty';
+  if (bytes > MAX_MB * 1024 * 1024) return `the file is ${Math.round(bytes / 1024 / 1024)} MB (${MAX_MB} at most)`;
+  if (t && !/^(image|audio|video)\//.test(t) && !['application/ogg', 'application/octet-stream', 'binary/octet-stream'].includes(t)) return `the address gave ${t}, not a picture or a sound`;
+  return null;
+}
+
 /** Pictures from Openverse (licences that allow reuse). Searched with the English word. */
 export async function findPicturesOpenverse(http: Http, query: string, n = 12): Promise<MediaCandidate[]> {
   const q = new URLSearchParams({ q: query, page_size: String(n), mature: 'false' });
@@ -155,7 +176,7 @@ export async function findPicturesOpenverse(http: Http, query: string, n = 12): 
   if (r.status >= 400) throw new Error(`Openverse answered ${r.status}`);
   const res = (r.json as { results?: Record<string, string>[] })?.results ?? [];
   return res.filter((x) => x.url).map((x) => ({
-    kind: 'picture' as const, url: x.url, preview: x.thumbnail || x.url, ext: (x.filetype || ext(x.url) || 'jpg').toLowerCase().replace('jpeg', 'jpg'),
+    kind: 'picture' as const, url: x.url, preview: x.thumbnail || x.url, ext: knownExt('picture', x.filetype, x.url) || 'jpg',
     title: x.title || query, author: x.creator || 'unknown', licence: `${(x.license || '').toUpperCase()} ${x.license_version || ''}`.trim() || 'see page',
     page: x.foreign_landing_url || x.url, source: 'openverse' as const,
   }));
@@ -168,7 +189,7 @@ export async function findPicturesCommons(http: Http, query: string, n = 12): Pr
 }
 
 /** The pictures that lead the Wikipedia articles matching the words: few, but of the thing itself. Free licences only. */
-export async function findPicturesWikipedia(http: Http, query: string, n = 6): Promise<MediaCandidate[]> {
+async function findPicturesWikipedia(http: Http, query: string, n = 6): Promise<MediaCandidate[]> {
   const q = new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', generator: 'search', gsrsearch: query, gsrlimit: String(n + 4), prop: 'pageimages', piprop: 'name', pilimit: 'max', pilicense: 'free', origin: '*' });
   const r = await http({ url: `https://en.wikipedia.org/w/api.php?${q}`, method: 'GET', headers: { 'Api-User-Agent': USER_AGENT } });
   if (r.status >= 400) throw new Error(`Wikipedia answered ${r.status}`);
@@ -235,6 +256,12 @@ export function genderFromHtml(html: string, languageName: string): string {
   return [...new Set([...line.matchAll(/<abbr title="(\w+) gender"/g)].map((m) => m[1]))].join(' or ');
 }
 
+/** Whether a noun has only a plural (τα λεφτά, die Eltern): its gender then does not give its article. */
+export function pluralOnly(html: string, languageName: string): boolean {
+  const sec = languageSection(html, languageName) ?? '', noun = sec.search(/<h[3-6][^>]*\bid="Noun/);
+  return noun >= 0 && /<abbr title="plural number"/.test(sec.slice(noun).split(/<ol[\s>]/)[0]);
+}
+
 /** The IPA from a rendered Wiktionary page (exported for tests). */
 export function ipaFromHtml(html: string, languageName: string): string | null {
   const sec = languageSection(html, languageName);
@@ -249,6 +276,7 @@ export function ipaFromHtml(html: string, languageName: string): string | null {
 
 /** A file name for a saved file: the English word, the source, a short id, so it is findable and unique. */
 export function mediaFileName(english: string, c: Pick<MediaCandidate, 'source' | 'url' | 'ext'>, hash: (s: string) => string): string {
+  if (!/^[a-z0-9]+$/.test(c.ext) || !(ownFileKind(`x.${c.ext}`, '') || c.ext === 'tif' || c.ext === 'tiff')) throw new Error(`a .${c.ext} file is not a picture or a sound`);
   const base = english.replace(/[\\/:*?"<>|#^[\]]/g, ' ').replace(/\s+/g, ' ').trim() || 'concept';
   return `${base} ${c.source} ${hash(c.url).slice(0, 6)}.${c.ext}`;
 }

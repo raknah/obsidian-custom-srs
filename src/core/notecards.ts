@@ -77,12 +77,15 @@ const RULE_RE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 function withoutCode(line: string): string { return line.replace(/`[^`]*`/g, (m) => ' '.repeat(m.length)); }
 function tagsIn(line: string): string[] { return [...withoutCode(line).matchAll(TAG_RE)].map((m) => m[2].toLowerCase()); }
 function stripTags(s: string): string { return s.replace(TAG_RE, (_m, pre: string) => pre).replace(/\s+$/, ''); }
+/** Files embedded in a text, wikilink or markdown form. */
 export function mediaIn(s: string): string[] { return [...s.matchAll(MEDIA_RE)].map((m) => (m[1] ?? m[2]).trim()); }
 /** What two prompts must share to be the same card: text without markup, case or spacing. */
-export function normPrompt(s: string): string { return s.replace(/[*_=`~]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+function normPrompt(s: string): string { return s.replace(/[*_=`~]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+/** A card's id from its template and prompt, so it stays the same when the note moves or the answer changes. */
 export function cardId(template: CardTemplate, front: string, variant = ''): string {
   return sha1Hex(`${template}\u0000${normPrompt(front)}\u0000${variant}`).slice(0, 16);
 }
+/** A frontmatter value as a list: a YAML list, or text with commas. */
 export function fmList(v: unknown): string[] {
   if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean);
   if (typeof v === 'string') return v.split(',').map((x) => x.trim()).filter(Boolean);
@@ -112,7 +115,8 @@ export function visibleLines(text: string): string[] {
     if (html) { out[i] = ''; if (t.includes('-->')) html = false; continue; }
     const f = /^(`{3,}|~{3,})/.exec(t);
     if (f) { fence = f[1]; out[i] = ''; continue; }
-    if (t.startsWith('$$') && !(t.length > 2 && t.endsWith('$$'))) { math = true; out[i] = ''; continue; }
+    // An odd number of $$ on the line leaves the block open.
+    if (t.startsWith('$$') && t.split('$$').length % 2 === 0) { math = true; out[i] = ''; continue; }
     if (t.startsWith('%%') && !(t.length > 2 && t.indexOf('%%', 2) >= 0)) { comment = true; out[i] = ''; continue; }
     if (t.startsWith('<!--') && !t.includes('-->')) { html = true; out[i] = ''; continue; }
     out[i] = l.replace(/%%.*?%%/g, '').replace(/<!--.*?-->/g, '');
@@ -284,6 +288,7 @@ export interface ScanSummary {
   withMedia: number;
 }
 
+/** Counts over many notes, with the prompts that occur more than once. */
 export function summarise(scans: NoteScan[]): ScanSummary {
   const byId = new Map<string, NoteCard[]>();
   const byTemplate: Partial<Record<CardTemplate, number>> = {};

@@ -80,7 +80,7 @@ export interface Position {
 }
 
 /** The step after a rating in a list of steps; 'graduate' when the card leaves the steps. */
-export function stepAfter(steps: readonly number[], current: number, rating: StepRating): { step: number; minutes: number } | 'graduate' {
+function stepAfter(steps: readonly number[], current: number, rating: StepRating): { step: number; minutes: number } | 'graduate' {
   if (!steps.length) return 'graduate';
   const cur = Math.min(Math.max(0, current), steps.length - 1);
   switch (rating) {
@@ -112,10 +112,11 @@ export function nextPosition(prev: Position, rating: StepRating, at: string, p: 
   return { pos: { state: prev.state === 'relearning' ? 'relearning' : 'learning', step: r.step, dueAt: addMinutes(at, r.minutes) }, lapse: false };
 }
 
+/** A card never rated. */
 export const NEW_POSITION: Readonly<Position> = Object.freeze({ state: 'new', step: 0, dueAt: null });
 
 /** `at` plus `minutes`, keeping its UTC offset, so the day of the result is the local day. */
-export function addMinutes(at: string, minutes: number): string {
+function addMinutes(at: string, minutes: number): string {
   const m = /^(\d{4}-\d\d-\d\d)T(\d\d):(\d\d)(?::(\d\d))?(?:\.\d+)?(Z|[+-]\d\d:\d\d)?$/u.exec(at);
   if (!m) throw new Error(`not a timestamp: ${at}`);
   // Arithmetic on the local wall time: the offset is kept as written (a DST change mid-step is off by an hour at most).
@@ -146,7 +147,7 @@ export function parseSteps(text: string): number[] | null {
 /** Minutes -> "1m 10m 1h 1d". */
 export function formatSteps(steps: readonly number[]): string { return steps.map(formatMinutes).join(' '); }
 
-export function formatMinutes(mins: number): string {
+function formatMinutes(mins: number): string {
   if (mins >= 1440 && mins % 1440 === 0) return `${mins / 1440}d`;
   if (mins >= 60 && mins % 60 === 0) return `${mins / 60}h`;
   if (mins < 1) return `${Math.round(mins * 60)}s`;

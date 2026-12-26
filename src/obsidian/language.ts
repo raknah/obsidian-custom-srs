@@ -7,8 +7,9 @@ import { Notice, TFile, TFolder, getFrontMatterInfo, normalizePath, parseYaml, r
 import type CanvasSrsPlugin from './main.ts';
 import {
   browseLanguage,
-  extendLanguage, identify, languageToday, replayLanguage, sentenceCardId, type ScheduleMemo, type Grade, type KnownConcept, type LanguageState, type LanguageToday, type LimitSince,
+  extendLanguage, followSentences, identify, languageToday, plainSentence, dueOrder, questionsAbout, replayLanguage, scheduleCard, sentenceCardFor, type ScheduleMemo, type SeenConcept, type SentenceMemory, type WordQuestion, type Grade, type KnownConcept, type LanguageState, type LanguageToday, type LimitSince, type QueueCard,
 } from '../core/language.ts';
+import { courseCard, courseNext, parseCourse, type Course, type CourseItem } from '../core/course.ts';
 import { gapOwn, parseConcept, studied, type Concept, type Language, type Missing, type VocabSettings } from '../core/vocab.ts';
 import { chat, listModels, quick, type Http } from '../core/sentences.ts';
 import { BASIC_MODE, basicFormsOf, forBrowser, parseBasicWords, withoutBasic, type BasicWords } from '../core/basic-words.ts';
@@ -28,8 +29,16 @@ export const obsidianHttp: Http = async (r) => {
 };
 
 /** Requests have no timeout of their own: a model that hangs must not leave you waiting for ever. */
-export const within = <T>(p: Promise<T>, s: number): Promise<T> => Promise.race([p, new Promise<T>((_, no) => window.setTimeout(() => no(new Error(`no answer in ${s} s`)), s * 1000))]);
+export const within = <T>(p: Promise<T>, s: number): Promise<T> => {
+  let timer = 0;
+  const late = new Promise<T>((_, no) => { timer = window.setTimeout(() => no(new Error(`no answer in ${s} s`)), s * 1000); });
+  return Promise.race([p, late]).finally(() => window.clearTimeout(timer));
+};
 
+/** This device's local storage: never synced, so it says what this device has seen. */
+const SENTENCES_SEEN = 'canvas-srs-sentences-seen';
+
+/** The Obsidian side of language cards: reads the notes, follows their changes, and answers the views. The rules are in core/language.ts. */
 export class LanguageCards {
   private readonly plugin: CanvasSrsPlugin;
   private readonly app: App;
@@ -59,7 +68,16 @@ export class LanguageCards {
   get deeplKey(): string { return (this.app.loadLocalStorage(DEEPL_KEY) as string | null) ?? ''; }
   set deeplKey(k: string) { this.app.saveLocalStorage(DEEPL_KEY, k.trim() || null); }
 
+  /** What the log says, with the saved sentences whose line you deleted left out: they come back with their line. */
   state(): LanguageState {
+    const st = this.folded(), n = this.cache!.n;
+    if (!this.lineless.size) return st;
+    if (this.shown?.of !== st || this.shown.n !== n) this.shown = { of: st, n, st: { ...st, sentences: Object.fromEntries(Object.entries(st.sentences).filter(([card]) => !this.lineless.has(card))) } };
+    return this.shown.st;
+  }
+  private shown: { of: LanguageState; n: number; st: LanguageState } | null = null;
+
+  private folded(): LanguageState {
     const evs = this.plugin.engine?.events ?? [];
     const c = this.cache;
     const last = evs.length ? evs[evs.length - 1].id : '';
@@ -81,7 +99,8 @@ export class LanguageCards {
     const st = this.state();
     const out: KnownConcept[] = [];
     const basic = this.basicWords();
-    for (const [path, c] of this.concepts) { const id = st.paths[path]; if (id) out.push(withoutBasic({ id, concept: c.concept, cards: c.cards }, basic)); }
+    const held = new Set(this.asked.questions.filter((q) => q.kind === 'replaced').map((q) => q.id)); // another word, perhaps: not under this history until you say
+    for (const [path, c] of this.concepts) { const id = st.paths[path]; if (id && !held.has(id)) out.push(withoutBasic({ id, concept: c.concept, cards: c.cards }, basic)); }
     return out;
   }
 
@@ -101,7 +120,8 @@ export class LanguageCards {
     const st = this.state();
     const basic = this.basicWords();
     const known = [...this.concepts].map(([path, c]) => forBrowser({ id: st.paths[path] ?? '', concept: c.concept, cards: c.cards, missing: c.missing }, basic));
-    return browseLanguage(st, known, this.settings, this.memo);
+    const all = browseLanguage(st, known, this.settings, this.memo);
+    return { ...all, sentences: all.sentences.map((x) => (x.source === 'course' ? { ...x, text: this.courseText(x.card)?.text ?? x.text } : x)) };
   }
 
   todayWork(): LanguageToday {
@@ -159,9 +179,18 @@ export class LanguageCards {
     this.readAgainSoon();
   }
 
+  /** The plugin was turned off or is reloading: nothing waiting here may write to the log any more, since the next copy of the plugin does. */
+  private closed = false;
+  unload(): void {
+    this.closed = true;
+    for (const t of [this.rereading, this.settling, this.merging]) if (t !== null) window.clearTimeout(t);
+    this.rereading = this.settling = this.merging = null;
+  }
+
   /** The language settings changed: read every note again, once you have stopped changing them. */
   private rereading: number | null = null;
   readAgainSoon(): void {
+    if (this.closed) return;
     if (this.rereading !== null) window.clearTimeout(this.rereading);
     this.rereading = window.setTimeout(() => {
       this.rereading = null;
@@ -171,15 +200,21 @@ export class LanguageCards {
 
   /** Read every concept note (frontmatter first, so other notes are not read), then log identities. */
   async scanAll(): Promise<void> {
+    const unread: string[] = [];
+    /** One note that cannot be read (iCloud, a disk error) is left out and named: it must not stop all the others. */
+    const attempt = async <T>(path: string, read: () => Promise<T>): Promise<T | null> => {
+      try { return await read(); } catch (e) { console.error(`Custom SRS: ${path} not read`, e); unread.push(path); return null; }
+    };
     const prop = this.plugin.noteCardSettings().property;
     const settings = this.settings;
-    this.touched = new Set();
+    this.touched = new Set(); this.stirred = Date.now();
     const next = new Map<string, { concept: Concept; cards: KnownConcept['cards']; missing?: Missing[] }>();
     const files = this.vocabFiles();
     // Fifty at a time: thousands of notes read one by one is slow, all at once is hard on iCloud.
     for (let i = 0; i < files.length; i += 50) {
-      const texts = await Promise.all(files.slice(i, i + 50).map(async (f) => ({ f, text: await this.app.vault.cachedRead(f) })));
+      const texts = await Promise.all(files.slice(i, i + 50).map(async (f) => ({ f, text: await attempt(f.path, () => this.app.vault.cachedRead(f)) })));
       for (const { f, text } of texts) {
+        if (text === null) { const old = this.concepts.get(f.path); if (old) next.set(f.path, old); continue; }
         const r = parseConcept(f.path, text, this.app.metadataCache.getFileCache(f)?.frontmatter, settings, prop);
         if (r.concept) next.set(f.path, { concept: r.concept, cards: r.cards, missing: r.missing });
       }
@@ -188,10 +223,22 @@ export class LanguageCards {
     for (const p of this.touched ?? []) { const c = this.concepts.get(p); if (c) next.set(p, c); else next.delete(p); }
     this.touched = null;
     this.concepts = next;
-    await this.readLists();
+    await this.readLists(attempt);
+    this.sentenceLines.clear();
+    for (const p of this.sentencePaths()) await attempt(p, () => this.readSentences(p));
+    for (const l of settings.languages) await this.readCourse(l.code);
     this.basic.clear();
-    for (const f of this.basicFiles()) await this.readBasic(f);
+    for (const f of this.basicFiles()) await attempt(f.path, () => this.readBasic(f));
+    this.tellUnread(unread);
     await this.sync();
+  }
+
+  /** Notes you were told could not be read: each is named once. */
+  private toldUnread = new Set<string>();
+  private tellUnread(paths: string[]): void {
+    const fresh = paths.filter((p) => !this.toldUnread.has(p));
+    this.toldUnread = new Set(paths);
+    if (fresh.length) new Notice(`Custom SRS: ${fresh.length === 1 ? 'one language note' : `${fresh.length} language notes`} could not be read and will be tried again when it changes or Obsidian restarts: ${fresh.slice(0, 3).join(', ')}${fresh.length > 3 ? ', …' : ''}`, 15000);
   }
 
   /** One note changed (metadata cache): re-read it if it is, or was, a concept note. */
@@ -199,6 +246,7 @@ export class LanguageCards {
     this.touched?.add(f.path);
     const prop = this.plugin.noteCardSettings().property;
     const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+    if (this.sentencePaths().includes(f.path)) { await this.readSentences(f.path); this.settleSoon(); return; }
     if (this.isList(f) || this.lists.has(f.path)) { await this.readList(f); this.settleSoon(); return; }
     if (this.isBasic(f) || this.basic.has(f.path)) { await this.readBasic(f); this.settleSoon(); return; }
     const is = String(fm?.[prop] ?? '').trim().toLowerCase() === 'vocab';
@@ -224,7 +272,17 @@ export class LanguageCards {
 
   /** Log identities and redraw once after a burst of changes: an import or a sync brings thousands of notes at once. */
   private settling: number | null = null;
+  /**
+   * When a note last came, went or changed. A known note takes over the history of a word that is gone only after the
+   * vault has been still this long (DEFAULT): a folder moved outside Obsidian arrives in waves, and the word's own note
+   * may be in the next one.
+   */
+  private stirred = 0;
+  mergeAfter = 10_000;
+  private merging: number | null = null;
   private settleSoon(): void {
+    if (this.closed) return;
+    this.stirred = Date.now();
     if (this.settling !== null) window.clearTimeout(this.settling);
     this.settling = window.setTimeout(() => {
       this.settling = null;
@@ -234,17 +292,20 @@ export class LanguageCards {
 
   /** A note was renamed in Obsidian: its concept keeps its id and history. */
   async renamed(oldPath: string, newPath: string): Promise<void> {
+    await this.sentenceNoteRenamed(oldPath, newPath);
     const c = this.concepts.get(oldPath);
-    if (c) { this.concepts.delete(oldPath); this.concepts.set(newPath, { ...c, concept: { ...c.concept, path: newPath } }); }
+    // Already read under its new name: that reading is the newer.
+    if (c) { this.concepts.delete(oldPath); if (!this.concepts.has(newPath)) this.concepts.set(newPath, { ...c, concept: { ...c.concept, path: newPath } }); }
     const l = this.lists.get(oldPath);
     if (l) { this.lists.delete(oldPath); this.lists.set(newPath, l); }
     const b = this.basic.get(oldPath);
     if (b) { this.basic.delete(oldPath); this.basic.set(newPath, b); }
     const id = this.state().paths[oldPath];
     if (id && this.plugin.engine && !this.plugin.engine.readOnly) await this.plugin.engine.logOther([{ type: 'concept.moved', unit: { kind: 'concept', id }, data: { from: oldPath, to: newPath, how: 'rename' } }]);
+    if (c) this.settleSoon();
   }
 
-  deleted(path: string): void { if (this.basic.delete(path)) this.settleSoon(); this.concepts.delete(path); if (this.lists.delete(path)) this.source = undefined; }
+  deleted(path: string): void { this.sentenceLines.delete(path); if (this.basic.delete(path)) this.settleSoon(); if (this.concepts.delete(path)) this.settleSoon(); if (this.lists.delete(path)) this.source = undefined; }
 
   /**
    * Log `concept.seen` for new notes, `concept.moved` for notes moved outside Obsidian, `concept.merged` to repair a
@@ -253,37 +314,224 @@ export class LanguageCards {
    *.
    */
   private again = false;
+  /** Milliseconds a move is given to arrive whole (tests set it to 0). */
+  settleFor = 1200;
   async sync(): Promise<void> {
     if (this.syncing) { this.again = true; return this.syncing; }
     this.syncing = (async () => {
       do {
         this.again = false;
-        await new Promise((r) => window.setTimeout(r, 1200));
+        await new Promise((r) => window.setTimeout(r, this.settleFor));
         const eng = this.plugin.engine;
-        if (!eng || eng.readOnly) return;
-        // Every note known and none gone: nothing can need logging, so no file is touched (the usual case).
-        const st = this.state();
-        if ([...this.concepts.keys()].every((p) => p in st.paths) && Object.keys(st.paths).every((p) => this.concepts.has(p))) continue;
-        const found: { path: string; headwords: Record<string, string[]> }[] = [];
+        if (this.closed || !eng || eng.readOnly) return;
+        await this.followSentenceNotes();
+        // Every note known by its words and none gone: nothing can need logging, so no file is touched (the usual case).
+        const st = this.folded();
+        const asRead = ([p, c]: [string, { concept: Concept }]) => { const r = st.concepts[st.paths[p]]; return !!r && Object.entries(c.concept.headwords).every(([k, l]) => JSON.stringify(r.headwords[k]) === JSON.stringify(l)); };
+        if ([...this.concepts].every(asRead) && Object.values(st.concepts).every((c) => c.path && this.concepts.has(c.path))) { this.asked = { questions: [], unreadable: [] }; continue; }
+        const found: SeenConcept[] = [];
         const all = [...this.concepts.values()];
         for (let i = 0; i < all.length; i += 100) {
           const part = all.slice(i, i + 100);
           const there = await Promise.all(part.map((c) => this.app.vault.adapter.exists(c.concept.path)));
           part.forEach((c, k) => { if (there[k]) found.push({ path: c.concept.path, headwords: c.concept.headwords }); else this.concepts.delete(c.concept.path); });
         }
+        // A note that is there but cannot be read as a word note (a slip in its properties) is not gone.
+        const unread = Object.values(st.concepts).flatMap((c) => (c.path && !this.concepts.has(c.path) ? [c.path] : [])), there = new Set<string>();
+        for (let i = 0; i < unread.length; i += 100) {
+          const part = unread.slice(i, i + 100);
+          (await Promise.all(part.map((x) => this.app.vault.adapter.exists(x)))).forEach((y, k) => { if (y) there.add(part[k]); });
+        }
+        this.looked = { found, there };
         // Worked out inside the write queue: a word you have just written with may have been given its identity meanwhile.
         await this.plugin.serial(async () => {
-          const acts = identify(this.state(), found);
-          if (!acts.length) return;
-          await eng.logOther(acts.map((a) => a.kind === 'seen'
+          if (this.closed) return;
+          const all = identify(this.folded(), found, (p) => there.has(p), this.codes()), still = Date.now() - this.stirred >= this.mergeAfter;
+          let acts = still ? all : all.filter((a) => a.kind !== 'merged');
+          if (acts.length < all.length && this.merging === null) this.merging = window.setTimeout(() => { this.merging = null; void this.sync().then(() => this.plugin.refresh(), (e: Error) => console.error('Custom SRS: vocabulary', e)); }, this.mergeAfter + 50);
+          // A phone leaves this to the computer, whose log may still be on its way, except for a word added on the phone itself.
+          if (!eng.keeps) acts = acts.filter((a) => a.kind === 'seen' && this.mine.has(a.path));
+          if (acts.length) await eng.logOther(acts.map((a) => a.kind === 'seen'
             ? { type: 'concept.seen', unit: { kind: 'concept', id: eng.newId() }, data: { path: a.path, headwords: a.headwords } }
             : a.kind === 'moved'
               ? { type: 'concept.moved', unit: { kind: 'concept', id: a.id }, data: { from: a.from, to: a.to, how: 'matched' } }
-              : { type: 'concept.merged', unit: { kind: 'concept', id: a.id }, data: { into: a.into, why: 'a renamed note seen as new' } }));
+              : a.kind === 'changed' ? { type: 'concept.changed', unit: { kind: 'concept', id: a.id }, data: { headwords: a.headwords } } : { type: 'concept.merged', unit: { kind: 'concept', id: a.id }, data: { into: a.into, why: 'a renamed note seen as new' } }));
+          this.askAgain();
         });
       } while (this.again);
     })().finally(() => { this.syncing = null; });
     return this.syncing;
+  }
+
+  // ---- what only you can say -------------------------------------------------
+
+  /** Word notes made on this device since it started. */
+  readonly mine = new Set<string>();
+  private codes(): string[] { const s = this.settings; return [...s.languages.map((l) => l.code), s.base.code]; }
+  /** The notes as last looked at on disk, for the questions. */
+  private looked: { found: SeenConcept[]; there: Set<string> } = { found: [], there: new Set() };
+  private asked: { questions: WordQuestion[]; unreadable: string[] } = { questions: [], unreadable: [] };
+  /** Questions you were told of since start-up: each is announced once. */
+  private told = new Set<string>();
+
+  /** For Vault check: words whose note cannot be matched without you, and studied notes that no longer read as word notes. */
+  check(): { questions: WordQuestion[]; unreadable: string[] } { return this.asked; }
+
+  private askAgain(): void {
+    if (!this.plugin.engine?.keeps) return;
+    const st = this.folded(), { found, there } = this.looked;
+    const questions = questionsAbout(st, found, (p) => there.has(p), this.codes());
+    const vocab = new Set(this.vocabFiles().map((f) => f.path));
+    const studiedIds = new Set([...Object.keys(st.exposed), ...Object.keys(st.reviews).map((c) => c.split(':')[0])]);
+    const unreadable = Object.values(st.concepts).flatMap((c) => (c.path && there.has(c.path) && !vocab.has(c.path) && studiedIds.has(c.id) ? [c.path] : [])).sort();
+    this.asked = { questions, unreadable };
+    if (questions.length) window.setTimeout(() => this.tell(), this.tellAfter);
+  }
+  /** You may be half way through typing the word: only a question that is still there after this long is announced (DEFAULT). */
+  tellAfter = 30_000;
+  private tell(): void {
+    if (this.closed) return;
+    const fresh = this.asked.questions.filter((q) => !this.told.has(`${q.id} ${q.paths.join()}`));
+    for (const q of fresh) this.told.add(`${q.id} ${q.paths.join()}`);
+    if (fresh.length) new Notice(`Custom SRS: ${fresh.length === 1 ? 'a word note changed' : `${fresh.length} word notes changed`} and only you can say which word it is. See Canvases, Vault check.`, 10000);
+  }
+
+  /**
+   * Your answer. `path` is the note that is the word, null for none of them. Nothing is deleted: the other history stays
+   * in the log, and comes back if its word does.
+   */
+  async answer(q: WordQuestion, path: string | null): Promise<void> {
+    const eng = this.plugin.engine!, unit = (id: string) => ({ kind: 'concept', id }), paths = this.folded().paths;
+    const words = (p: string) => this.looked.found.find((f) => f.path === p)?.headwords ?? {};
+    // The page may show a question the vault has answered since.
+    const open = questionsAbout(this.folded(), this.looked.found, (p) => this.looked.there.has(p), this.codes()).find((x) => x.kind === q.kind && x.id === q.id);
+    if (!open || (path && !open.paths.includes(path))) { this.askAgain(); throw new Error('the notes have changed since; look again'); }
+    if (q.kind === 'replaced') {
+      const at = q.paths[0];
+      await eng.logOther(path ? [{ type: 'concept.changed', unit: unit(q.id), data: { headwords: words(at) } }]
+        : [{ type: 'concept.released', unit: unit(q.id), data: { path: at } }, { type: 'concept.seen', unit: unit(eng.newId()), data: { path: at, headwords: words(at) } }]);
+    } else if (path) await eng.logOther([{ type: 'concept.merged', unit: unit(paths[path]), data: { into: q.id, why: 'his answer' } }]);
+    else await eng.logOther([{ type: 'concept.distinct', unit: unit(q.id), data: { from: q.paths.map((p) => paths[p]).filter(Boolean) } }]);
+    this.askAgain();
+  }
+
+  // ---- saved sentences follow their note ------------------------------------------------------------
+
+  /** The lines of each sentence note read; a note missing or empty (not synced yet) has none here and takes no card away. */
+  private sentenceLines = new Map<string, { text: string }[]>();
+  /** Cards whose line is no longer in the note. */
+  private lineless = new Set<string>();
+  /** Where the saved sentences of a language are: where you moved that note to, else as Settings say. */
+  sentencePath(l: Pick<Language, 'name' | 'code'>): string { return normalizePath(this.settings.sentenceNotes?.[l.code] ?? sentenceNotePath(this.settings.sentenceNote, l)); }
+  /** You renamed or moved a sentence note: its languages go on in it, or new sentences would start another and the old cards would leave Learn. */
+  private async sentenceNoteRenamed(from: string, to: string): Promise<void> {
+    const its = [...this.settings.languages, this.settings.base].filter((l) => this.sentencePath(l) === from);
+    if (its.length) {
+      const notes = { ...this.settings.sentenceNotes };
+      for (const l of its) if (normalizePath(sentenceNotePath(this.settings.sentenceNote, l)) === to) delete notes[l.code]; else notes[l.code] = to;
+      this.plugin.data.vocab = { ...this.plugin.data.vocab, sentenceNotes: notes };
+      await this.plugin.saveSettings();
+    }
+    const lines = this.sentenceLines.get(from), mem = this.sentenceMemory(), m = mem[from];
+    if (lines) { this.sentenceLines.delete(from); this.sentenceLines.set(to, lines); }
+    if (m) { delete mem[from]; mem[to] = m; this.app.saveLocalStorage(SENTENCES_SEEN, mem); }
+  }
+  /** The lines of each sentence note as this device last saw them, kept over a restart: they tell an edit from a new sentence. */
+  private sentenceMemory(): Record<string, SentenceMemory> {
+    const x = this.app.loadLocalStorage(SENTENCES_SEEN) as Record<string, SentenceMemory> | null, out: Record<string, SentenceMemory> = {};
+    const list = (v: unknown) => Array.isArray(v) && v.every((t) => typeof t === 'string');
+    for (const [p, m] of Object.entries(x && typeof x === 'object' ? x : {})) if (list(m?.seen) && list(m?.was)) out[p] = m;
+    return out;
+  }
+  private sentencePaths(): string[] { return [...new Set([...this.settings.languages, this.settings.base].map((l) => this.sentencePath(l)))]; }
+  private async readSentences(path: string): Promise<void> {
+    const f = this.app.vault.getAbstractFileByPath(path);
+    const text = f instanceof TFile ? await this.app.vault.cachedRead(f) : '';
+    if (text.trim()) this.sentenceLines.set(path, parseSentenceNote(text)); else this.sentenceLines.delete(path);
+  }
+
+  private async followSentenceNotes(): Promise<void> {
+    if (!Object.keys(this.folded().sentences).length) return;
+    await this.plugin.serial(async () => {
+      const seen = this.sentenceMemory(), before = JSON.stringify(seen);
+      const gone = new Set<string>(), langs = [...this.settings.languages, this.settings.base];
+      for (const [path, lines] of this.sentenceLines) {
+        const codes = new Set(langs.filter((l) => this.sentencePath(l) === path).map((l) => l.code));
+        const r = followSentences(Object.values(this.folded().sentences).filter((s) => codes.has(s.lang) && s.source !== 'course'), lines, seen[path] ?? null);
+        for (const c of r.gone) gone.add(c);
+        if (!this.plugin.engine!.keeps) continue;
+        if (r.changed.length) await this.plugin.engine!.logOther(r.changed.map((x) => ({ type: 'sentence.changed', unit: null, data: { ...x } })));
+        seen[path] = r.memory;
+      }
+      if (JSON.stringify(seen) !== before) this.app.saveLocalStorage(SENTENCES_SEEN, seen);
+      this.lineless = gone; this.shown = null;
+    });
+  }
+
+  // ---- the course: sentences in order ------------------------------------------------------
+
+  /** The course of each language that has one, as last read. */
+  private courses = new Map<string, { course: Course; byCard: Map<string, CourseItem> }>();
+  /** Where a language's course is, whether or not there is one. */
+  coursePath(l: Pick<Language, 'name' | 'code'>): string { return normalizePath(sentenceNotePath(this.settings.courseFile, l)); }
+
+  /** Read a language's course again. Through the vault's files, not Obsidian's index, which does not follow JSON. */
+  async readCourse(code: string): Promise<void> {
+    const l = this.settings.languages.find((x) => x.code === code);
+    if (!l) return;
+    const path = this.coursePath(l), files = this.app.vault.adapter;
+    let course: Course | null = null;
+    try { if (await files.exists(path)) course = parseCourse(await files.read(path), code); }
+    catch (e) { console.error(`Custom SRS: ${path} not read`, e); course = { ...parseCourse('', code), problems: [`not readable: ${(e as Error).message}`] }; }
+    if (course) this.courses.set(code, { course, byCard: new Map(course.items.map((x) => [courseCard(code, x.id), x])) });
+    else this.courses.delete(code);
+  }
+
+  courseOf(code: string): Course | null { return this.courses.get(code)?.course ?? null; }
+  /** Sentences to meet today. */
+  courseItems(code: string): CourseItem[] { const c = this.courseOf(code); return c ? courseNext(c, this.state(), this.today(), this.settings.newSentences) : []; }
+  /**
+   * Course sentences of a language to ask now, and how many the daily minutes hold back. In Learn the oldest cards of all
+   * languages come first, so a backlog of words would keep every sentence away; a session is about the sentences, so what
+   * is left of today's minutes goes to them.
+   */
+  private courseToday(code: string, work: LanguageToday): { asks: QueueCard[]; held: number } {
+    const st = this.state(), today = this.today(), p = this.settings.fsrs.sentence, here = new Set(work.queue.map((q) => q.card));
+    const mine = work.queue.filter((q) => q.lang === code && q.sentence?.source === 'course');
+    const behind = Object.values(st.sentences).filter((s) => s.lang === code && s.source === 'course' && !here.has(s.card)).flatMap((sentence): QueueCard[] => {
+      const schedule = scheduleCard(sentence.at.slice(0, 10), st.reviews[sentence.card] ?? [], p);
+      return schedule.state === 'review' && schedule.due <= today ? [{ card: sentence.card, kind: 'sentence', lang: code, concept: null, path: null, sentence, schedule, overdue: 0, bucket: 'due' }] : [];
+    });
+    const due = [...mine.filter((q) => q.bucket === 'due'), ...behind].sort(dueOrder);
+    // Something is held back only when today's cards are full, and then as many are left as Learn would ask of the same minutes.
+    const own = (lang: string) => this.settings.study.on && lang === this.settings.base.code;
+    const room = behind.length ? work.queue.filter((q) => q.bucket === 'due' && own(q.lang) === own(code)).length : due.length;
+    return { asks: [...mine.filter((q) => q.bucket !== 'due'), ...due.slice(0, room)], held: Math.max(0, due.length - room) };
+  }
+  courseAsks(code: string, work = this.todayWork()): QueueCard[] { return this.courseToday(code, work).asks; }
+  courseHeld(code: string, work = this.todayWork()): number { return this.courseToday(code, work).held; }
+  /** Has you met sentences of a course in this language, whether or not its file is there? */
+  courseMet(code: string): boolean { return Object.values(this.state().sentences).some((s) => s.lang === code && s.source === 'course'); }
+
+  /** A file came, changed or went, by your hand or by a sync: read the course again if it is one. */
+  fileChanged(path: string): void {
+    for (const l of this.settings.languages) if (this.coursePath(l) === path) this.plugin.run(async () => { await this.readCourse(l.code); this.plugin.refresh(); });
+  }
+
+  /** A met sentence as the file has it now, else as it was when you met it. */
+  courseText(card: string): Pick<CourseItem, 'text' | 'english' | 'audio' | 'gloss' | 'ipa'> | null {
+    const rec = this.state().sentences[card];
+    if (rec?.source !== 'course') return null;
+    return this.courses.get(rec.lang)?.byCard.get(card) ?? { text: rec.text, english: rec.english ?? '' };
+  }
+
+  /** What stands under each word of a course sentence, as you want it. */
+  underWords(x: Pick<CourseItem, 'gloss' | 'ipa'>): Pick<CourseItem, 'gloss' | 'ipa'> {
+    return { gloss: this.settings.wordByWord ? x.gloss : undefined, ipa: this.settings.wordSounds ? x.ipa : undefined };
+  }
+
+  meetSentence(code: string, x: CourseItem): Promise<SrsEvent[]> {
+    return this.log([{ type: 'sentence.met', unit: null, data: { card: courseCard(code, x.id), lang: code, text: x.text, english: x.english } }]);
   }
 
   // ---- the base language ----------------------------------------------------------------
@@ -298,10 +546,10 @@ export class LanguageCards {
       && String(fm?.lang ?? this.settings.base.code).trim().toLowerCase() === this.settings.base.code;
   }
 
-  private async readLists(): Promise<void> {
+  private async readLists(attempt: (path: string, read: () => Promise<void>) => Promise<unknown>): Promise<void> {
     this.lists.clear(); this.source = undefined;
     if (!this.settings.study.on) return;
-    for (const f of this.app.vault.getMarkdownFiles()) if (this.isList(f)) await this.readList(f, false);
+    for (const f of this.app.vault.getMarkdownFiles()) if (this.isList(f)) await attempt(f.path, () => this.readList(f, false));
     this.checkUsed();
   }
   private async readList(f: TFile, check = true): Promise<void> {
@@ -406,7 +654,7 @@ export class LanguageCards {
     for (let k = 1; ; k++) {
       const path = normalizePath(`${s.conceptFolder}/${conceptFileName(k > 1 ? `${d.word} (${k})` : d.word, s.filePrefix)}`);
       const f = this.app.vault.getAbstractFileByPath(path);
-      if (!f && !(await this.app.vault.adapter.exists(path))) { await this.take(await this.app.vault.create(path, ownNote(d, code, prop))); return path; }
+      if (!f && !(await this.app.vault.adapter.exists(path))) { this.mine.add(path); await this.take(await this.app.vault.create(path, ownNote(d, code, prop))); return path; }
       const fm = f instanceof TFile ? this.app.metadataCache.getFileCache(f)?.frontmatter : null;
       if (!(f instanceof TFile) || String(fm?.[prop] ?? '').trim().toLowerCase() !== 'vocab' || fm?.[code]) continue;
       await this.app.vault.process(f, (t) => mergeOwn(t, d, code, s.base.name));
@@ -522,10 +770,11 @@ export class LanguageCards {
   }
 
   /** Save a sentence: a line in the language's sentence note, and a card in the log. Same sentence twice = one card. */
-  async saveSentence(lang: Language, text: string, source: 'generated' | 'mine', english?: string): Promise<boolean> {
-    const card = sentenceCardId(lang.code, text);
-    if (this.state().sentences[card]) { new Notice('That sentence is already a card.'); return false; }
-    const path = normalizePath(sentenceNotePath(this.settings.sentenceNote, lang));
+  async saveSentence(lang: Language, typed: string, source: 'generated' | 'mine', english?: string): Promise<boolean> {
+    const text = plainSentence(typed);
+    const { card, known } = sentenceCardFor(this.folded(), lang.code, text);
+    if (known && !this.lineless.has(card)) { new Notice('That sentence is already a card.'); return false; }
+    const path = this.sentencePath(lang);
     const line = sentenceLine(text, source, english);
     const f = this.app.vault.getAbstractFileByPath(path);
     if (f instanceof TFile) await this.app.vault.process(f, (t) => `${t.replace(/\n*$/, '')}\n${line}\n`);
@@ -533,16 +782,19 @@ export class LanguageCards {
       await this.ensureFolder(path.slice(0, path.lastIndexOf('/')));
       await this.app.vault.create(path, `# ${lang.name} sentences\n\nSaved from practice. The English after each sentence is hidden in reading view.\n\n${line}\n`);
     }
-    await this.log([{ type: 'sentence.saved', unit: null, data: { card, lang: lang.code, text: text.trim(), source } }]);
+    await this.readSentences(path);
+    if (!known) await this.log([{ type: 'sentence.saved', unit: null, data: { card, lang: lang.code, text, source } }]);
+    await this.followSentenceNotes(); // the line is seen from now on; if it had been deleted, the card is back with its history
+    if (known) this.plugin.refresh();
     return true;
   }
 
   /** The English of saved sentences, read from the sentence note (for the back of a sentence card). */
   async sentenceEnglish(lang: Language, text: string): Promise<string | null> {
-    const f = this.app.vault.getAbstractFileByPath(normalizePath(sentenceNotePath(this.settings.sentenceNote, lang)));
+    const f = this.app.vault.getAbstractFileByPath(this.sentencePath(lang));
     if (!(f instanceof TFile)) return null;
-    const want = text.normalize('NFC').trim();
-    return parseSentenceNote(await this.app.vault.cachedRead(f)).find((s) => s.text.normalize('NFC').trim() === want)?.english ?? null;
+    const want = plainSentence(text);
+    return parseSentenceNote(await this.app.vault.cachedRead(f)).find((s) => plainSentence(s.text) === want)?.english ?? null;
   }
 
   /** A vault file for an embed name, as seen from a note (`![[apple.jpg]]`). */

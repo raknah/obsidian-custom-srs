@@ -28,10 +28,12 @@ export function levSimilarity(a: string, b: string): number {
 
 const TOKEN = /[\p{L}\p{N}]+/gu;
 
+/** The words and numbers of a text, lower case, each once. */
 export function tokens(s: string): Set<string> {
   return new Set((s.toLowerCase().match(TOKEN) ?? []));
 }
 
+/** Share of tokens in common, 0 to 1; two empty texts are equal. */
 export function jaccard(a: Set<string>, b: Set<string>): number {
   if (a.size === 0 && b.size === 0) return 1;
   let inter = 0;

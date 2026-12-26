@@ -4,6 +4,7 @@
  * Pure: parsing and merging work on text; file access is in files.ts.
  */
 
+/** Version of the event format (`v`). A line from a newer one is still read, and the plugin then writes nothing. */
 export const LOG_SCHEMA = 1;
 
 export interface SrsEvent {
@@ -26,6 +27,7 @@ const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 export interface IdSource { now(): number; random(n: number): Uint8Array }
 
+/** The computer's clock and randomness; tests pass their own. */
 export const systemIds: IdSource = {
   now: () => Date.now(),
   random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
@@ -69,13 +71,23 @@ export function localIso(ms: number, offsetMinutes = -new Date(ms).getTimezoneOf
 // ---- file names -------------------------------------------------------------------------------
 
 const DEV_RX = /^[a-z0-9][a-z0-9-]{0,31}$/;
+/** A device id is part of a file name: lower case letters, digits and dashes, at most 32. */
 export const validDevice = (dev: string): boolean => DEV_RX.test(dev);
 export const logFileName = (dev: string): string => `log.${dev}.jsonl`;
 /** `log.<dev>.jsonl` is a device log; any other `log*.jsonl` (an iCloud conflict copy such as `log.mac 2.jsonl`) is read too and reported. */
 export const LOG_FILE_RX = /^log.*\.jsonl$/;
+/** The device a log file belongs to; null for a conflict copy. */
 export function deviceOfLogFile(name: string): string | null {
   const m = /^log\.([a-z0-9][a-z0-9-]{0,31})\.jsonl$/.exec(name);
   return m ? m[1] : null;
+}
+
+/** Not a device but a history brought in from another program (tools/german/import-progress.ts writes log.anki-import.jsonl). */
+export const isImport = (dev: string): boolean => dev.endsWith('-import');
+/** A device as you know it: the computer's name, or iPhone. The last four characters of an id only keep two alike apart. */
+export function deviceName(dev: string): string {
+  const n = dev.replace(/-[0-9a-f]{4}$/, '');
+  return ({ iphone: 'iPhone', ipad: 'iPad' } as Record<string, string>)[n] ?? n[0].toUpperCase() + n.slice(1);
 }
 
 // ---- parsing ----------------------------------------------------------------------------------
@@ -150,6 +162,12 @@ export function mergeLogs(logs: SrsEvent[][]): { events: SrsEvent[]; duplicates:
     prevS = s;
   }
   return { events: out, duplicates, clash };
+}
+
+/** The identity whose history holds `id`: follows merges, however many (the limit only guards against a circle in a damaged log). */
+export function resolveAlias(aliases: Record<string, string>, id: string): string {
+  for (let i = 0; i < 64 && aliases[id]; i++) id = aliases[id];
+  return id;
 }
 
 /**

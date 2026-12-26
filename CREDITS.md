@@ -2,6 +2,8 @@
 
 The plugin itself contains none of this material.
 
+**The Greek course**, `courses/greek-course.json`: the sentences and their English are from [Tatoeba](https://tatoeba.org), CC BY 2.0 FR. The authors of each are named on its page, `tatoeba.org/sentences/show/` followed by the `id` in the file. The order, meanings and pronunciation are this project's and under its MIT licence.
+
 **Photographs on the word cards**
 
 - Hedgehog: [Gibe](https://commons.wikimedia.org/wiki/File:Igel.JPG), CC BY-SA 3.0; [Jörg Hempel](https://commons.wikimedia.org/wiki/File:Erinaceus_europaeus_LC0119.jpg), CC BY-SA 2.0 DE.

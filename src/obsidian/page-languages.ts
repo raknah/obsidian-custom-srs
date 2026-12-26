@@ -1,5 +1,5 @@
 /** The Languages page and what lies under it: Words with their sets, Sentences, choosing pictures. */
-import { Notice } from 'obsidian';
+import { Notice, Platform } from 'obsidian';
 import type { SrsView } from './view.ts';
 import { counts, countsLine, group, groupNote, icon, keepGoing, meter, primary, row, rowAction, secondary, stepper, tick, tomorrowLine } from './parts.ts';
 import { minutes } from './ui.ts';
@@ -17,6 +17,7 @@ export function shownLanguage(v: SrsView): Language | null {
   return all.find((l) => l.code === v.plugin.data.panel?.lang) ?? all[0] ?? null;
 }
 
+/** Save part of the languages settings and redraw. */
 export async function saveVocab(v: SrsView, patch: Partial<VocabSettings>): Promise<void> {
   const p = v.plugin, was = p.vocabSettings().study.on;
   p.data.vocab = { ...p.data.vocab, ...patch };
@@ -49,7 +50,8 @@ export function languagesPage(v: SrsView, el: HTMLElement): void {
   const c = { new: x.new + next.length, learning: x.learning, due: x.due };
   const n = c.new + c.learning + c.due;
   const state = lc.state();
-  const saved = Object.values(state.sentences).filter((s) => s.lang === l.code).length;
+  const saved = Object.values(state.sentences).filter((s) => s.lang === l.code && s.source !== 'course').length;
+  const course = courseNow(v, l);
 
   const hero = el.createDiv({ cls: 'csrs-hero' });
   counts(hero, c);
@@ -74,10 +76,10 @@ export function languagesPage(v: SrsView, el: HTMLElement): void {
   const basic = lc.known().filter((k) => k.basic?.includes(l.code)).length;
   if (lc.basicWords()[l.code]?.size) row(words, { title: 'Basic words', sub: 'A reference list, not cards', trail: basic ? String(basic) : '', lead: 'list', end: 'act', on: () => new BasicWordsModal(v.app, p).open() });
 
-  if (x.met || saved) {
+  if (x.met || saved || course) {
     const s = group(el);
     const waiting = w.queue.filter((q) => q.kind === 'sentence' && q.lang === l.code).length;
-    row(s, { title: 'Sentences', sub: [saved ? `${saved} saved` : 'Built from words you’ve met', waiting ? `${waiting} in Learn now` : ''].filter(Boolean).join(', '), lead: 'message-square', on: () => v.push('sentences') });
+    row(s, { title: 'Sentences', sub: course?.line || [saved ? `${saved} saved` : 'Built from words you’ve met', waiting ? `${waiting} in Learn now` : ''].filter(Boolean).join(', '), lead: 'message-square', on: () => v.push('sentences') });
   }
 }
 
@@ -93,7 +95,7 @@ function tiles(v: SrsView, list: HTMLElement, l: Language, ids: string[]): void 
     const pic = k.concept.isFunction ? null : k.concept.pictures.map((x) => lc.resourceUrl(x, k.concept.path)).find((u) => u) ?? null;
     const t = grid.createDiv({ cls: 'csrs-tile' });
     if (pic) { t.createEl('img', { attr: { src: pic, alt: '', draggable: 'false' } }); t.createDiv({ cls: 'csrs-tile-word', text: word, attr: { lang: l.code, dir: l.dir } }); }
-    else t.createDiv({ cls: 'csrs-tile-blank', text: word, attr: { lang: l.code, dir: l.dir } });
+    else t.createDiv({ cls: `csrs-tile-blank${word.length > 14 ? ' is-long' : ''}`, text: word, attr: { lang: l.code, dir: l.dir } });
   }
   box.createDiv({ cls: 'csrs-r-sub', text: `${ids.length} you haven’t met yet. Learn shows each one whole first.` });
 }
@@ -162,6 +164,14 @@ export function wordsPage(v: SrsView, el: HTMLElement): void {
 
 // ---- Sentences ---------------------------------------------------------------------------------------
 
+/** What a sentence session holds now; null when the language has no course and you have met none of its sentences. `line` is empty when nothing waits. */
+function courseNow(v: SrsView, l: Language): { asks: number; fresh: number; held: number; line: string } | null {
+  const lc = v.plugin.languages!, w = v.plugin.wordsNow();
+  if (!w || (!lc.courseOf(l.code) && !lc.courseMet(l.code))) return null;
+  const asks = lc.courseAsks(l.code, w).length, fresh = lc.courseItems(l.code).length;
+  return { asks, fresh, held: lc.courseHeld(l.code, w), line: [asks ? `${asks} returning` : '', fresh ? `${fresh} new` : ''].filter(Boolean).join(', ') };
+}
+
 /** Written practice as it exists. Listening, speaking and dictation get their rows here when they are built. */
 export function sentencesPage(v: SrsView, el: HTMLElement): void {
   const p = v.plugin, lc = p.languages!, l = shownLanguage(v);
@@ -169,24 +179,44 @@ export function sentencesPage(v: SrsView, el: HTMLElement): void {
   if (!l) return;
   const s = p.vocabSettings(), t = met(v, l.code);
   const hero = el.createDiv({ cls: 'csrs-hero' });
-  const big = hero.createDiv();
-  big.createDiv({ cls: 'csrs-big', text: `${s.sentencesPerRound} sentences` });
-  big.createDiv({ cls: 'csrs-big-sub', text: t.met ? `Built from the ${num(t.met)} word${t.met === 1 ? '' : 's'} you’ve met. Read one, or write your own and have it checked.` : 'They are built from words you’ve met. Learn a few first.' });
-  if (t.met && !p.running()) primary(hero, 'Practise', '', null, () => void p.openVocab('practice', l.code));
+  const big = hero.createDiv(), course = courseNow(v, l);
+  if (course) {
+    const file = lc.courseOf(l.code), problems = file?.problems ?? [], any = file?.items.length;
+    big.createDiv({ cls: 'csrs-big', text: course.line || 'No sentences now' });
+    big.createDiv({ cls: 'csrs-big-sub', text: 'You hear a new one and repeat it. When it returns, you say it from the English.' });
+    // A new one is met and then asked twice: three goes (the DEFAULT learning steps).
+    if (!p.running()) {
+      if (course.line) primary(hero, 'Start', minutes(p.wordMinutes(course.asks + 3 * course.fresh)), null, () => void p.openVocab('sentences', l.code));
+      else keepGoing(hero, course.held, 'sentence', () => void p.keepGoing({ words: true, lang: l.code }).then(() => p.openVocab('sentences', l.code)));
+    }
+    if (!file) el.createDiv({ cls: 'csrs-alert' }).createDiv({ text: `${lc.coursePath(l)} was not found, so there are no new sentences. Those you’ve met still return.` });
+    if (problems.length) el.createDiv({ cls: 'csrs-alert' }).createDiv({ text: any ? `${problems.length} of the course’s sentences ${problems.length === 1 ? 'is' : 'are'} left out. The first: ${problems[0]}.` : `${lc.coursePath(l)} could not be read: ${problems[0]}.` });
+  } else {
+    big.createDiv({ cls: 'csrs-big', text: `${s.sentencesPerRound} sentences` });
+    big.createDiv({ cls: 'csrs-big-sub', text: t.met ? `Built from the ${num(t.met)} word${t.met === 1 ? '' : 's'} you’ve met. Read one, or write your own and have it checked.` : 'They are built from words you’ve met. Learn a few first.' });
+    if (t.met && !p.running()) primary(hero, 'Practise', '', null, () => void p.openVocab('practice', l.code));
+  }
 
   const g = group(el);
+  if (course) {
+    stepper(row(g, { title: 'New sentences a day', end: 'none' }), 'New sentences a day', s.newSentences, 0, 5, (n) => void saveVocab(v, { newSentences: n }));
+    if (lc.courseOf(l.code)?.items.some((x) => x.gloss)) row(g, { title: 'Word by word', sub: 'What each word means, under the sentence', lead: tick(s.wordByWord), role: 'checkbox', checked: s.wordByWord, end: 'act', on: () => void saveVocab(v, { wordByWord: !s.wordByWord }) });
+    if (lc.courseOf(l.code)?.items.some((x) => x.ipa)) row(g, { title: 'Pronunciation', sub: 'How each word sounds, in IPA', lead: tick(s.wordSounds), role: 'checkbox', checked: s.wordSounds, end: 'act', on: () => void saveVocab(v, { wordSounds: !s.wordSounds }) });
+    if (t.met) row(g, { title: 'Practise', sub: 'Sentences written from the words you’ve met', lead: 'message-square', end: 'out', on: () => void p.openVocab('practice', l.code) });
+  }
   const r = row(g, { title: 'Sentences a round', end: 'none' });
   stepper(r, 'Sentences a round', s.sentencesPerRound, 1, 1, (n) => void saveVocab(v, { sentencesPerRound: n }));
   const one = s.unknownWords === 'mark';
   row(g, { title: 'Allow words you haven’t met', sub: 'They are marked', lead: tick(one), role: 'checkbox', checked: one, end: 'act', on: () => void saveVocab(v, { unknownWords: one ? 'drop' : 'mark' }) });
 
-  const saved = lc.browse().sentences.filter((x) => x.lang === l.code);
+  const saved = lc.browse().sentences.filter((x) => x.lang === l.code && x.source !== 'course');
   if (saved.length) {
     const k = group(el);
     const c = { new: 0, learning: 0, due: 0 };
-    for (const q of p.wordsNow()?.queue ?? []) if (q.kind === 'sentence' && q.lang === l.code) c[q.bucket]++;
+    for (const q of p.wordsNow()?.queue ?? []) if (q.kind === 'sentence' && q.lang === l.code && q.sentence?.source !== 'course') c[q.bucket]++;
     row(k, { title: 'Saved sentences', sub: countsLine(c) ? `${countsLine(c)} in Learn` : 'They return in Learn', trail: String(saved.length), lead: 'bookmark', end: 'out', on: () => void p.openBrowser('sentences', `lang:${l.code}`) });
   }
+  if (Platform.isMobile) return; // the model runs on the computer
   const m = group(el, 'On this Mac');
   row(m, { title: 'Sentence writer', sub: 'The local model that writes and corrects', trail: s.llm.model || 'First one loaded', lead: 'cpu', end: 'out', on: () => p.openSettings('languages') });
 }
@@ -202,7 +232,7 @@ function withoutPictures(v: SrsView, l: Language): string[] {
     .sort((a, b) => a.o - b.o || a.r - b.r || (a.path < b.path ? -1 : 1)).map((x) => x.path);
 }
 
-export function openPictures(v: SrsView, l: Language): void {
+function openPictures(v: SrsView, l: Language): void {
   const queue = withoutPictures(v, l);
   if (!queue.length) { new Notice('Every word has a picture.'); return; }
   v.pictures?.picker.close();

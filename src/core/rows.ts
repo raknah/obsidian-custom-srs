@@ -34,6 +34,7 @@ export const DEFAULT_IGNORE: readonly RegExp[] = [
   /-PREV-[^/]*\.canvas$/u,
 ];
 
+/** Backups, trash and the plugin's own folders: canvases there are never tracked. */
 export function isIgnored(vaultPath: string, ignore: readonly RegExp[] = DEFAULT_IGNORE): boolean {
   return ignore.some((r) => r.test(vaultPath));
 }
@@ -41,7 +42,7 @@ export function isIgnored(vaultPath: string, ignore: readonly RegExp[] = DEFAULT
 const basename = (p: string) => p.slice(p.lastIndexOf('/') + 1);
 
 /** Canvas names a canvas links to: wikilinks in text nodes, and file nodes pointing at a .canvas. */
-export function outLinks(canvas: { nodes?: unknown }): string[] {
+function outLinks(canvas: { nodes?: unknown }): string[] {
   const nodes = (Array.isArray(canvas.nodes) ? canvas.nodes : []) as Record<string, unknown>[];
   const outs = new Set<string>();
   for (const n of nodes) {

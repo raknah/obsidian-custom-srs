@@ -7,6 +7,7 @@ export interface Term { neg: boolean; key: string | null; value: string; /** ':'
 
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
+/** The search text as terms, folded for comparison. */
 export function parseQuery(q: string): Term[] {
   const out: Term[] = [];
   const re = /(-?)(?:([a-z]+)(:|>=|<=|>|<))?(?:"([^"]*)"|(\S+))/giu;
@@ -23,6 +24,7 @@ export interface Searchable { text: string; fields: Record<string, readonly stri
 
 const ALIASES: Record<string, string> = { cur: 'curriculum', curricula: 'curriculum', t: 'tag', tags: 'tag', s: 'subject', g: 'group', l: 'lang', language: 'lang' };
 
+/** Whether a row meets every term. */
 export function matches(row: Searchable, terms: readonly Term[]): boolean {
   const text = fold(row.text);
   for (const t of terms) {

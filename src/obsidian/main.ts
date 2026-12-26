@@ -2,18 +2,17 @@
  * Obsidian adapter: feeds vault events to the engine and draws its answers.
  * Reads canvases through the vault API and never writes one. Its own files live in a hidden `.srs/` (DEFAULT).
  */
-import { FileSystemAdapter, FileView, Menu, Notice, Plugin, TAbstractFile, TFile, TFolder, normalizePath, setIcon, type WorkspaceLeaf } from 'obsidian';
-import * as os from 'os';
-import { promises as fsp } from 'fs';
-import * as nodePath from 'path';
+import { embeddedNotes } from '../core/embed.ts';
+import { FileSystemAdapter, FileView, Menu, Notice, Platform, Plugin, TAbstractFile, TFile, TFolder, normalizePath, setIcon, type WorkspaceLeaf } from 'obsidian';
 import { Engine } from '../core/engine.ts';
-import { SerialQueue, SrsFiles } from '../core/files.ts';
-import { LOG_FILE_RX, validDevice } from '../core/log.ts';
-import { folderRenameOf, movePath, renameInList, renameInSubjects } from '../core/folders.ts';
+import { logPlace, SerialQueue, SrsFiles } from '../core/files.ts';
+import { deviceOfLogFile, LOG_FILE_RX, validDevice } from '../core/log.ts';
+import { folderRenameOf, movePath, moveVocabFolders, renameInList, renameInSubjects } from '../core/folders.ts';
 import type { Scope } from '../core/groups.ts';
 import type { VaultCanvas } from '../core/integrity.ts';
-import { FsStore } from './store.ts';
-import { DEFAULT_SCOPE } from './scope.ts';
+import { SharedFile } from '../core/settings-merge.ts';
+import { VaultStore } from './vault-store.ts';
+import { DEFAULT_EXAM, DEFAULT_SCOPE } from './scope.ts';
 import { SrsView, VIEW_TYPE } from './view.ts';
 import { carriesTags } from '../core/meta.ts';
 import { BrowserView, BROWSER_VIEW } from './browser.ts';
@@ -26,13 +25,15 @@ import { DEFAULT_NOTECARDS, noteInScope, parseNote, summarise, type NoteCard, ty
 import { fsrsParamsOf, type FsrsParams } from '../core/steps.ts';
 import { DEFAULT_VOCAB, parseConcept, summariseVocab, type VocabSettings, type VocabSummary } from '../core/vocab.ts';
 import { LanguageCards } from './language.ts';
-import { VocabView, VOCAB_VIEW, type VocabStart } from './vocab-view.ts';
+import { VocabView, VOCAB_VIEW, type Mode, type VocabStart } from './vocab-view.ts';
 import { DrillModal } from './drill-modal.ts';
 import { FLAGS } from '../core/replay.ts';
 import type { LanguageToday } from '../core/language.ts';
 import { AddLanguageModal, BasicWordsModal, ImportModal } from './vocab-modals.ts';
 import { MediaModal } from './media-sheet.ts';
 import { NewWordModal } from './new-word-modal.ts';
+import { plainEnglish } from '../core/new-word.ts';
+import { WordSearch, readDictionary, type DictEntry, type OwnEntry } from '../core/word-search.ts';
 import { OwnWordModal } from './own-word-modal.ts';
 import { emptyFinding } from './page-own.ts';
 import { captured, WORD_LIST_START } from '../core/own-words.ts';
@@ -62,6 +63,8 @@ interface PluginData {
   /** A log was found in `folder` at some start-up: from then on, a folder with no log stops the plugin instead
    *  of starting a new, empty log. */
   logSeen?: boolean;
+  /** You chose to start a new log in `folder` although there is one somewhere else. */
+  newLog?: boolean;
   /** What counts on the Canvases page with no plan chosen, on this device: decks switched off (`s:` a subject,
    *  `g:` a group) and the tags a canvas must carry. `types` and `l:` ids are from before SPEC 18 (card types are pages
    *  now) and are no longer read. */
@@ -93,7 +96,7 @@ export const HIDDEN_FOLDER = '.srs';
 const DEFAULT_DATA: PluginData = { folder: HIDDEN_FOLDER };
 /** What a vault that never had the plugin starts with: every canvas, subjects from the top folders, no exam date. Saved
  *  with the first log. A vault set up before 2026-12-23 has no such record and keeps the fallbacks it has always had. */
-export const FRESH_DATA: Readonly<PluginData> = { folder: HIDDEN_FOLDER, subjects: GENERAL_SUBJECTS, scope: { haem: [], path: [], epi: [] }, scheduler: { examDate: null } };
+const FRESH_DATA: Readonly<PluginData> = { folder: HIDDEN_FOLDER, subjects: GENERAL_SUBJECTS, scope: { haem: [], path: [], epi: [] }, scheduler: { examDate: null } };
 const DEVICE_KEY = 'canvas-srs-device';
 
 export default class CanvasSrsPlugin extends Plugin {
@@ -101,7 +104,12 @@ export default class CanvasSrsPlugin extends Plugin {
   engine: Engine | null = null;
   loadError: string | null = null;
   device = '';
+  /** Start-up stopped because the log is not where the settings say, or the settings are gone: the folders that hold one. */
+  logChoice: string[] | null = null;
+  /** data.json was there when the plugin loaded. */
+  private hadSettings = true;
   private queue = new SerialQueue();
+  private file = new SharedFile(() => this.loadData(), (d) => this.saveData(d));
   private openCanvases = new Set<string>();
   /** The title-bar tick on each canvas view, recoloured to show whether that canvas is signed off. */
   private actions = new WeakMap<object, HTMLElement>();
@@ -115,13 +123,15 @@ export default class CanvasSrsPlugin extends Plugin {
   languages: LanguageCards | null = null;
 
   async onload(): Promise<void> {
-    const saved = (await this.loadData()) as Partial<PluginData> | null;
+    const saved = await this.file.load<Partial<PluginData>>();
+    this.hadSettings = !!saved;
     this.data = saved ? { ...DEFAULT_DATA, ...saved } : structuredClone(FRESH_DATA) as PluginData;
     this.paintWindow(document);
     this.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new SrsView(leaf, this));
     this.registerView(VOCAB_VIEW, (leaf: WorkspaceLeaf) => new VocabView(leaf, this));
     this.registerView(BROWSER_VIEW, (leaf: WorkspaceLeaf) => new BrowserView(leaf, this));
     this.addRibbonIcon('layers', 'Open Custom SRS', () => { void this.openView(); });
+    this.addRibbonIcon('languages', 'Add a word', () => this.newWord());
     this.addCommand({ id: 'open-view', name: 'Open view', callback: () => { void this.openView(); } });
     this.addCommand({ id: 'start-review', name: 'Learn (everything waiting: words first, then canvases)', callback: () => { void this.openView(); this.startLearn(); } });
     this.addCommand({ id: 'new-drill', name: 'New drill…', callback: () => this.openDrill() });
@@ -156,7 +166,7 @@ export default class CanvasSrsPlugin extends Plugin {
       const s = this.session;
       const ok = s?.mode === 'learn' ? s.signed.length > 0 : !!this.engine?.lastReview();
       if (ok && !checking) {
-        if (s) s.undo();
+        if (s && (s.mode === 'learn' || s.made(this.engine!.lastReview()?.event))) s.undo();
         else this.run(async () => { const u = await this.engine!.undoLastReview(); if (u) this.notice(`Undone: rating of ${u.path ? name(u.path) : 'a canvas'}`); });
       }
       return ok;
@@ -165,9 +175,10 @@ export default class CanvasSrsPlugin extends Plugin {
     const ready = (checking: boolean, act: () => void) => { const ok = !!this.languages; if (ok && !checking) act(); return ok; };
     this.addCommand({ id: 'vocab-review', name: 'Languages: learn words and sentences only', checkCallback: (c) => ready(c, () => void this.openVocab('review')) });
     this.addCommand({ id: 'vocab-learn', name: 'Languages: learn new words only', checkCallback: (c) => ready(c, () => void this.openVocab('learn')) });
+    this.addCommand({ id: 'vocab-sentences', name: 'Languages: sentence session', checkCallback: (c) => ready(c, () => void this.openVocab('sentences')) });
     this.addCommand({ id: 'vocab-practice', name: 'Languages: practise sentences', checkCallback: (c) => ready(c, () => void this.openVocab('practice')) });
     this.addCommand({ id: 'vocab-basic-words', name: 'Languages: basic words list', checkCallback: (c) => ready(c, () => new BasicWordsModal(this.app, this).open()) });
-    this.addCommand({ id: 'vocab-new-concept', name: 'Languages: new vocabulary card', checkCallback: (c) => ready(c, () => this.newWord()) });
+    this.addCommand({ id: 'vocab-new-concept', name: 'Languages: add a word', checkCallback: (c) => ready(c, () => this.newWord()) });
     const study = (checking: boolean, act: () => void) => { const ok = !!this.languages && this.vocabSettings().study.on; if (ok && !checking) act(); return ok; };
     this.addCommand({ id: 'own-find-word', name: 'Languages: find a word for what you mean', checkCallback: (c) => study(c, () => void this.findWord()) });
     this.addCommand({ id: 'own-capture-word', name: 'Languages: add the selected or copied word (jargon)', checkCallback: (c) => study(c, () => void this.captureWord()) });
@@ -183,9 +194,11 @@ export default class CanvasSrsPlugin extends Plugin {
         return ok;
       },
     });
-    this.statusEl = this.addStatusBarItem();
-    this.statusEl.addClass('csrs-status');
-    this.statusEl.onclick = () => { void this.openView(); };
+    if (!Platform.isMobile) { // a phone has no status bar
+      this.statusEl = this.addStatusBarItem();
+      this.statusEl.addClass('csrs-status');
+      this.statusEl.onclick = () => { void this.openView(); };
+    }
     this.settingTab = new SrsSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
     this.app.workspace.onLayoutReady(() => { void this.start(); });
@@ -222,7 +235,9 @@ export default class CanvasSrsPlugin extends Plugin {
     // data.json is this device's and could be damaged or hand-edited: anything not of the expected shape counts as "all on".
     const l = (this.data.learn && typeof this.data.learn === 'object' ? this.data.learn : {}) as NonNullable<PluginData['learn']>;
     const strings = (x: unknown) => (Array.isArray(x) ? x.filter((y): y is string => typeof y === 'string') : []);
-    return { off: new Set(strings(l.off).filter((x) => !x.startsWith('l:'))), tags: strings(l.tags) };
+    // A group is saved by its parent's name: one renamed since is still the same group.
+    const eng = this.engine;
+    return { off: new Set(strings(l.off).filter((x) => !x.startsWith('l:')).map((x) => eng?.deckNow(x) ?? x)), tags: strings(l.tags) };
   }
 
   /** Whether a canvas is in the chosen subjects, groups and tags (the plan and curricula are the engine's to apply). */
@@ -347,13 +362,15 @@ export default class CanvasSrsPlugin extends Plugin {
   }
 
   /** Start a drill: a temporary deck, kept until finished, discarded, or the day ends. */
-  startDrill(cids: string[], label: string, query: string): void {
+  async startDrill(cids: string[], label: string, query: string): Promise<void> {
     const eng = this.engine;
     if (!eng || !cids.length) return;
+    // A drill still open ends first: ending it writes down what is left of it, which would otherwise replace this one.
+    if (this.session) await this.session.end();
     this.data.drill = { label, query, cids: [...cids], day: eng.today() };
     void this.saveSettings();
     this.run(() => eng.drillStarted(query, cids.length));
-    void this.startSession(cids, label, 'review', true);
+    await this.startSession(cids, label, 'review', true);
   }
 
   /** The unfinished drill, if it is from today. */
@@ -417,6 +434,9 @@ export default class CanvasSrsPlugin extends Plugin {
 
   async onunload(): Promise<void> {
     this.paintCustomColors(true);
+    // Before anything else is awaited: a timer left running would write to the log beside the next copy of the plugin.
+    this.languages?.unload();
+    if (this.burstTimer !== null) { window.clearTimeout(this.burstTimer); this.burstTimer = null; }
     if (this.session) await this.session.end();
     // Judge every canvas you edited and still has open: best effort, before the log is closed.
     const eng = this.engine;
@@ -428,23 +448,28 @@ export default class CanvasSrsPlugin extends Plugin {
   private async start(): Promise<void> {
     try {
       const adapter = this.app.vault.adapter;
-      if (!(adapter instanceof FileSystemAdapter)) throw new Error('Custom SRS needs the desktop app.');
-      this.device = this.deviceId();
-      const store = new FsStore(adapter.getBasePath());
-      // A folder that held the log and now holds none was renamed or moved outside Obsidian: never start a new,
-      // empty log there. Stop and say where it went.
-      if (this.data.logSeen && !(await store.list(this.data.folder)).some((n) => LOG_FILE_RX.test(n))) {
-        const elsewhere = [...new Set(this.app.vault.getFiles().filter((f) => LOG_FILE_RX.test(f.name)).map((f) => f.parent?.path ?? ''))];
+      // A phone has no Node: store.ts is loaded on a computer only.
+      const mac = !Platform.isMobile && adapter instanceof FileSystemAdapter ? await import('./store.ts') : null;
+      this.device = this.deviceId(mac ? mac.computerName() : Platform.isIosApp ? (Platform.isPhone ? 'iphone' : 'ipad') : Platform.isPhone ? 'phone' : 'tablet');
+      const store = mac ? new mac.FsStore((adapter as FileSystemAdapter).getBasePath()) : new VaultStore(adapter);
+      // Never a new, empty log beside your history: when the log is not where it should be, stop and ask (logPlace).
+      const holdsLog = async (d: string) => (await store.list(d)).some((n) => deviceOfLogFile(n) !== null);
+      const here = (await store.list(this.data.folder)).some((n) => LOG_FILE_RX.test(n)), elsewhere: string[] = [];
+      if (!here) {
         // Hidden folders are not in Obsidian's file list: look in the usual ones directly.
-        for (const d of [HIDDEN_FOLDER, 'year 4/_srs', '_srs']) if (d !== this.data.folder && (await store.list(d)).some((n) => LOG_FILE_RX.test(n))) elsewhere.push(d);
-        throw new Error(`no log in "${this.data.folder}", which held it before. ${elsewhere.length
-          ? `Log files are in: ${elsewhere.map((f) => `"${f || '/'}"`).join(', ')}. Set Settings > Custom SRS > Storage to the right one, then reload.`
-          : 'Move the log folder back, or set Settings > Custom SRS > Storage to where it is now, then reload.'} Nothing was written.`);
+        const seen = this.app.vault.getFiles().filter((f) => deviceOfLogFile(f.name) !== null).map((f) => f.parent?.path ?? '');
+        for (const d of new Set([...seen, HIDDEN_FOLDER, 'year 4/_srs', '_srs'])) if (d !== this.data.folder && await holdsLog(d)) elsewhere.push(d);
       }
-      const files = new SrsFiles(store, this.data.folder, this.device);
+      const stop = logPlace({ folder: this.data.folder, saved: this.hadSettings, logSeen: !!this.data.logSeen, newLog: !!this.data.newLog, here, elsewhere });
+      if (stop) {
+        this.logChoice = here ? [this.data.folder] : elsewhere;
+        throw new Error(stop);
+      }
+      const files = new SrsFiles(store, this.data.folder, this.device, { helper: !mac });
       const engine = new Engine({
-        files, scope: this.data.scope ?? DEFAULT_SCOPE, subjects: { ...AUTHOR_SUBJECTS, ...this.data.subjects }, scheduler: this.data.scheduler,
+        files, scope: this.data.scope ?? DEFAULT_SCOPE, subjects: { ...AUTHOR_SUBJECTS, ...this.data.subjects }, scheduler: this.data.scheduler ?? { examDate: DEFAULT_EXAM },
         linkResolves: (target, from) => this.linkResolves(target, from),
+        noteText: (file) => this.embedded.get(file) ?? null,
       });
       const vault: VaultCanvas[] = [];
       for (const f of this.app.vault.getFiles()) if (f.extension === 'canvas') vault.push(await this.readCanvas(f));
@@ -452,7 +477,11 @@ export default class CanvasSrsPlugin extends Plugin {
       engine.keepGoingFrom = typeof from === 'string' ? from : null;
       await this.queue.run(() => engine.open(vault));
       this.engine = engine;
-      if (files.hasLog && !this.data.logSeen) { this.data.logSeen = true; await this.saveSettings(); }
+      if (files.hasLog && !this.data.logSeen) { this.data.logSeen = true; delete this.data.newLog; await this.saveSettings(); }
+      // Listen from here on, then look once more: a canvas renamed, made or deleted while the vault was being read
+      // would otherwise be missed until the next start.
+      this.registerVaultEvents();
+      this.catchUp(vault);
       await this.moveWordSettingsToLog(engine);
       this.languages = new LanguageCards(this);
       // Listen before reading: Obsidian may still be indexing (a new or large vault), and a note indexed while the
@@ -462,8 +491,8 @@ export default class CanvasSrsPlugin extends Plugin {
       }));
       this.registerEvent(this.app.metadataCache.on('resolved', () => this.languages?.checkComplete()));
       await this.languages.scanAll().catch((e: Error) => { console.error(e); new Notice(`Custom SRS: language cards not read: ${e.message}`, 8000); });
-      this.registerVaultEvents();
       this.trackOpenCanvases();
+      this.watchDevices();
       const inbox = engine.vaultCheck();
       if (engine.readOnly) new Notice(`Custom SRS is read only: ${engine.readOnly}`, 0);
       else if (inbox.notices.length) new Notice(`Custom SRS: ${inbox.notices.length} notice${inbox.notices.length > 1 ? 's' : ''} at the top of the panel.`);
@@ -475,10 +504,19 @@ export default class CanvasSrsPlugin extends Plugin {
     this.refresh();
   }
 
-  private deviceId(): string {
+  /** Your answer when start-up stopped over the log's place (Settings > Storage): the log in `folder`, or a new one there. */
+  async chooseLog(folder: string, fresh: boolean): Promise<void> {
+    this.data.folder = folder;
+    this.data.newLog = fresh;
+    this.data.logSeen = !fresh;
+    await this.saveSettings();
+    this.logChoice = null;
+  }
+
+  private deviceId(name: string): string {
     const saved = this.app.loadLocalStorage(DEVICE_KEY) as string | null;
     if (saved && validDevice(saved)) return saved;
-    const host = os.hostname().toLowerCase().replace(/\.local$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'device';
+    const host = name.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'device';
     const rand = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(2)), (b) => b.toString(16).padStart(2, '0')).join('');
     const id = `${host}-${rand}`;
     this.app.saveLocalStorage(DEVICE_KEY, id);
@@ -486,36 +524,76 @@ export default class CanvasSrsPlugin extends Plugin {
   }
 
   private async readCanvas(f: TFile): Promise<VaultCanvas> {
+    let text = '';
     try {
-      return { path: f.path, json: JSON.parse(await this.app.vault.cachedRead(f)) as Record<string, unknown> };
+      text = await this.app.vault.cachedRead(f);
+      const json = JSON.parse(text) as Record<string, unknown>;
+      for (const n of embeddedNotes(json)) if (!this.embedded.has(n)) await this.readEmbedded(n);
+      return { path: f.path, json };
     } catch (e) {
-      return { path: f.path, error: (e as Error).message };
+      return { path: f.path, error: (e as Error).message, blank: text === '' && f.stat.size === 0 };
     }
+  }
+
+  /** Notes that canvases embed, as last read; null while missing or empty (not synced yet), which is never taken for an edit. */
+  private embedded = new Map<string, string | null>();
+  private async readEmbedded(path: string): Promise<void> {
+    const f = this.app.vault.getAbstractFileByPath(path);
+    try { this.embedded.set(path, (f instanceof TFile && await this.app.vault.cachedRead(f)) || null); } catch { this.embedded.set(path, null); }
+  }
+
+  /** Canvases that came or went between the first read of the vault and the moment its events were listened to. */
+  private catchUp(read: readonly VaultCanvas[]): void {
+    const before = new Set(read.map((c) => c.path));
+    const files = this.app.vault.getFiles().filter((f) => f.extension === 'canvas');
+    const now = new Set(files.map((f) => f.path));
+    for (const f of files) if (!before.has(f.path)) this.canvasFileChanged(f);
+    for (const p of before) if (!now.has(p)) this.run(() => this.engine!.deleted(p));
+  }
+
+  /**
+   * Work waits in a queue, and a file may be renamed meanwhile: every event keeps the path the file had then, so that
+   * each rename finds what the one before it left.
+   */
+  private canvasFileChanged(f: TFile): void {
+    const at = f.path;
+    this.run(async () => {
+      const c = await this.readCanvas(f);
+      await this.engine!.canvasChanged(at, c.json ?? null, this.isOpenHere(f.path), c.blank);
+    });
   }
 
   private registerVaultEvents(): void {
     const isCanvas = (f: TAbstractFile): f is TFile => f instanceof TFile && f.extension === 'canvas';
     const changed = (f: TAbstractFile) => {
-      if (!isCanvas(f)) return;
-      this.run(async () => {
-        const c = await this.readCanvas(f);
-        await this.engine!.canvasChanged(f.path, c.json ?? null, this.isOpenHere(f.path));
+      const at = f.path;
+      if (this.embedded.has(at)) this.run(async () => {
+        await this.readEmbedded(f.path);
+        if (f.path !== at) this.embedded.set(at, this.embedded.get(f.path) ?? null); // renamed since: canvases may still name the old one
+        for (const p of new Set([at, f.path])) await this.engine!.noteEdited(p);
       });
+      if (isCanvas(f)) this.canvasFileChanged(f);
+      this.languages?.fileChanged(at);
     };
     this.registerEvent(this.app.vault.on('modify', changed));
     this.registerEvent(this.app.vault.on('create', changed));
     this.registerEvent(this.app.vault.on('rename', (f, old) => {
+      const to = f.path;
+      this.languages?.fileChanged(old); this.languages?.fileChanged(to);
       this.renameBurst();
       // A folder rename (reported for the folder, or inferred from the first of its files to arrive) moves the
       // settings that name it before the engine hears of any file in it.
       const fr = f instanceof TFolder ? { from: old, to: f.path }
         : folderRenameOf(old, f.path, (p) => this.app.vault.getAbstractFileByPath(p) instanceof TFolder);
       if (fr) this.followFolder(fr.from, fr.to);
-      if (isCanvas(f) || old.endsWith('.canvas')) this.run(() => this.engine!.renamed(old, f.path));
-      if (f instanceof TFile && f.extension === 'md' && this.languages) { const lc = this.languages; this.run(() => lc.renamed(old, f.path)); }
+      if (this.embedded.has(old)) this.embedded.set(f.path, this.embedded.get(old)!); // the canvases that show it are rewritten next
+      if (isCanvas(f) || old.endsWith('.canvas')) this.run(() => this.engine!.renamed(old, to));
+      if (f instanceof TFile && f.extension === 'md' && this.languages) { const lc = this.languages; this.run(() => lc.renamed(old, to)); }
     }));
     this.registerEvent(this.app.vault.on('delete', (f) => {
-      if (isCanvas(f)) this.run(() => this.engine!.deleted(f.path));
+      const at = f.path;
+      if (isCanvas(f)) this.run(() => this.engine!.deleted(at));
+      this.languages?.fileChanged(at);
       if (f instanceof TFile && f.extension === 'md') this.languages?.deleted(f.path);
     }));
     // A word selected while reading or writing: right-click, make a card of it.
@@ -523,7 +601,7 @@ export default class CanvasSrsPlugin extends Plugin {
       const w = editor.getSelection().trim();
       if (!w || w.length > 60 || w.includes('\n')) return;
       const s = this.vocabSettings();
-      if (this.languages?.foreign.length) menu.addItem((i) => i.setTitle('New vocabulary card').setIcon('languages').onClick(() => this.newWord(w)));
+      if (this.languages?.foreign.length) menu.addItem((i) => i.setTitle('Add this word').setIcon('languages').onClick(() => this.newWord(w)));
       if (s.study.on) menu.addItem((i) => i.setTitle(`Learn this ${s.base.name} word`).setIcon('quote').onClick(() => this.ownWord(captured(w))));
     }));
     this.registerEvent(this.app.workspace.on('file-menu', (menu: Menu, f: TAbstractFile) => { if (isCanvas(f)) this.fileMenu(menu, f.path); }));
@@ -583,9 +661,8 @@ export default class CanvasSrsPlugin extends Plugin {
       this.data.notecards = { ...nc, ...(ncFolders ? { folders: ncFolders } : {}), ...(ncExclude ? { exclude: ncExclude } : {}) };
       what.push('flashcard folders');
     }
-    const vc = (this.data.vocab ?? {}) as Partial<VocabSettings>;
-    const concept = vc.conceptFolder ? movePath(vc.conceptFolder, from, to) : null;
-    if (concept !== null && concept !== vc.conceptFolder) { this.data.vocab = { ...vc, conceptFolder: concept }; what.push('the concept folder'); }
+    const vc = (this.data.vocab ?? {}) as Partial<VocabSettings>, moved = moveVocabFolders(vc, from, to);
+    if (moved) { this.data.vocab = { ...vc, ...moved }; what.push('the languages settings'); }
     if (!what.length) return;
     void this.saveSettings();
     new Notice(`Custom SRS followed the folder rename "${from}" → "${to}": ${what.join(', ')}.`, 8000);
@@ -828,7 +905,37 @@ export default class CanvasSrsPlugin extends Plugin {
     return leaf.view instanceof SrsView ? leaf.view : null;
   }
 
-  async saveSettings(): Promise<void> { await this.saveData(this.data); }
+  /** Only what was changed on this device; the rest stays as another device saved it. */
+  async saveSettings(): Promise<void> { await this.file.save(this.data); }
+
+  /** Obsidian: data.json came from another device. */
+  async onExternalSettingsChange(): Promise<void> {
+    const was = this.data, now = { ...DEFAULT_DATA, ...await this.file.changed(this.data) } as PluginData, eng = this.engine, moved = now.folder !== was.folder;
+    this.data = now;
+    // The log is still being written to its old place, if that is there: a restart sorts it out, a guess could split it.
+    if (moved) new Notice('Custom SRS: the log folder was moved on another device. Restart Obsidian to follow it.', 0);
+    const other = (k: 'subjects' | 'vocab' | 'notecards'): boolean => JSON.stringify(was[k]) !== JSON.stringify(now[k]);
+    if (eng && other('subjects')) this.run(() => eng.setSubjects({ ...AUTHOR_SUBJECTS, ...now.subjects }));
+    if (other('vocab') || other('notecards')) this.languages?.readAgainSoon();
+    this.paintCustomColors();
+    this.refresh();
+  }
+
+  /** What other devices answered meanwhile; not while you are in the middle of a review. */
+  async pull(): Promise<void> {
+    const eng = this.engine;
+    if (!eng || this.pulling || this.session || this.app.workspace.getLeavesOfType(VOCAB_VIEW).some((l) => l.view instanceof VocabView && l.view.progress())) return;
+    this.pulling = true;
+    try { if (await this.serial(() => eng.pull())) this.refresh(); } catch (e) { console.error('Custom SRS: other devices', e); } finally { this.pulling = false; }
+  }
+  private pulling = false;
+  /** iCloud brings files whenever it likes: looked for when you come back to Obsidian, and once a minute (DEFAULT) while you are here. */
+  private watchDevices(): void {
+    const look = (): void => { if (document.visibilityState !== 'hidden') void this.pull(); };
+    this.registerDomEvent(document, 'visibilitychange', look);
+    this.registerDomEvent(window, 'focus', look);
+    this.registerInterval(window.setInterval(look, 60_000));
+  }
 
   /**
    * Move the plugin's folder (log, state, status, backups) to `to`, by one rename of the whole folder, so
@@ -839,35 +946,18 @@ export default class CanvasSrsPlugin extends Plugin {
     const eng = this.engine;
     if (!eng) throw new Error('Custom SRS has not started');
     const adapter = this.app.vault.adapter;
-    if (!(adapter instanceof FileSystemAdapter)) throw new Error('needs the desktop app');
+    if (Platform.isMobile || !(adapter instanceof FileSystemAdapter)) throw new Error('move it on the computer; this device follows');
+    const { moveFolder } = await import('./store.ts');
     const from = this.data.folder.replace(/\/+$/, '');
     const dest = to.replace(/^\/+|\/+$/g, '');
     if (!dest || from === dest) return `Already in ${dest}.`;
     return this.serial(async () => {
       const base = adapter.getBasePath();
-      const src = nodePath.join(base, from), dst = nodePath.join(base, dest);
-      const sizes = async (dir: string, rel = ''): Promise<Map<string, number>> => {
-        const out = new Map<string, number>();
-        for (const d of await fsp.readdir(nodePath.join(dir, rel), { withFileTypes: true })) {
-          const r = nodePath.join(rel, d.name);
-          if (d.isDirectory()) for (const [k, v] of await sizes(dir, r)) out.set(k, v);
-          else out.set(r, (await fsp.stat(nodePath.join(dir, r))).size);
-        }
-        return out;
-      };
-      const before = await sizes(src);
-      const existing = await fsp.readdir(dst).catch(() => null);
-      if (existing && existing.length) throw new Error(`${dest} already holds files (${existing.slice(0, 3).join(', ')}): nothing moved`);
-      if (existing) await fsp.rmdir(dst); // an empty folder only
-      await fsp.mkdir(nodePath.dirname(dst), { recursive: true });
-      await fsp.rename(src, dst);
-      const after = await sizes(dst);
-      const lost = [...before].filter(([k, v]) => after.get(k) !== v).map(([k]) => k);
-      if (lost.length) throw new Error(`after the move these differ: ${lost.join(', ')}. Nothing was deleted; check ${dest} and ${from}.`);
+      const moved = await moveFolder(base, from, dest);
       this.data.folder = dest;
       eng.files.moveTo(dest);
       await this.saveSettings();
-      return `Moved ${before.size} files from ${from} to ${dest}.`;
+      return `Moved ${moved} files from ${from} to ${dest}.`;
     });
   }
 
@@ -875,7 +965,7 @@ export default class CanvasSrsPlugin extends Plugin {
   serial<T>(task: () => Promise<T>): Promise<T> { return this.queue.run(task); }
 
   /** The language screen in a tab of the main area (one at a time). */
-  async openVocab(mode: 'review' | 'learn' | 'practice', lang?: string, opts?: VocabStart): Promise<void> {
+  async openVocab(mode: Mode, lang?: string, opts?: VocabStart): Promise<void> {
     const { workspace } = this.app;
     let leaf = workspace.getLeavesOfType(VOCAB_VIEW)[0];
     if (!leaf) { leaf = workspace.getLeaf('tab'); await leaf.setViewState({ type: VOCAB_VIEW, active: true }); }
@@ -925,8 +1015,27 @@ export default class CanvasSrsPlugin extends Plugin {
     return path;
   }
 
-  /** The new-word dialog, filled with the selected text if any. */
-  newWord(word = this.app.workspace.activeEditor?.editor?.getSelection() ?? ''): void { new NewWordModal(this.app, this, word).open(); }
+  /** The add-word window, with a short selection already looked up. */
+  newWord(word?: string): void {
+    const chosen = word ?? this.app.workspace.activeEditor?.editor?.getSelection() ?? '';
+    new NewWordModal(this.app, this, chosen.trim().split(/\s+/).length <= 4 ? chosen : '').open();
+  }
+
+  private lastSearch: { of: string; search: Promise<WordSearch> } | null = null;
+  private greekWords: Promise<DictEntry[]> | null = null;
+  /** What the add-word window suggests in one language, kept until a word note is added, moved or edited. */
+  wordSearch(code: string): Promise<WordSearch> {
+    const all = this.languages?.allConcepts() ?? [], isBase = code === this.vocabSettings().base.code;
+    const own = all.filter((c) => !c.own).flatMap((c): OwnEntry[] => (isBase ? [{ path: c.path, word: plainEnglish(c.base), forms: [], english: '' }]
+      : (c.headwords[code] ?? []).map((word, i) => ({ path: c.path, word, forms: i ? [] : c.forms[code] ?? [], english: c.base.split('\n')[0].trim() }))));
+    const of = JSON.stringify([code, own]);
+    if (this.lastSearch?.of !== of) {
+      // greek-words.txt lies beside main.js; without it, only your own words are suggested.
+      if (code === 'el') this.greekWords ??= this.app.vault.adapter.read(`${this.manifest.dir}/greek-words.txt`).then(readDictionary, () => []);
+      this.lastSearch = { of, search: (code === 'el' ? this.greekWords! : Promise.resolve([])).then((d) => new WordSearch(code, own, d)) };
+    }
+    return this.lastSearch.search;
+  }
 
   openMediaHelper(path: string, lang: string | null = null, saved?: () => void): void { new MediaModal(this.app, this, path, lang, saved).open(); }
 
@@ -938,7 +1047,7 @@ export default class CanvasSrsPlugin extends Plugin {
    * has none yet. data.json keeps its copy (nothing removed), but the log wins from now on.
    */
   private async moveWordSettingsToLog(engine: Engine): Promise<void> {
-    if (engine.readOnly) return;
+    if (engine.readOnly || !engine.keeps) return;
     const saved = (this.data.vocab as Partial<VocabSettings> | undefined)?.fsrs;
     for (const k of ['vocab', 'sentence'] as const) {
       if (engine.loggedValue(`fsrs.${k}`) !== undefined || !saved?.[k]) continue;

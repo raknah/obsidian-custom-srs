@@ -36,8 +36,6 @@ export async function quick(ask: (more: Record<string, unknown>) => Promise<stri
   catch (e) { if (!/answered 4\d\d/.test((e as Error).message)) throw e; return ask({}); }
 }
 
-export type TaskKind = 'gap' | 'question' | 'describe';
-
 /** The prompt for practice sentences: only words you have met, in the target language, no English. */
 export function sentencePrompt(language: string, known: readonly string[], n: number, focus: readonly string[] = []): { role: 'system' | 'user'; content: string }[] {
   const list = known.slice(0, 400).join(', ');
@@ -80,7 +78,8 @@ export interface TranslateConfig {
 
 export interface Translation { text: string; service: 'deepl' | 'local'; note?: string }
 
-const deeplBase = (key: string) => (key.trim().endsWith(':fx') ? 'https://api-free.deepl.com' : 'https://api.deepl.com');
+const isFree = (key: string) => key.trim().endsWith(':fx');
+const deeplBase = (key: string) => (isFree(key) ? 'https://api-free.deepl.com' : 'https://api.deepl.com');
 const deeplHeaders = (key: string) => ({ Authorization: `DeepL-Auth-Key ${key.trim()}`, 'Content-Type': 'application/json' });
 
 /** DeepL's characters used and limit this month, or null if it cannot be read. */
@@ -92,6 +91,16 @@ export async function deeplUsage(http: Http, key: string): Promise<{ used: numbe
   return { used: j.character_count, limit: j.character_limit };
 }
 
+/**
+ * Why DeepL should not be asked for `chars` more characters, or null. Usage that cannot be read stops a paid key, which
+ * could cost money, and not a free one, which DeepL ends at its limit itself.
+ */
+async function deeplStop(http: Http, cfg: TranslateConfig, chars: number): Promise<string | null> {
+  const u = await deeplUsage(http, cfg.deeplKey);
+  if (!u) return isFree(cfg.deeplKey) ? null : 'DeepL not used: this month\u2019s usage could not be read';
+  return u.used + chars > u.limit * cfg.stopAt ? `DeepL stopped at ${Math.round(cfg.stopAt * 100)} % of this month's ${u.limit.toLocaleString('en')} characters` : null;
+}
+
 /** DeepL's language code: its own target code where set, else the ISO code in capitals; English target is EN-GB. */
 export function deeplCode(code: string, override?: string, target = false): string {
   if (override) return override.toUpperCase();
@@ -101,14 +110,14 @@ export function deeplCode(code: string, override?: string, target = false): stri
 
 /**
  * Translate, DeepL first and the local model as fallback. DeepL is skipped,
- * with the reason in `note`, when there is no key, the month's usage has reached `stopAt`, or it fails.
+ * with the reason in `note`, when there is no key, the month's usage has reached `stopAt` (or cannot be read, with a paid key), or it fails.
  */
 export async function translate(http: Http, cfg: TranslateConfig, text: string, from: { code: string; name: string; deepl?: string }, to: { code: string; name: string; deepl?: string }): Promise<Translation> {
   let note: string | undefined;
   if (cfg.deeplKey.trim()) {
     try {
-      const u = await deeplUsage(http, cfg.deeplKey);
-      if (u && u.used + text.length > u.limit * cfg.stopAt) note = `DeepL stopped at ${Math.round(cfg.stopAt * 100)} % of this month's ${u.limit.toLocaleString('en')} characters`;
+      const stop = await deeplStop(http, cfg, text.length);
+      if (stop) note = stop;
       else {
         const r = await http({
           url: `${deeplBase(cfg.deeplKey)}/v2/translate`, method: 'POST', headers: deeplHeaders(cfg.deeplKey),
@@ -142,10 +151,7 @@ export async function listModels(http: Http, endpoint: string): Promise<string[]
 export async function translateMany(http: Http, cfg: TranslateConfig, texts: readonly string[], from: { code: string; name: string; deepl?: string }, to: { code: string; name: string; deepl?: string }): Promise<Translation[]> {
   const out: Translation[] = [];
   let deepl = !!cfg.deeplKey.trim();
-  if (deepl) {
-    const u = await deeplUsage(http, cfg.deeplKey).catch(() => null);
-    if (u && u.used + texts.join('').length > u.limit * cfg.stopAt) deepl = false;
-  }
+  if (deepl && await deeplStop(http, cfg, texts.join('').length).catch(() => (isFree(cfg.deeplKey) ? null : 'unreachable'))) deepl = false;
   for (let i = 0; deepl && i < texts.length; i += 50) {
     const part = texts.slice(i, i + 50);
     const r = await http({
@@ -158,4 +164,11 @@ export async function translateMany(http: Http, cfg: TranslateConfig, texts: rea
   }
   while (out.length < texts.length) out.push(await translate(http, deepl ? cfg : { ...cfg, deeplKey: '' }, texts[out.length], from, to));
   return out;
+}
+
+/** Whether a model server's address is this computer, so that nothing sent to it leaves. */
+export function isThisComputer(url: string): boolean {
+  let host: string;
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return false; }
+  return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
 }

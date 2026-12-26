@@ -6,12 +6,12 @@
 import { Modal, Notice, Setting, normalizePath, requestUrl, type App } from 'obsidian';
 import type CanvasSrsPlugin from './main.ts';
 import { addPictures, setPronunciation } from '../core/note-text.ts';
-import { creditLine, findAudio, findIpa, findSounds, findSoundsFreesound, lookupWord, mediaFileName, ownFileKind, USER_AGENT, type MediaCandidate } from '../core/media.ts';
+import { creditLine, downloadProblem, findAudio, findIpa, findSounds, findSoundsFreesound, lookupWord, mediaFileName, ownFileKind, USER_AGENT, type MediaCandidate } from '../core/media.ts';
 import { sha1Hex } from '../core/sha1.ts';
 import type { Concept, Language } from '../core/vocab.ts';
 import { obsidianHttp } from './language.ts';
 import { plainEnglish } from '../core/new-word.ts';
-import { addCredits, PicturePicker, type SavedPicture } from './picture-picker.ts';
+import { addCredits, PicturePicker, typeOf, type SavedPicture } from './picture-picker.ts';
 import { kbd } from './parts.ts';
 
 /** A list of recordings with ticks: the thing's sounds, or one language's recordings. */
@@ -236,7 +236,9 @@ export class MediaModal extends Modal {
     try {
       const r = await requestUrl({ url, method: 'GET', headers: { 'User-Agent': USER_AGENT }, throw: false });
       if (r.status >= 400) throw new Error(`answered ${r.status}`);
-      this.add(url.split(/[?#]/)[0].split('/').pop() || 'picture', r.headers['content-type'] ?? r.headers['Content-Type'] ?? '', r.arrayBuffer, code, url);
+      const bad = downloadProblem(typeOf(r), r.arrayBuffer.byteLength);
+      if (bad) throw new Error(bad);
+      this.add(url.split(/[?#]/)[0].split('/').pop() || 'picture', typeOf(r), r.arrayBuffer, code, url);
     } catch (e) { new Notice(`Not added: ${(e as Error).message}`); }
   }
 
@@ -268,6 +270,8 @@ export class MediaModal extends Modal {
       if (!data) {
         const r = await requestUrl({ url: c.url, method: 'GET', headers: { 'User-Agent': USER_AGENT }, throw: false });
         if (r.status >= 400) throw new Error(`${c.title} answered ${r.status}`);
+        const bad = downloadProblem(typeOf(r), r.arrayBuffer.byteLength);
+        if (bad) throw new Error(`${c.title}: ${bad}`);
         data = r.arrayBuffer;
       }
       await this.app.vault.createBinary(path, data);

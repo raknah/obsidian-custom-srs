@@ -4,9 +4,11 @@
  * reviews are kept as ratings and times, and the scheduler (step 6) derives due dates from them.
  */
 import { validPlan, type StudyPlan } from './plans.ts';
-import type { Fingerprint } from './fingerprint.ts';
-import { withoutUndone, type SrsEvent } from './log.ts';
+import { notesHash, type Fingerprint } from './fingerprint.ts';
+import { resolveAlias, withoutUndone, type SrsEvent } from './log.ts';
+import { normTag } from './meta.ts';
 
+/** Version of state.json. Raise it when SrsState changes shape; the old file is backed up and rebuilt from the log. */
 export const STATE_SCHEMA = 1;
 
 export interface Signoff {
@@ -36,6 +38,8 @@ export interface CanvasState {
   novelty: Novelty[];
   /** content_hash of the last version evaluated (sign-off or change event), so a version is judged once. */
   last_hash: string | null;
+  /** The same for the notes it embeds (notesHash); absent when it has none that were read. */
+  last_notes?: string;
   /** Your right-click overrides of the curriculum label, per curriculum: true = in it, false = not in it. */
   curriculum: Record<string, boolean>;
   /** Tags you added in the browser, kept in the log because the plugin never writes a canvas. */
@@ -70,14 +74,14 @@ export interface SrsState {
 export const FLAGS = ['red', 'orange', 'green', 'blue', 'pink', 'turquoise', 'purple'];
 
 /** Event types this version understands. Others (from a newer version) are counted and ignored. */
-export const KNOWN_TYPES = new Set([
+const KNOWN_TYPES = new Set([
   'canvas.seen', 'canvas.moved', 'canvas.excluded', 'canvas.included', 'signoff', 'unsignoff', 'import.reviewed',
   'group.cleared', 'queue.join', 'review', 'change.detected', 'change.quiet', 'change.relinked', 'change.accepted', 'plan.set', 'plan.saved', 'plan.deleted',
-  'setting.set', 'integrity.finding', 'unit.alias', 'unit.retired', 'review.missed', 'notice.dismissed', 'stamp.seen', 'review.undone',
+  'setting.set', 'integrity.finding', 'unit.alias', 'unit.retired', 'review.missed', 'notice.dismissed', 'stamp.seen', 'embed.seen', 'review.undone',
   'canvas.curriculum', 'drill', 'canvas.tagged', 'canvas.note', 'flag', 'drill.started',
 ]);
 
-export function emptyState(): SrsState {
+function emptyState(): SrsState {
   return {
     schema: STATE_SCHEMA, canvases: {}, aliases: {}, paths: {}, groups_cleared: {}, settings: {}, plans: {}, active_plan: null, dismissed: {},
     events: { total: 0, last_id: null, by_type: {}, ignored: 0 }, findings: [],
@@ -86,14 +90,11 @@ export function emptyState(): SrsState {
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
+/** The whole fold: every event in log order, undone reviews left out. */
 export function replay(all: readonly SrsEvent[]): SrsState {
   const events = withoutUndone(all);
   const st = emptyState();
-  const resolve = (cid: string) => {
-    let c = cid;
-    for (let i = 0; i < 64 && st.aliases[c]; i++) c = st.aliases[c];
-    return c;
-  };
+  const resolve = (cid: string) => resolveAlias(st.aliases, cid);
   const canvas = (cid: string, e: SrsEvent): CanvasState => {
     const id = resolve(cid);
     let c = st.canvases[id];
@@ -173,17 +174,26 @@ export function replay(all: readonly SrsEvent[]): SrsState {
 
     const c = canvas(cid, e);
     if ((e.type === 'change.detected' || e.type === 'change.quiet' || e.type === 'change.relinked') && typeof e.data.content_hash === 'string') c.last_hash = e.data.content_hash;
+    if (typeof e.data.notes_hash === 'string') c.last_notes = e.data.notes_hash;
     switch (e.type) {
       case 'canvas.moved': {
         // A canvas moved on disk while Obsidian was open was first seen under a new cid. When the
-        // move is matched, the history-less newcomer at the target path hands it back: it loses the path and
-        // its later events fold into the matched canvas. A newcomer with any history keeps it and only loses the path.
+        // move is matched, the newcomer at the target path, if never studied, hands it back: it loses the path and
+        // its later events fold into the matched canvas. A studied newcomer keeps its history and only loses the path.
         const to = str(e.data.to);
         const owner = to !== null ? st.paths[to] : undefined;
         if (owner && owner !== c.cid && st.canvases[owner]) {
           const o = st.canvases[owner];
           o.path = null;
-          if (!hasHistory(o)) st.aliases[owner] = c.cid;
+          if (!studied(o)) {
+            // Marks you put on the newcomer (curriculum, tags, flag, note) join the history that takes it over.
+            st.aliases[owner] = c.cid;
+            c.curriculum = { ...c.curriculum, ...o.curriculum };
+            c.tags = [...new Set([...c.tags, ...o.tags])];
+            c.flag ??= o.flag;
+            c.note = c.note && o.note && c.note !== o.note ? `${c.note}\n${o.note}` : c.note ?? o.note;
+            c.excluded ||= o.excluded;
+          }
         }
         setPath(c, to);
         break;
@@ -199,7 +209,7 @@ export function replay(all: readonly SrsEvent[]): SrsState {
       }
       case 'canvas.tagged': {
         // {tag, on: boolean}
-        const t = str(e.data.tag)?.replace(/^#/, '').trim();
+        const t = normTag(str(e.data.tag) ?? '');
         if (!t) break;
         c.tags = e.data.on === false ? c.tags.filter((x) => x !== t) : c.tags.includes(t) ? c.tags : [...c.tags, t];
         break;
@@ -213,11 +223,20 @@ export function replay(all: readonly SrsEvent[]): SrsState {
         c.signoff = signoffFrom(e, e.type === 'import.reviewed' ? 'import' : e.data.with_review ? 'review' : 'button');
         c.pending = null;
         c.last_hash = c.signoff.fingerprint?.content_hash ?? c.last_hash;
+        { const h = c.signoff.fingerprint ? notesHash(c.signoff.fingerprint) : null; if (h) c.last_notes = h; else delete c.last_notes; }
         if (c.queued && e.data.novelty !== undefined) c.novelty.push({ at: e.ts, event: e.id, summary: e.data.novelty });
         break;
       case 'unsignoff': c.signoff = null; break;
       // Claude rewrote the file without changing what is reviewed (frontmatter, layout): the new stamp is your baseline.
       case 'stamp.seen': if (c.signoff) c.signoff = { ...c.signoff, claude_write_id: str(e.data.claude_write_id) }; break;
+      // Embedded notes met for the first time since your sign-off: what they say now is the baseline, nothing is scheduled.
+      case 'embed.seen': {
+        const notes = (e.data.notes ?? {}) as Record<string, string>, fp = c.signoff?.fingerprint;
+        if (c.signoff && fp) c.signoff = { ...c.signoff, fingerprint: { ...fp, nodes: fp.nodes.map((n) => (n.kind === 'file' && n.note === undefined && typeof notes[n.key] === 'string' ? { ...n, note: notes[n.key] } : n)) } };
+        const h = c.signoff?.fingerprint ? notesHash(c.signoff.fingerprint) : null;
+        if (h) c.last_notes = h;
+        break;
+      }
       case 'queue.join': if (!c.queued) c.queued = { at: e.ts, group: str(e.data.group) }; break;
       case 'review':
         c.reviews.push({ at: e.ts, event: e.id, rating: String(e.data.rating), ms: typeof e.data.ms === 'number' ? e.data.ms : null });
@@ -250,12 +269,16 @@ export function replay(all: readonly SrsEvent[]): SrsState {
 /** SPEC 5 lifecycle, derived. "Under review" has no event (opening counts for nothing), so it is Draft here. */
 export type Lifecycle = 'draft' | 'reviewed' | 'queued' | 'changed' | 'excluded';
 
+/** Signed off, in the queue or rated: a history of its own that nothing may take over. */
+export const studied = (c: CanvasState): boolean => c.signoff !== null || c.queued !== null || c.reviews.length > 0;
+
 /** Anything of your attached to a canvas: a sign-off, the queue, a rating, a flag, a note, tags or a curriculum override. */
 export function hasHistory(c: CanvasState): boolean {
-  return c.signoff !== null || c.queued !== null || c.reviews.length > 0 || c.flag !== null || c.note !== null
+  return studied(c) || c.flag !== null || c.note !== null
     || c.tags.length > 0 || Object.keys(c.curriculum).length > 0 || c.excluded;
 }
 
+/** Where a canvas stands, worked out from its state and never stored. */
 export function lifecycle(c: CanvasState): Lifecycle {
   if (c.excluded) return 'excluded';
   if (c.queued) return c.pending || c.novelty.length ? 'changed' : 'queued';

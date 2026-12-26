@@ -28,7 +28,7 @@ import { sha1Hex } from './sha1.ts';
  * Source line, corrected. The reference SOURCE_RX's `[^*]` swallows the first letter of the
  * keyword, so `*MED-404 W01*` was never a source line there. Here the character after the opening asterisk is only required not to be `*`.
  */
-export const SOURCE_LINE = new RegExp(
+const SOURCE_LINE = new RegExp(
   `^\\*(?!\\*)[^\\n]*(MED-40${DIGIT}|Hoffbrand|Rang and Dale|OHCS|Hammer|Not in the|Lash|Modern Epidemiology)[^\\n]*\\*$`, 'u');
 const BEYOND = 'Beyond the course:';
 
@@ -36,14 +36,24 @@ const BEYOND = 'Beyond the course:';
 export function lineBody(line: string): string {
   return pyStrip(pyLstripChars(pyLstrip(line), '>'));
 }
+/** A line that only names a source: it is not part of what you recall. */
 export const isSourceLine = (body: string): boolean => SOURCE_LINE.test(body);
+
+/**
+ * Source forms the rule above does not list, found in your epidemiology canvases. They stay in the hashes,
+ * or every canvas signed with one would look edited; the diff leaves them out of the comparison instead.
+ */
+const OTHER_SOURCE = /^\*(?!\*)[^\n]*(ModernEpi|McMaster|No W\d+ deck)[^\n]*\*$/u;
+export const isOtherSourceLine = (body: string): boolean => OTHER_SOURCE.test(body);
 
 export interface FpText {
   key: string; id: string; kind: 'text'; chunk: string | null;
   text: string; text_hash: string; markup_hash: string; beyond_hash: string | null;
   links: string[]; raw: string;
 }
-export interface FpFile { key: string; id: string; kind: 'file'; chunk: string | null; file: string | null; portal: boolean }
+export interface FpFile { key: string; id: string; kind: 'file'; chunk: string | null; file: string | null; portal: boolean;
+  /** Text of an embedded markdown note, when it could be read. Not in the content hash, which is about the canvas file. */
+  note?: string }
 export interface FpOther { key: string; id: string; kind: 'other'; chunk: string | null; type: string | null; data: string }
 export type FpNode = FpText | FpFile | FpOther;
 export interface FpEdge { from: string; to: string; color: string | null; label: string | null }
@@ -68,8 +78,8 @@ export function claudeWriteId(canvas: Record<string, unknown>): string | null {
   return null;
 }
 
-/** Core text, markup basis, beyond text and links of one text node. */
-export function textParts(raw: string, blocks: Block[]): { text: string; markupBasis: string; beyond: string; links: string[] } {
+/** Core text, markup basis, beyond text and links (in the order written) of one text node. */
+function textParts(raw: string, blocks: Block[]): { text: string; markupBasis: string; beyond: string; links: string[] } {
   // Claims, in order. Beyond starts at the claim whose raw line starts with the marker.
   const core: string[] = [], beyond: string[] = [], links: string[] = [];
   let inBeyond = false;
@@ -81,18 +91,21 @@ export function textParts(raw: string, blocks: Block[]): { text: string; markupB
       else { core.push(c.text); links.push(...c.links); }
     }
   }
-  return { text: core.join(' '), markupBasis: markupBasis(raw), beyond: beyond.join(' '), links: [...links].sort() };
+  return { text: core.join(' '), markupBasis: markupBasis(raw), beyond: beyond.join(' '), links };
 }
 
-/** Core text and markup hash of one text node's raw text, as the fingerprint computes them. */
-export function textOf(raw: string): { text: string; markup_hash: string } {
+/** Core text and markup hash of one text node's raw text, as the fingerprint computes them, and its links in the order written. */
+export function textOf(raw: string): { text: string; markup_hash: string; links: string[] } {
   const n = parseCanvas({ nodes: [{ id: 'x', type: 'text', text: raw, x: 0, y: 0, width: 1, height: 1 }], edges: [] }).nodes[0];
   const p = textParts(raw, n?.blocks ?? []);
-  return { text: p.text, markup_hash: hash(p.markupBasis) };
+  return { text: p.text, markup_hash: hash(p.markupBasis), links: p.links };
 }
 
+/** A card's raw text without the source lines the hashes still count (isOtherSourceLine). */
+export const withoutOtherSources = (raw: string): string => raw.split('\n').filter((l) => !isOtherSourceLine(lineBody(l))).join('\n');
+
 /** Raw lines for the markup hash, with the same exclusions at line level. */
-export function markupBasis(raw: string): string {
+function markupBasis(raw: string): string {
   const kept: string[] = [];
   let lineBeyond = false;
   for (const line of raw.split('\n')) {
@@ -105,7 +118,11 @@ export function markupBasis(raw: string): string {
   return kept.join('\n');
 }
 
-export function fingerprint(path: string, canvas: Record<string, unknown>, cid?: string): Fingerprint {
+/**
+ * The fingerprint of a canvas as it is now. `noteOf` gives the text of an embedded note, so that editing the note
+ * counts as editing the card that shows it.
+ */
+export function fingerprint(path: string, canvas: Record<string, unknown>, cid?: string, noteOf: ((file: string, subpath: string | null) => string | null) | null = null): Fingerprint {
   const parsed = parseCanvas(canvas);
   // Raw nodes by id, in file order, so a duplicated id still pairs each parsed node with its own raw node.
   const rawById = new Map<string, Record<string, unknown>[]>();
@@ -129,10 +146,11 @@ export function fingerprint(path: string, canvas: Record<string, unknown>, cid?:
       const p = textParts(rawText, n.blocks ?? []);
       nodes.push({
         key: k, id: n.id, kind: 'text', chunk: n.chunk, text: p.text, text_hash: hash(p.text),
-        markup_hash: hash(p.markupBasis), beyond_hash: p.beyond ? hash(p.beyond) : null, links: p.links, raw: rawText,
+        markup_hash: hash(p.markupBasis), beyond_hash: p.beyond ? hash(p.beyond) : null, links: [...p.links].sort(), raw: rawText,
       });
     } else if (n.type === 'file') {
-      nodes.push({ key: k, id: n.id, kind: 'file', chunk: n.chunk, file: n.file ?? null, portal: Boolean(n.portal) });
+      const sub = rawOf(n.id, ordinal).subpath, note = n.file && noteOf ? noteOf(n.file, typeof sub === 'string' ? sub : null) : null;
+      nodes.push({ key: k, id: n.id, kind: 'file', chunk: n.chunk, file: n.file ?? null, portal: Boolean(n.portal), ...(note === null ? {} : { note }) });
     } else {
       const r = { ...rawOf(n.id, ordinal) };
       for (const g of ['id', 'x', 'y', 'width', 'height', 'color', 'styleAttributes']) delete r[g];
@@ -155,6 +173,12 @@ export function fingerprint(path: string, canvas: Record<string, unknown>, cid?:
   };
 }
 
+/** Hash of the embedded notes read; null when the canvas has none. */
+export function notesHash(fp: Pick<Fingerprint, 'nodes'>): string | null {
+  const notes = fp.nodes.flatMap((n) => (n.kind === 'file' && n.note !== undefined ? [JSON.stringify([n.file, n.note])] : [])).sort();
+  return notes.length ? sha1Hex(JSON.stringify(notes)) : null;
+}
+
 /** What a node is, without its id: the identity used by the content hash and exact matching. */
 export function nodeSig(n: FpNode): string {
   if (n.kind === 'text') return `t|${n.text_hash}|${n.markup_hash}|${n.links.join(',')}`;
@@ -163,7 +187,7 @@ export function nodeSig(n: FpNode): string {
 }
 
 /** Hash of the content: nodes and edges by what they are, ignoring ids, layout and chunks. */
-export function contentHash(nodes: FpNode[], edges: FpEdge[]): string {
+function contentHash(nodes: FpNode[], edges: FpEdge[]): string {
   const sig = new Map(nodes.map((n) => [n.key, nodeSig(n)]));
   const ns = nodes.map((n) => sig.get(n.key)!).sort();
   const es = edges.map((e) => JSON.stringify([sig.get(e.from), sig.get(e.to), e.color, e.label])).sort();

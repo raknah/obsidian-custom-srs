@@ -7,8 +7,8 @@
 import { pyCompare, pySorted } from './pyre.ts';
 
 export type Course = 'haem' | 'path' | 'epi';
-export const COURSES: readonly Course[] = ['haem', 'path', 'epi'];
-export const COURSE_DISC: Readonly<Record<Course, string>> = {
+const COURSES: readonly Course[] = ['haem', 'path', 'epi'];
+const COURSE_DISC: Readonly<Record<Course, string>> = {
   haem: 'haematology',
   path: 'pathophysiology',
   epi: 'epidemiology',
@@ -50,7 +50,7 @@ export interface GroupResult {
  * The listed parents, then every other year 4 subject-root or imaging canvas of the same course,
  * alphabetically. Listed parents keep their order, so ties still go to them.
  */
-export function withAllParents(rows: readonly CanvasRow[], scope: Scope): Scope {
+function withAllParents(rows: readonly CanvasRow[], scope: Scope): Scope {
   const out = {} as Scope;
   for (const course of COURSES) {
     const listed = scope[course] ?? [];
@@ -61,6 +61,10 @@ export function withAllParents(rows: readonly CanvasRow[], scope: Scope): Scope 
   return out;
 }
 
+/**
+ * The review groups of the year 4 canvases: each parent with its members, and the canvases in no group.
+ * `allParents`: every subject-root canvas is a parent, not only those listed in the scope.
+ */
 export function computeGroups(rows: readonly CanvasRow[], listedScope: Scope, opts: { allParents?: boolean } = {}): GroupResult {
   const scope = opts.allParents ? withAllParents(rows, listedScope) : listedScope;
   const y4 = rows.filter((r) => r.level === 'year4');

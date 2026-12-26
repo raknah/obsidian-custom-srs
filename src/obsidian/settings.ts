@@ -5,12 +5,13 @@
  * set-up live in this device's data.json (the queue joins a subject change causes are logged).
  */
 import { HIDDEN_FOLDER } from './main.ts';
-import { deeplUsage, listModels } from '../core/sentences.ts';
+import { deeplUsage, isThisComputer, listModels } from '../core/sentences.ts';
 import { makeTemplate } from './new-word-modal.ts';
 import { obsidianHttp } from './language.ts';
-import { App, Notice, PluginSettingTab, Setting, setIcon } from 'obsidian';
+import { App, Notice, Platform, PluginSettingTab, Setting, setIcon } from 'obsidian';
 import { DEFAULT_WEIGHTS, formatSteps, fsrsParamsOf, parseSteps, parseWeights, type FsrsParams } from '../core/steps.ts';
 import { FLAGS } from '../core/replay.ts';
+import { realDay } from '../core/schedule.ts';
 import { slotClass } from './ui.ts';
 import type CanvasSrsPlugin from './main.ts';
 import { normCurriculum } from '../core/meta.ts';
@@ -174,7 +175,8 @@ export class SrsSettingTab extends PluginSettingTab {
         t.setValue(s.scheduler.examDate ?? '').setPlaceholder('YYYY-MM-DD'); t.inputEl.addClass('csrs-num-field');
         t.inputEl.addEventListener('change', () => {
           const v = t.getValue().trim();
-          if ((v === '' || /^\d{4}-\d{2}-\d{2}$/u.test(v)) && (v || null) !== s.scheduler.examDate) p.run(() => eng.setSetting('scheduler.examDate', v || null));
+          if (v !== '' && !realDay(v)) { new Notice(`${v} is not a date (YYYY-MM-DD): not saved.`); t.setValue(s.scheduler.examDate ?? ''); return; }
+          if ((v || null) !== s.scheduler.examDate) p.run(() => eng.setSetting('scheduler.examDate', v || null));
         });
       });
 
@@ -352,7 +354,7 @@ export class SrsSettingTab extends PluginSettingTab {
       if (redraw) this.display();
     };
     const onLeave = (input: HTMLInputElement, f: (v: string) => void) => input.addEventListener('change', () => f(input.value));
-    this.intro(el, 'One note per concept, named by its English word, with pictures, sound, sentences and your own memory. English stays hidden until you ask. Commands: Languages: new vocabulary card, learn new words only, practise sentences, find pictures, sound and IPA, import.');
+    this.intro(el, 'One note per concept, named by its English word, with pictures, sound, sentences and your own memory. English stays hidden until you ask. A word you come across: the book with a plus in the ribbon. Commands: Languages: add a word, learn new words only, practise sentences, find pictures, sound and IPA, import.');
     this.heading(el, 'Languages you learn');
     const box = el.createDiv({ cls: 'csrs-subject-settings csrs-notecards csrs-languages' });
     const langs = v.languages.map((l) => ({ ...l }));
@@ -427,7 +429,7 @@ export class SrsSettingTab extends PluginSettingTab {
     }
 
     box.createEl('h4', { cls: 'csrs-subhead', text: 'Notes and files' });
-    new Setting(box).setName('Vocabulary notes folder').setDesc('Where New vocabulary card and Import put notes. Notes anywhere else are read too.')
+    new Setting(box).setName('Vocabulary notes folder').setDesc('Where Add a word and Import put notes. Notes anywhere else are read too.')
       .addText((t) => { t.setValue(v.conceptFolder); onLeave(t.inputEl, (x) => void save({ conceptFolder: x.trim().replace(/\/+$/, '') || DEFAULT_VOCAB.conceptFolder })); });
     new Setting(box).setName('File names start with').setDesc(`Then the ${v.base.name} word: ${v.filePrefix || ''}apple.md. Only new notes; existing names are never changed.`)
       .addText((t) => { t.setValue(v.filePrefix); onLeave(t.inputEl, (x) => void save({ filePrefix: x })); });
@@ -444,13 +446,20 @@ export class SrsSettingTab extends PluginSettingTab {
         } catch (e) { new Notice((e as Error).message); }
       }));
     new Setting(box).setName('Saved sentences').setDesc('One note per language; {language} is its name in lower case, {name} as written. Each saved sentence is a line tagged #sentence and becomes a card.')
-      .addText((t) => { t.setValue(v.sentenceNote); onLeave(t.inputEl, (x) => void save({ sentenceNote: x.trim() || DEFAULT_VOCAB.sentenceNote })); });
+      .addText((t) => { t.setValue(v.sentenceNote); onLeave(t.inputEl, (x) => void save({ sentenceNote: x.trim() || DEFAULT_VOCAB.sentenceNote, sentenceNotes: {} })); });
 
     box.createEl('h4', { cls: 'csrs-subhead', text: 'Sentences and translation' });
-    new Setting(box).setName('Local model server').setDesc('An OpenAI-compatible server on this computer (LM Studio: Developer > Start server). Model names as the server lists them; empty uses the loaded one. Nothing leaves this computer through it.')
-      .addText((t) => { t.setValue(v.llm.endpoint); onLeave(t.inputEl, (x) => void save({ llm: { ...p.vocabSettings().llm, endpoint: x.trim() || DEFAULT_VOCAB.llm.endpoint } })); })
+    new Setting(box).setName('Local model server').setDesc('An OpenAI-compatible server on this computer (LM Studio: Developer > Start server). Model names as the server lists them; empty uses the loaded one.')
+      .addText((t) => { t.setValue(v.llm.endpoint); onLeave(t.inputEl, (x) => { where(x.trim() || DEFAULT_VOCAB.llm.endpoint); void save({ llm: { ...p.vocabSettings().llm, endpoint: x.trim() || DEFAULT_VOCAB.llm.endpoint } }); }); })
       .addText((t) => { t.setValue(v.llm.model).setPlaceholder('sentence model'); t.inputEl.addClass('csrs-input-word'); offer(t.inputEl); onLeave(t.inputEl, (x) => void save({ llm: { ...p.vocabSettings().llm, model: x.trim() } })); })
       .addText((t) => { t.setValue(v.llm.translateModel).setPlaceholder('translation model'); t.inputEl.addClass('csrs-input-word'); offer(t.inputEl); onLeave(t.inputEl, (x) => void save({ llm: { ...p.vocabSettings().llm, translateModel: x.trim() } })); });
+    const note = box.createDiv();
+    const where = (url: string) => {
+      const here = isThisComputer(url);
+      note.className = here ? 'csrs-muted' : 'csrs-alert';
+      note.setText(here ? 'That address is this computer: nothing leaves it.' : 'That address is not this computer: your words, sentences and descriptions are sent to it.');
+    };
+    where(v.llm.endpoint);
     new Setting(box).setName('Model for new words').setDesc('Names a new card in English and suggests pictures. A small one is enough (a 9B answers in about 2 s once loaded). Empty: the sentence model, else the first the server lists.')
       .addText((t) => { t.setValue(v.llm.wordModel).setPlaceholder('model name'); t.inputEl.addClass('csrs-input-word'); offer(t.inputEl); onLeave(t.inputEl, (x) => void save({ llm: { ...p.vocabSettings().llm, wordModel: x.trim() } })); });
     new Setting(box).setName('Sentences per round').addText((t) => { t.setValue(String(v.sentencesPerRound)); t.inputEl.addClass('csrs-input-short'); onLeave(t.inputEl, (x) => void save({ sentencesPerRound: Math.round(num(x, DEFAULT_VOCAB.sentencesPerRound, 1, 50)) })); });
@@ -568,8 +577,23 @@ export class SrsSettingTab extends PluginSettingTab {
     const p = this.plugin;
     const hidden = p.data.folder.split('/').pop()!.startsWith('.');
     new Setting(el).setName('Folder for the log').setDesc(`Vault folder holding log.<device>.jsonl, state.json, status.json and backup/. A folder whose name starts with a dot is hidden from Obsidian's file list but still synced with the vault. Typing a new path here does not move anything: restart after changing it.`)
-      .addText((t) => t.setValue(p.data.folder).onChange(async (v) => { p.data.folder = v.trim() || HIDDEN_FOLDER; await p.saveSettings(); }));
-    if (!hidden) {
+      .addText((t) => { t.setValue(p.data.folder); t.inputEl.addEventListener('change', () => { p.data.folder = t.inputEl.value.trim() || HIDDEN_FOLDER; void p.saveSettings(); }); });
+    if (p.logChoice) {
+      const choose = (label: string, folder: string, fresh: boolean) => async () => {
+        await p.chooseLog(folder, fresh);
+        new Notice(`${label}: saved. ${Platform.isMobile ? 'Restart Obsidian' : 'Reload Obsidian (Cmd+R)'} to start.`, 0);
+        this.display();
+      };
+      for (const f of p.logChoice) {
+        new Setting(el).setName(`Use the log in ${f || 'the vault root'}`).setDesc('Your history is there. If the settings file was lost, subjects, languages and the other settings kept in it start at their defaults.')
+          .addButton((b) => b.setButtonText('Use this log').setCta().onClick(choose(`Log in ${f || 'the vault root'}`, f, false)));
+      }
+      if (!p.logChoice.includes(HIDDEN_FOLDER)) {
+        new Setting(el).setName('Start a new log').setDesc(`An empty one in ${HIDDEN_FOLDER}. The log found stays where it is, unread.`)
+          .addButton((b) => b.setButtonText('Start new').onClick(choose(`New log in ${HIDDEN_FOLDER}`, HIDDEN_FOLDER, true)));
+      }
+    }
+    if (!hidden && !Platform.isMobile) {
       new Setting(el).setName(`Move to the hidden folder ${HIDDEN_FOLDER}`).setDesc(`Moves ${p.data.folder} as it is, every device's log with it, by one rename (nothing copied or rewritten), then checks every file arrived. Other devices follow once the vault has synced.`)
         .addButton((b) => b.setButtonText('Move').onClick(async () => {
           b.setDisabled(true).setButtonText('Moving…');

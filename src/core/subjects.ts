@@ -63,6 +63,7 @@ export interface SubjectConfig {
   waitForGroup?: boolean;
 }
 
+/** What anyone starts with: the whole vault, one subject per top folder. */
 export const GENERAL_SUBJECTS: SubjectConfig = {
   source: 'folder', include: [], includeTags: [], exclude: [], root: '', depth: 1, merge: {}, tags: [],
   labels: {}, off: [], gate: {}, defaultGate: 'signoff', order: [], curricula: [], current: [],
@@ -92,10 +93,11 @@ const normTag = (t: string) => t.trim().replace(/^#+/, '').toLowerCase();
 export function parseTagRules(text: string): string[][] {
   return text.split('\n').map((l) => [...new Set(l.split(/[+,\s]+/).map(normTag).filter(Boolean))]).filter((r) => r.length);
 }
+/** Tag rules as you type them: the reverse of parseTagRules. */
 export const tagRuleText = (rules: readonly string[][]) => rules.map((r) => r.join(' + ')).join('\n');
 
 /** The first tag rule a canvas meets, if any. */
-export function matchedTagRule(tags: readonly string[], cfg: SubjectConfig): string[] | null {
+function matchedTagRule(tags: readonly string[], cfg: SubjectConfig): string[] | null {
   const have = new Set(tags.map(normTag));
   return (cfg.includeTags ?? []).find((r) => r.length && r.every((t) => have.has(normTag(t)))) ?? null;
 }
@@ -141,10 +143,12 @@ export function subjectsOf(path: string, tags: readonly string[], cfg: SubjectCo
   return [...new Set(tags)].filter((t) => (!want.length || want.includes(t)) && !cfg.off.includes(t));
 }
 
+/** The name shown for a subject: your own label, else its folder or tag made readable. */
 export function subjectLabel(s: string, cfg: SubjectConfig): string {
   return cfg.labels[s] ?? s.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
 }
 
+/** Whether a subject's canvases wait for their group or join on sign-off. A canvas in no subject follows its group. */
 export function gateRule(s: string | null, cfg: SubjectConfig): GateRule {
   return s === null ? 'group' : cfg.gate[s] ?? cfg.defaultGate;
 }

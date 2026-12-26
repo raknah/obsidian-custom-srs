@@ -5,7 +5,7 @@
  */
 import { Component, MarkdownRenderer, Modal, Notice, Setting, TFile, getFrontMatterInfo, normalizePath, type App } from 'obsidian';
 import type CanvasSrsPlugin from './main.ts';
-import { conceptNote, setPronunciation } from '../core/note-text.ts';
+import { conceptNote, headwordValue, setPronunciation } from '../core/note-text.ts';
 import { guessColumns, planImport, readJson, readTable, type ColumnMap, type Field, type Table } from '../core/importers.ts';
 import type { Concept, Language } from '../core/vocab.ts';
 import { obsidianHttp } from './language.ts';
@@ -93,15 +93,27 @@ export class ImportModal extends Modal {
       if (b.disabled) return;
       b.setDisabled(true);
       const lc = this.plugin.languages!;
-      await lc.ensureFolder(s.conceptFolder);
       const prop = this.plugin.noteCardSettings().property;
+      const done = new Set<number>();
       let made = 0;
-      for (const n of plan.notes) {
-        const path = normalizePath(`${s.conceptFolder}/${n.file}`);
-        if (this.app.vault.getAbstractFileByPath(path)) continue;
-        await this.app.vault.create(path, conceptNote(n.draft, s.languages, prop, s.base.code, s.memoryHeading));
-        made++;
-        if (made % 100 === 0) b.setButtonText(`${made} of ${plan.notes.length}…`);
+      try {
+        await lc.ensureFolder(s.conceptFolder);
+        for (const n of plan.notes) {
+          const path = normalizePath(`${s.conceptFolder}/${n.file}`);
+          if (!this.app.vault.getAbstractFileByPath(path)) {
+            lc.mine.add(path);
+            await this.app.vault.create(path, conceptNote(n.draft, s.languages, prop, s.base.code, s.memoryHeading));
+            made++;
+            if (made % 100 === 0) b.setButtonText(`${made} of ${plan.notes.length}…`);
+          }
+          done.add(n.row);
+        }
+      } catch (e) {
+        // The rows already made leave the table, so pressing Create again makes the rest and no second copies.
+        t.rows = t.rows.filter((_, i) => !done.has(i + 1));
+        new Notice(`Stopped after ${made} note${made === 1 ? '' : 's'}: ${(e as Error).message}. Press Create again for the rest.`, 0);
+        this.draw();
+        return;
       }
       new Notice(`Created ${made} concept note${made === 1 ? '' : 's'} in ${s.conceptFolder}. Each is met in Learn, a few a day.`);
       this.close();
@@ -159,17 +171,21 @@ export class AddLanguageModal extends Modal {
     if (!list.length) { el.createEl('p', { cls: 'setting-item-description', text: `Every vocabulary note has a ${l.name} word.` }); return; }
     new Setting(el).setName(`Propose ${l.name} words`).setDesc('Sends only the English words, with "the" before things so the article comes back. DeepL first, else the local model. Check each one.' + (all.length > PAGE ? ` The first ${PAGE} of ${all.length}, most frequent first; the next come once these are added.` : ''))
       .addButton((b) => b.setButtonText(this.busy ? 'Asking…' : 'Propose').setDisabled(this.busy).onClick(() => void this.propose(list, l)));
+    let count = () => {}; // the button below follows what is typed
     const box = el.createDiv({ cls: 'csrs-addlang-list' });
     for (const c of list) {
       const row = box.createDiv({ cls: 'csrs-addlang-row' });
       row.createSpan({ cls: 'csrs-addlang-en', text: c.base.split('\n')[0] || c.path.split('/').pop()!, attr: { title: c.path } });
       const inp = row.createEl('input', { type: 'text', attr: { lang: l.code, dir: l.dir, placeholder: l.code === 'de' ? 'der Apfel' : '' } });
       inp.value = this.words.get(c.path) ?? '';
-      inp.oninput = () => this.words.set(c.path, inp.value);
+      inp.oninput = () => { this.words.set(c.path, inp.value); count(); };
     }
-    const n = [...this.words.values()].filter((v) => v.trim()).length;
     new Setting(el).setDesc(`Writes ${l.code}: into the frontmatter and a ## ${l.code} section before ${s.memoryHeading}. Empty rows are left alone.`)
-      .addButton((b) => b.setButtonText(`Add to ${n} note${n === 1 ? '' : 's'}`).setCta().setDisabled(!n || this.busy).onClick(() => void this.write(l)));
+      .addButton((b) => {
+        b.setCta().onClick(() => this.write(l));
+        count = () => { const n = [...this.words.values()].filter((v) => v.trim()).length; b.setButtonText(`Add to ${n} note${n === 1 ? '' : 's'}`).setDisabled(!n || this.busy); };
+        count();
+      });
   }
 
   private async propose(list: Concept[], l: Language): Promise<void> {
@@ -192,21 +208,25 @@ export class AddLanguageModal extends Modal {
   private async write(l: Language): Promise<void> {
     const s = this.plugin.vocabSettings();
     const lc = this.plugin.languages!;
+    if (this.busy) return;
     this.busy = true;
     let done = 0;
+    const failed: string[] = [];
     for (const c of this.missing(l)) {
       const w = this.words.get(c.path)?.trim();
       if (!w) continue;
       const f = this.app.vault.getAbstractFileByPath(c.path);
       if (!(f instanceof TFile)) continue;
-      await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => { if (!fm[l.code]) fm[l.code] = w; });
-      await lc.editNote(c.path, (t) => setPronunciation(t, l, null, [], s.base.code, s.memoryHeading));
-      done++;
+      try {
+        await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => { if (!fm[l.code]) fm[l.code] = w.includes('|') ? headwordValue(w) : w; });
+        await lc.editNote(c.path, (t) => setPronunciation(t, l, null, [], s.base.code, s.memoryHeading));
+        this.words.delete(c.path);
+        done++;
+      } catch (e) { failed.push(`${f.name} (${(e as Error).message})`); }
     }
     this.busy = false;
-    new Notice(`${l.name} added to ${done} note${done === 1 ? '' : 's'}.`);
-    this.words.clear();
-    this.draw();
+    new Notice(`${l.name} added to ${done} note${done === 1 ? '' : 's'}.${failed.length ? ` Not written: ${failed.slice(0, 5).join(', ')}${failed.length > 5 ? `, and ${failed.length - 5} more` : ''}. Their words are kept here.` : ''}`, failed.length ? 0 : undefined);
+    if (this.alive) this.draw();
   }
 
   private alive = true;

@@ -5,7 +5,7 @@
  * Every number is a setting. The settings in force are returned with each result so the caller can
  * log them with `change.detected` and tune them on real reviews.
  */
-import { textOf, type FpEdge, type FpNode, type FpText, type Fingerprint } from './fingerprint.ts';
+import { textOf, withoutOtherSources, type FpEdge, type FpNode, type FpText, type Fingerprint } from './fingerprint.ts';
 import { jaccard, levSimilarity, levenshtein, tokens } from './similarity.ts';
 
 export interface NoveltySettings {
@@ -29,6 +29,7 @@ export interface NoveltySettings {
   markupWeight: number;
 }
 
+/** What NoveltySettings are when you have set nothing. */
 export const DEFAULT_NOVELTY: Readonly<NoveltySettings> = Object.freeze({
   fuzzyThreshold: 0.6,
   jaccardShortlist: 0.2,
@@ -84,6 +85,8 @@ export interface DiffResult {
   settings: NoveltySettings;
   /** Links that only followed a rename (old key, old target, new target): not counted as a change. */
   relinks: { key: string; from: string; to: string }[];
+  /** Cards where a source line went or came and nothing else changed: not counted as a change. */
+  sourceOnly: string[];
 }
 
 /**
@@ -93,7 +96,10 @@ export interface DiffResult {
  */
 export type Relinked = (oldTarget: string, newTarget: string) => boolean;
 
-/** Pair each old-only link with a new-only one that `relinked` accepts; null if any is left unpaired. */
+/**
+ * Pair each old-only link with the first new-only one that `relinked` accepts; null if any is left unpaired. The lists
+ * are in the order written: sorted, two renamed files could be paired crosswise and look like an edit.
+ */
 function pairRelinks(oldLinks: string[], newLinks: string[], relinked: Relinked): [string, string][] | null {
   const newOnly = [...newLinks];
   const oldOnly: string[] = [];
@@ -114,7 +120,7 @@ const swapLinks = (raw: string, pairs: [string, string][]) => pairs.reduce(
   (t, [o, n]) => t.replace(new RegExp(`\\[\\[${escRe(n)}(?=\\.canvas|[|#\\]])`, 'g'), `[[${o}`), raw);
 
 /** SPEC 7.1: same id and kind, then exact content, then fuzzy text, greedy by best score. */
-export function matchNodes(old: FpNode[], live: FpNode[], s: NoveltySettings = DEFAULT_NOVELTY): Match[] {
+function matchNodes(old: FpNode[], live: FpNode[], s: NoveltySettings = DEFAULT_NOVELTY): Match[] {
   const matches: Match[] = [];
   const freeOld = new Set(old.map((n) => n.key));
   const freeLive = new Set(live.map((n) => n.key));
@@ -164,14 +170,24 @@ export function matchNodes(old: FpNode[], live: FpNode[], s: NoveltySettings = D
 }
 
 const coreLen = (n: FpNode) => (n.kind === 'text' ? n.text.length : 0);
+/** Two text cards as they are compared. Where they differ, the source lines the hashes still count are left out of both. */
+function forDiff(o: FpText, l: FpText): [FpText, FpText] {
+  if ((o.text === l.text && o.markup_hash === l.markup_hash) || typeof o.raw !== 'string' || typeof l.raw !== 'string') return [o, l];
+  const a = withoutOtherSources(o.raw), b = withoutOtherSources(l.raw);
+  if (a === o.raw && b === l.raw) return [o, l];
+  const as = (n: FpText, raw: string): FpText => { const t = textOf(raw); return { ...n, raw, text: t.text, markup_hash: t.markup_hash, links: [...t.links].sort() }; };
+  return [as(o, a), as(l, b)];
+}
+
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** How one matched pair changed, or null when it did not. */
-function nodeDelta(o: FpNode, l: FpNode, s: NoveltySettings, relinked: Relinked | null, relinks: [string, string][]) {
+function nodeDelta(was: FpNode, is: FpNode, s: NoveltySettings, relinked: Relinked | null, relinks: [string, string][]) {
+  const [o, l] = was.kind === 'text' && is.kind === 'text' ? forDiff(was, is) : [was, is];
   let changedChars = 0, share = 0, markupOnly = false, linkChanged = false;
   if (o.kind === 'text' && l.kind === 'text') {
     // Links that only followed a rename: compare as if the live node still named the old targets.
-    const pairs = !sameList(o.links, l.links) && relinked && typeof l.raw === 'string' ? pairRelinks(o.links, l.links, relinked) : null;
+    const pairs = !sameList(o.links, l.links) && relinked && typeof o.raw === 'string' && typeof l.raw === 'string' ? pairRelinks(textOf(o.raw).links, textOf(l.raw).links, relinked) : null;
     const back = pairs && typeof l.raw === 'string' ? textOf(swapLinks(l.raw, pairs)) : null;
     const lText = back ? back.text : l.text;
     const sameMarkup = (back ? back.markup_hash : l.markup_hash) === o.markup_hash;
@@ -189,6 +205,13 @@ function nodeDelta(o: FpNode, l: FpNode, s: NoveltySettings, relinked: Relinked 
     const followed = o.file !== l.file && o.portal === l.portal && o.file !== null && l.file !== null && !!relinked?.(o.file, l.file);
     linkChanged = !followed && (o.file !== l.file || o.portal !== l.portal);
     if (followed) relinks.push([o.file!, l.file!]);
+    // The note this card shows was edited. Unknown on either side (not read) is not a change.
+    if (!linkChanged && o.note !== undefined && l.note !== undefined && o.note !== l.note) {
+      const max = Math.max(o.note.length, l.note.length, 1);
+      // A whole long note: by words, since letter by letter takes seconds.
+      share = o.note.length * l.note.length > 4e6 ? 1 - jaccard(tokens(o.note), tokens(l.note)) : levenshtein(o.note, l.note) / max;
+      changedChars = Math.round(share * max);
+    }
   } else if (o.kind === 'other' && l.kind === 'other') {
     linkChanged = o.data !== l.data || o.type !== l.type;
   }
@@ -227,6 +250,10 @@ function edgeChanges(old: Fingerprint, live: Fingerprint, liveToOld: Map<string,
   return out;
 }
 
+/**
+ * Everything that changed from `old` (what you signed) to `live`, node by node and edge by edge, with the verdict
+ * (none, quiet, changed) and what it asks of the schedule. `relinked`: links Obsidian rewrote after a rename, which are no edit.
+ */
 export function diffFingerprints(old: Fingerprint, live: Fingerprint, settings: Partial<NoveltySettings> = {}, relinked: Relinked | null = null): DiffResult {
   const s: NoveltySettings = { ...DEFAULT_NOVELTY, ...settings };
   const matches = matchNodes(old.nodes, live.nodes, s);
@@ -237,10 +264,11 @@ export function diffFingerprints(old: Fingerprint, live: Fingerprint, settings: 
   const blank = { effect: 'none' as const, dueWithinDays: null, strengthCut: 0 };
 
   const nodes: NodeChange[] = [];
-  const relinks: DiffResult['relinks'] = [];
+  const relinks: DiffResult['relinks'] = [], sourceOnly: string[] = [];
   for (const m of matches) {
     const found: [string, string][] = [];
-    const d = nodeDelta(oldByKey.get(m.old)!, liveByKey.get(m.live)!, s, relinked, found);
+    const o = oldByKey.get(m.old)!, l = liveByKey.get(m.live)!, d = nodeDelta(o, l, s, relinked, found);
+    if (!d && !found.length && o.kind === 'text' && l.kind === 'text' && (o.text_hash !== l.text_hash || o.markup_hash !== l.markup_hash)) sourceOnly.push(m.old);
     for (const [from, to] of found) relinks.push({ key: m.old, from, to });
     if (d) nodes.push({ change: 'edited', key: m.old, liveKey: m.live, ...d, ...blank });
   }
@@ -282,7 +310,7 @@ export function diffFingerprints(old: Fingerprint, live: Fingerprint, settings: 
     }
     if (edges.length) sooner(s.edgeDays);
   }
-  return { verdict, matches, nodes, edges, changedChars, nChars, canvasShare, dueWithinDays: due, settings: s, relinks };
+  return { verdict, matches, nodes, edges, changedChars, nChars, canvasShare, dueWithinDays: due, settings: s, relinks, sourceOnly };
 }
 
 /**
@@ -301,6 +329,7 @@ export interface OriginSettings {
 }
 export const DEFAULT_ORIGIN: Readonly<OriginSettings> = Object.freeze({ unstampedClosed: 'his' });
 
+/** Who made the change, from the two Claude stamps and whether the canvas is open here. See ChangeOrigin. */
 export function changeOrigin(signedStamp: string | null, liveStamp: string | null, openInObsidian: boolean,
   s: OriginSettings = DEFAULT_ORIGIN): ChangeOrigin {
   if (liveStamp !== signedStamp) return 'claude';
@@ -320,6 +349,7 @@ export function changeOrigin(signedStamp: string | null, liveStamp: string | nul
  */
 export type ChangeAction = 'nothing' | 'quiet' | 'apply' | 'await-signoff';
 
+/** What to do about a change by that writer. See ChangeAction. */
 export function changeAction(origin: ChangeOrigin, d: DiffResult): ChangeAction {
   if (d.verdict === 'none') return 'nothing';
   if (origin === 'claude' || origin === 'outside-unstamped') return 'await-signoff';
@@ -332,8 +362,15 @@ export function changeAction(origin: ChangeOrigin, d: DiffResult): ChangeAction 
  * lapse (DEFAULT: the item is a whole canvas in v1, and the most rewritten node is what you may now
  * recall wrongly). Null when the diff schedules nothing.
  */
-export interface ScheduleEffect { due_within_days: number | null; strength_cut: number }
+export interface ScheduleEffect {
+  due_within_days: number | null; strength_cut: number;
+  /** The due date stays exactly where it was: a redesign into atomics, or cards only taken away. */
+  keep_due?: true;
+}
+/** An effect that leaves the due date alone. */
+export const KEEP_DUE: Readonly<ScheduleEffect> = Object.freeze({ due_within_days: null, strength_cut: 0, keep_due: true });
 
+/** The effect to log for a diff. See ScheduleEffect. */
 export function scheduleEffect(d: DiffResult): ScheduleEffect | null {
   if (d.verdict !== 'changed') return null;
   const cut = d.nodes.reduce((m, n) => Math.max(m, n.strengthCut), 0);

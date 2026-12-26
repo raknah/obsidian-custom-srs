@@ -6,34 +6,52 @@
  * Events (unit = the concept, or null for sentence cards):
  *   concept.seen    {path, headwords}      a concept note was first seen; its id is the unit id
  *   concept.moved   {from, to, how}        renamed in Obsidian, or matched at start-up
+ *   concept.changed {headwords}            the note's words now: a language added, a headword corrected
+ *   concept.merged  {into}                 two ids were one word: this one's history counts for the other
+ *   concept.released {path}                your answer: the note at this path is another word now; this one keeps its history
+ *   concept.distinct {from: [id]}          your answer: these notes are not this word
  *   vocab.exposed   {lang}                 first meeting in Learn: from here the concept's cards exist
  *   vocab.review    {card, rating, ms, predicted}
  *   vocab.english   {card | null, lang, where}   you pressed Show English
  *   vocab.memory    {chars}                you saved a memory into the note
  *   sentence.saved  {card, lang, text, source}   a practice sentence became a card
+ *   sentence.met    {card, lang, text, english}   you met a sentence of the course: its card, with the text as it was
+ *   sentence.changed {card, text}          you edited the sentence in its note: the card says the same
  *   vocab.known     {lang, word, known}    a word of the base language you know already: never offered (false: offered again)
  *   vocab.wrote     {lang, chars}          you wrote a sentence with the word (the text lives in the note)
  *   vocab.looking   {lang, text, open, words}     a feeling you have no word for yet (open: false = no longer looking)
  *   vocab.undone    {events: [id]}         undo of reviews
+ *   flag            {color}                a flag on a word or sentence card
  */
 import { fsrsModel, fsrsParamsOf, nextPosition, NEW_POSITION, msOf, type CardState, type FsrsParams, type Position, type StepRating } from './steps.ts';
 import type { SrsEvent } from './log.ts';
 import { FLAGS } from './replay.ts';
 import { addDays, daysBetween } from './schedule.ts';
 import { sha1Hex } from './sha1.ts';
+import { lookupWord } from './media.ts';
+import { levSimilarity } from './similarity.ts';
 import { nextOwn, wordKey, type OwnSource } from './own-words.ts';
 import { inWordSets, studied, wordSetsOf, words, type Concept, type Direction, type PlannedCard, type VocabSettings } from './vocab.ts';
 
-export const LANGUAGE_TYPES = new Set([
+const LANGUAGE_TYPES = new Set([
   'concept.seen', 'concept.moved', 'concept.merged', 'vocab.exposed', 'vocab.review', 'vocab.english', 'vocab.memory', 'sentence.saved', 'vocab.undone', 'flag',
-  'vocab.known', 'vocab.wrote', 'vocab.looking',
+  'vocab.known', 'vocab.wrote', 'vocab.looking', 'concept.changed', 'concept.released', 'concept.distinct', 'sentence.changed', 'sentence.met',
 ]);
 
 export type Grade = 1 | 2 | 3 | 4;
 
-export interface ConceptRecord { id: string; path: string | null; headwords: Record<string, string[]>; first_seen: string }
+export interface ConceptRecord {
+  id: string; path: string | null; first_seen: string;
+  /** When the log last had something to say of its note (seen, moved, reworded): it was there then. */
+  noted: string;
+  /** Per language, since when its words are what they are. */
+  since: Record<string, string>;
+  /** The words as last read, and per language the wordings before that: a note is recognised by any of them. */
+  headwords: Record<string, string[]>; earlier?: Record<string, string[][]>;
+}
 export interface ReviewRecord { event: string; day: string; rating: Grade; /** Local time of the rating (learning steps). */ at?: string }
-export interface SentenceRecord { card: string; lang: string; text: string; source: string; at: string }
+/** `source`: 'mine', 'generated', or 'course' for a sentence of the course, which has no line in a note but its English here. */
+export interface SentenceRecord { card: string; lang: string; text: string; source: string; at: string; english?: string }
 
 export interface LanguageState {
   concepts: Record<string, ConceptRecord>;
@@ -56,12 +74,16 @@ export interface LanguageState {
   looking: Record<string, { text: string; at: string; /** How many words could be picked from then. */ words: number }[]>;
   /** Concept id -> how many sentences you wrote with it. */
   wrote: Record<string, number>;
+  /** Concept id -> ids of notes you said are not this word. */
+  distinct: Record<string, string[]>;
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const day = (ts: string) => ts.slice(0, 10);
 
+/** A word card: the concept, the language and the direction asked (say, hear, read). */
 export function cardIdOf(concept: string, lang: string, direction: Direction): string { return `${concept}:${lang}:${direction}`; }
+/** The parts of a word card's id; null for a sentence card and anything else. */
 export function parseCardId(card: string): { concept: string; lang: string; direction: Direction } | null {
   const m = /^(.+):([a-z]{2,3}(?:-[a-z0-9]+)?):(say|hear|read)$/i.exec(card);
   return m ? { concept: m[1], lang: m[2], direction: m[3] as Direction } : null;
@@ -72,7 +94,7 @@ export function sentenceCardId(lang: string, text: string): string {
 }
 
 export function emptyLanguage(): LanguageState {
-  return { concepts: {}, paths: {}, aliases: {}, exposed: {}, reviews: {}, english: {}, sentences: {}, flags: {}, known: {}, looking: {}, wrote: {} };
+  return { concepts: {}, paths: {}, aliases: {}, exposed: {}, reviews: {}, english: {}, sentences: {}, flags: {}, known: {}, looking: {}, wrote: {}, distinct: {} };
 }
 
 /** The whole fold: every language event, undone ones left out. */
@@ -94,16 +116,52 @@ export function extendLanguage(st: LanguageState, added: readonly SrsEvent[]): b
   return true;
 }
 
+const sameWords = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+/** Take the words of a note as they are now; wordings replaced are kept, languages missing now stay. */
+function reword(c: ConceptRecord, now: Record<string, string[]>, at: string): void {
+  const headwords = { ...c.headwords };
+  for (const [code, list] of Object.entries(now)) {
+    const was = headwords[code];
+    if (was && !sameWords(was, list) && !c.earlier?.[code]?.some((x) => sameWords(x, was))) c.earlier = { ...c.earlier, [code]: [...(c.earlier?.[code] ?? []), was] };
+    if (!was || !sameWords(was, list)) c.since = { ...c.since, [code]: at };
+    headwords[code] = list;
+  }
+  c.headwords = headwords;
+}
+
+/** What was logged for `dup` before it was known to be `id` counts for `id`. */
+function absorb(st: LanguageState, dup: string, id: string): void {
+  const cards = <T>(of: Record<string, T>, join: (mine: T | undefined, its: T) => T) => {
+    for (const card of Object.keys(of)) {
+      const p = card.startsWith('s:') ? null : parseCardId(card);
+      if (p?.concept !== dup) continue;
+      const to = cardIdOf(id, p.lang, p.direction);
+      of[to] = join(of[to], of[card]);
+      delete of[card];
+    }
+  };
+  cards(st.reviews, (mine = [], its) => [...mine, ...its].sort((a, b) => (a.event < b.event ? -1 : a.event > b.event ? 1 : 0)));
+  cards(st.english, (mine = 0, its) => mine + its);
+  cards(st.flags, (_mine, its) => its); // the note you have now
+  for (const [lang, d] of Object.entries(st.exposed[dup] ?? {})) { const mine = (st.exposed[id] ??= {}); if (!mine[lang] || d < mine[lang]) mine[lang] = d; }
+  delete st.exposed[dup];
+  if (st.wrote[dup]) st.wrote[id] = (st.wrote[id] ?? 0) + st.wrote[dup];
+  delete st.wrote[dup];
+  if (st.distinct[dup]) st.distinct[id] = [...(st.distinct[id] ?? []), ...st.distinct[dup]];
+  delete st.distinct[dup];
+  for (const k of Object.keys(st.distinct)) st.distinct[k] = [...new Set(st.distinct[k].map((x) => (x === dup ? id : x)))];
+}
+
 function apply(st: LanguageState, e: SrsEvent): void {
   if (!LANGUAGE_TYPES.has(e.type)) return;
   const resolve = (id: string) => st.aliases[id] ?? id;
+  const ofCard = (card: string) => { const p = card.startsWith('s:') ? null : parseCardId(card); return p ? cardIdOf(resolve(p.concept), p.lang, p.direction) : card; };
   const unit = e.unit?.kind === 'concept' ? resolve(e.unit.id) : null;
   switch (e.type) {
     case 'flag': {
       // A word or sentence card's flag; canvases fold theirs in replay.ts.
       if (e.unit?.kind !== 'card') return;
-      const p = e.unit.id.startsWith('s:') ? null : parseCardId(e.unit.id);
-      const id = p ? cardIdOf(resolve(p.concept), p.lang, p.direction) : e.unit.id;
+      const id = ofCard(e.unit.id);
       const color = str(e.data.color);
       if (color && FLAGS.includes(color)) st.flags[id] = color; else delete st.flags[id];
       return;
@@ -113,7 +171,7 @@ function apply(st: LanguageState, e: SrsEvent): void {
       if (!unit || !path) return;
       const owner = st.paths[path];
       if (owner && owner !== unit && !st.concepts[unit]) { st.aliases[unit] = owner; return; }
-      if (!st.concepts[unit]) st.concepts[unit] = { id: unit, path, headwords: (e.data.headwords as Record<string, string[]>) ?? {}, first_seen: e.ts };
+      if (!st.concepts[unit]) st.concepts[unit] = { id: unit, path, headwords: (e.data.headwords as Record<string, string[]>) ?? {}, first_seen: e.ts, noted: e.ts, since: Object.fromEntries(Object.keys((e.data.headwords as Record<string, string[]>) ?? {}).map((k) => [k, e.ts])) };
       st.paths[path] = unit;
       return;
     }
@@ -126,6 +184,9 @@ function apply(st: LanguageState, e: SrsEvent): void {
       const dup = st.concepts[unit];
       if (!target) return;
       st.aliases[unit] = target.id;
+      absorb(st, unit, target.id);
+      target.noted = e.ts;
+      if (dup) reword(target, dup.headwords, e.ts);
       if (dup?.path) { if (target.path && st.paths[target.path] === target.id) delete st.paths[target.path]; target.path = dup.path; st.paths[dup.path] = target.id; }
       delete st.concepts[unit];
       for (const k of Object.keys(st.aliases)) if (st.aliases[k] === unit) st.aliases[k] = target.id;
@@ -136,8 +197,26 @@ function apply(st: LanguageState, e: SrsEvent): void {
       const to = str(e.data.to);
       if (!c || !to) return;
       if (c.path && st.paths[c.path] === c.id) delete st.paths[c.path];
-      c.path = to;
+      const there = st.concepts[st.paths[to]];
+      if (there && there.id !== c.id) there.path = null; // its note is gone or was renamed: the path is not its any more
+      c.path = to; c.noted = e.ts;
       st.paths[to] = c.id;
+      return;
+    }
+    case 'concept.changed': {
+      const c = unit ? st.concepts[unit] : undefined;
+      if (c && e.data.headwords && typeof e.data.headwords === 'object') { c.noted = e.ts; reword(c, e.data.headwords as Record<string, string[]>, e.ts); }
+      return;
+    }
+    case 'concept.released': {
+      const c = unit ? st.concepts[unit] : undefined, path = str(e.data.path);
+      if (!c || !path || st.paths[path] !== c.id) return;
+      delete st.paths[path];
+      c.path = null;
+      return;
+    }
+    case 'concept.distinct': {
+      if (unit && Array.isArray(e.data.from)) st.distinct[unit] = [...new Set([...(st.distinct[unit] ?? []), ...(e.data.from as unknown[]).filter((x): x is string => typeof x === 'string').map(resolve)])];
       return;
     }
     case 'vocab.exposed': {
@@ -150,13 +229,12 @@ function apply(st: LanguageState, e: SrsEvent): void {
       const card = str(e.data.card);
       const r = Number(e.data.rating);
       if (!card || ![1, 2, 3, 4].includes(r)) return;
-      const p = card.startsWith('s:') ? null : parseCardId(card);
-      const id = p ? cardIdOf(resolve(p.concept), p.lang, p.direction) : card;
+      const id = ofCard(card);
       (st.reviews[id] ??= []).push({ event: e.id, day: day(e.ts), rating: r as Grade, at: e.ts });
       return;
     }
     case 'vocab.english': {
-      const key = str(e.data.card) ?? `lang:${str(e.data.lang) ?? '?'}`;
+      const card = str(e.data.card), key = card ? ofCard(card) : `lang:${str(e.data.lang) ?? '?'}`;
       st.english[key] = (st.english[key] ?? 0) + 1;
       return;
     }
@@ -183,6 +261,16 @@ function apply(st: LanguageState, e: SrsEvent): void {
       if (card && lang && text && !st.sentences[card]) st.sentences[card] = { card, lang, text, source: str(e.data.source) ?? 'mine', at: e.ts };
       return;
     }
+    case 'sentence.met': {
+      const card = str(e.data.card), lang = str(e.data.lang), text = str(e.data.text);
+      if (card && lang && text && !st.sentences[card]) st.sentences[card] = { card, lang, text, source: 'course', at: e.ts, english: str(e.data.english) ?? '' };
+      return;
+    }
+    case 'sentence.changed': {
+      const sen = st.sentences[str(e.data.card) ?? ''], text = str(e.data.text);
+      if (sen && text) st.sentences[sen.card] = { ...sen, text };
+      return;
+    }
   }
 }
 
@@ -192,46 +280,176 @@ export interface SeenConcept { path: string; headwords: Record<string, string[]>
 export type IdentityAction =
   | { kind: 'seen'; path: string; headwords: Record<string, string[]> }
   | { kind: 'moved'; id: string; from: string | null; to: string }
+  | { kind: 'changed'; id: string; headwords: Record<string, string[]> }
   | { kind: 'merged'; id: string; into: string };
+/** What only you can say: `replaced`, the note at this path is another word than the history says; `moved`, a word whose
+ *  note is gone may be one of these newer notes. */
+export interface WordQuestion { kind: 'replaced' | 'moved'; id: string; was: Record<string, string[]>; paths: string[] }
 
-/** Whether anything but its first sighting was logged for this concept. */
-function hasHistory(st: LanguageState, id: string): boolean {
-  if (st.exposed[id] && Object.keys(st.exposed[id]).length) return true;
-  return Object.keys(st.reviews).some((card) => card.startsWith(`${id}:`) && st.reviews[card].length > 0);
+const baseName = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+const plainWord = (h: string) => lookupWord(h).normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase();
+/** Close enough to be one word corrected: das Apfel, der Apfel, der Äpfel. Under it you are asked (0.75 is a DEFAULT). */
+const alike = (a: readonly string[], b: readonly string[]) => a.some((x) => b.some((y) => plainWord(x) === plainWord(y) || levSimilarity(plainWord(x), plainWord(y)) >= 0.75));
+const wordings = (c: ConceptRecord, code: string): string[][] => [...(c.headwords[code] ? [c.headwords[code]] : []), ...(c.earlier?.[code] ?? [])];
+const common = (c: ConceptRecord, f: SeenConcept) => Object.keys(f.headwords).filter((k) => c.headwords[k]);
+const related = (c: ConceptRecord, f: SeenConcept) => common(c, f).some((k) => wordings(c, k).some((w) => alike(w, f.headwords[k])));
+
+/** The languages in which a note says something else than was last read, or that are new in it. */
+const newsIn = (c: ConceptRecord, f: SeenConcept) => Object.keys(f.headwords).filter((k) => !c.headwords[k] || !sameWords(c.headwords[k], f.headwords[k]));
+const pick = (f: SeenConcept, codes: readonly string[]) => Object.fromEntries(codes.map((k) => [k, f.headwords[k]]));
+
+/** Concepts with more logged than a first sighting. */
+function studiedConcepts(st: LanguageState): Set<string> {
+  const out = new Set(Object.keys(st.exposed).filter((id) => Object.keys(st.exposed[id]).length));
+  for (const [card, rs] of Object.entries(st.reviews)) { const p = rs.length ? parseCardId(card) : null; if (p) out.add(p.concept); }
+  return out;
+}
+
+/** Which note is which word. `exists`: whether a file is still there, so that a note only unreadable is not taken for gone. */
+/**
+ * Until when a word's note was surely there. One look at a whole vault is logged over some seconds, so what the log
+ * says within a minute counts as together (DEFAULT).
+ */
+const thereUntil = (c: ConceptRecord) => Date.parse(c.noted) + 60_000;
+
+function lookOver(st: LanguageState, found: readonly SeenConcept[], exists: (path: string) => boolean, codes: readonly string[] | null) {
+  const history = studiedConcepts(st);
+  const present = new Set(found.map((f) => f.path));
+  const ownerOf = (f: SeenConcept): ConceptRecord | undefined => st.concepts[st.paths[f.path]];
+  const changed: IdentityAction[] = [];
+  const settled: SeenConcept[] = [], loose: SeenConcept[] = [], ousted = new Set<string>();
+  for (const f of found) {
+    const c = ownerOf(f);
+    if (!c) { loose.push(f); continue; }
+    const news = newsIn(c, f);
+    if (news.length && common(c, f).length && !related(c, f)) { loose.push(f); ousted.add(c.id); continue; }
+    settled.push(f);
+    if (news.length) changed.push({ kind: 'changed', id: c.id, headwords: pick(f, news) });
+  }
+  const gone = (c: ConceptRecord) => !c.path || st.paths[c.path] !== c.id || (!present.has(c.path) && !exists(c.path));
+  const free = Object.values(st.concepts).filter((c) => ousted.has(c.id) || gone(c));
+
+  // A free word fits a note when every language it had says the same there, in a wording it has had; languages may be added.
+  const index = new Map<string, ConceptRecord[]>();
+  const keyOf = (code: string, list: readonly string[]) => `${code} ${JSON.stringify(list)}`;
+  for (const c of free) for (const code of Object.keys(c.headwords)) for (const w of wordings(c, code)) { const k = keyOf(code, w), l = index.get(k); if (l) l.push(c); else index.set(k, [c]); }
+  const fits = (c: ConceptRecord, f: SeenConcept) => Object.keys(c.headwords).every((k) => (f.headwords[k] ? wordings(c, k).some((w) => sameWords(w, f.headwords[k])) : codes !== null && !codes.includes(k)));
+  const fitting = (f: SeenConcept) => [...new Set(Object.entries(f.headwords).flatMap(([k, l]) => index.get(keyOf(k, l)) ?? []))].filter((c) => c.id !== st.paths[f.path] && fits(c, f));
+
+  // One word, one note: first those whose file kept its name, then what is left, each only when nothing else fits.
+  const placed = new Map<SeenConcept, ConceptRecord>(), taken = new Set<string>();
+  let open = loose.flatMap((f) => fitting(f).map((c) => ({ f, c })));
+  for (const pass of [(x: { f: SeenConcept; c: ConceptRecord }) => !!x.c.path && baseName(x.c.path) === baseName(x.f.path), () => true]) {
+    const now = open.filter(pass), perNote = new Map<SeenConcept, number>(), perWord = new Map<string, number>();
+    for (const x of now) { perNote.set(x.f, (perNote.get(x.f) ?? 0) + 1); perWord.set(x.c.id, (perWord.get(x.c.id) ?? 0) + 1); }
+    for (const x of now) if (perNote.get(x.f) === 1 && perWord.get(x.c.id) === 1) { placed.set(x.f, x.c); taken.add(x.c.id); }
+    open = open.filter((x) => !placed.has(x.f) && !taken.has(x.c.id));
+  }
+  const moved: IdentityAction[] = [], seen: IdentityAction[] = [], replaced: SeenConcept[] = [];
+  for (const f of loose) {
+    const c = placed.get(f), owner = ownerOf(f);
+    if (c) {
+      moved.push({ kind: 'moved', id: c.id, from: c.path, to: f.path });
+      const news = newsIn(c, f);
+      if (news.length) changed.push({ kind: 'changed', id: c.id, headwords: pick(f, news) });
+    }
+    else if (!owner || taken.has(owner.id)) seen.push({ kind: 'seen', path: f.path, headwords: f.headwords });
+    else if (history.has(owner.id)) replaced.push(f);
+    else changed.push({ kind: 'changed', id: owner.id, headwords: f.headwords });
+  }
+  // Repair: a note already logged as new, with no history of its own, while a word that is gone has one: it was a rename
+  // seen too early, or a copy whose original you deleted. Fold the new identity into the old.
+  const merged: IdentityAction[] = [], beside = new Map<string, string[]>();
+  if (free.length) for (const f of settled) {
+    const owner = ownerOf(f)!;
+    if (history.has(owner.id)) continue;
+    const cands = fitting(f).filter((c) => !taken.has(c.id) && !ousted.has(c.id) && history.has(c.id) && !st.distinct[c.id]?.includes(owner.id));
+    // Two notes that stood side by side saying the same may be two words spelled alike: asked, not taken.
+    const news = newsIn(owner, f), became = (k: string) => (news.includes(k) ? Infinity : Date.parse(owner.since[k] ?? owner.first_seen));
+    const together = cands.filter((c) => Object.keys(c.headwords).every((k) => became(k) <= thereUntil(c)));
+    for (const c of together) beside.set(c.id, [...(beside.get(c.id) ?? []), f.path]);
+    if (cands.length === 1 && !together.length) { merged.push({ kind: 'merged', id: owner.id, into: cands[0].id }); taken.add(cands[0].id); }
+  }
+  return { actions: [...moved, ...changed, ...seen, ...merged], replaced, beside, lost: free.filter((c) => history.has(c.id) && !taken.has(c.id) && !ousted.has(c.id)) };
 }
 
 /**
- * What to log for the concept notes found now. A note at a known path keeps its id. A new path whose
- * headwords equal those of exactly one known concept whose note has vanished is that concept, moved
- * outside Obsidian; anything less certain is a new concept (the old one keeps its history, never merged).
+ * What to log for the concept notes found now. A note at a known path keeps its id while its words are the same or a
+ * correction of them. A note elsewhere is a known word when that word's own note is gone and every language it had says
+ * the same in the new one, and nothing else fits. Anything less certain is new, or asked (`questionsAbout`).
  */
-export function identify(st: LanguageState, found: readonly SeenConcept[]): IdentityAction[] {
-  const out: IdentityAction[] = [];
-  const present = new Set(found.map((f) => f.path));
-  const key = (h: Record<string, string[]>) => JSON.stringify(Object.keys(h).sort().map((k) => [k, h[k]]));
-  const vanished = Object.values(st.concepts).filter((c) => !c.path || !present.has(c.path));
-  const byKey = new Map<string, ConceptRecord[]>();
-  for (const c of vanished) byKey.set(key(c.headwords), [...(byKey.get(key(c.headwords)) ?? []), c]);
-  const newcomers = found.filter((f) => !(f.path in st.paths));
-  const newByKey = new Map<string, number>();
-  for (const f of newcomers) newByKey.set(key(f.headwords), (newByKey.get(key(f.headwords)) ?? 0) + 1);
-  for (const f of newcomers) {
-    const k = key(f.headwords);
-    const cands = byKey.get(k) ?? [];
-    if (cands.length === 1 && newByKey.get(k) === 1 && Object.keys(f.headwords).length) out.push({ kind: 'moved', id: cands[0].id, from: cands[0].path, to: f.path });
-    else out.push({ kind: 'seen', path: f.path, headwords: f.headwords });
-  }
-  if (!byKey.size) return out; // nothing vanished: nothing to repair
-  // Repair: a note already logged as new, with no history of its own, while a vanished concept with the same
-  // words has one: it was a rename seen too early. Fold the new identity into the old.
-  const used = new Set(out.filter((a) => a.kind === 'moved').map((a) => (a as { id: string }).id));
-  for (const f of found) {
-    const owner = st.paths[f.path];
-    if (!owner || !byKey.has(key(f.headwords)) || hasHistory(st, owner)) continue;
-    const cands = (byKey.get(key(f.headwords)) ?? []).filter((c) => c.id !== owner && !used.has(c.id) && hasHistory(st, c.id));
-    if (cands.length === 1 && Object.keys(f.headwords).length) { out.push({ kind: 'merged', id: owner, into: cands[0].id }); used.add(cands[0].id); }
+export function identify(st: LanguageState, found: readonly SeenConcept[], exists: (path: string) => boolean = () => false, codes: readonly string[] | null = null): IdentityAction[] {
+  return lookOver(st, found, exists, codes).actions;
+}
+
+/** What `identify` will not guess. A word never studied has nothing to lose and is not asked about. */
+export function questionsAbout(st: LanguageState, found: readonly SeenConcept[], exists: (path: string) => boolean = () => false, codes: readonly string[] | null = null): WordQuestion[] {
+  const { replaced, lost, beside } = lookOver(st, found, exists, codes);
+  const out: WordQuestion[] = replaced.map((f) => ({ kind: 'replaced', id: st.paths[f.path], was: st.concepts[st.paths[f.path]].headwords, paths: [f.path] }));
+  if (!lost.length) return out;
+  // Your last sign of the word: a study, or its note being there (reviews from Anki are older than the note).
+  const last = new Map<string, number>(lost.map((c) => [c.id, thereUntil(c)])), note = (id: string, at: number) => { last.set(id, Math.max(last.get(id) ?? 0, at)); };
+  for (const [id, by] of Object.entries(st.exposed)) for (const d of Object.values(by)) note(id, Date.parse(`${d}T00:00:00Z`));
+  for (const [card, rs] of Object.entries(st.reviews)) { const p = parseCardId(card), r = rs[rs.length - 1]; if (p && r) note(p.concept, Date.parse(r.at ?? `${r.day}T00:00:00Z`)); }
+  const newest = found.flatMap((f) => { const c = st.concepts[st.paths[f.path]]; return c ? [{ f, c, at: Date.parse(c.first_seen) }] : []; }).sort((a, b) => b.at - a.at);
+  for (const c of lost) {
+    const paths = beside.get(c.id) ?? [];
+    // Otherwise only a note first seen after that can be the word, moved.
+    for (const n of newest) { if (n.at <= (last.get(c.id) ?? 0)) break; if (n.c.id !== c.id && (related(c, n.f) || (!!c.path && baseName(c.path) === baseName(n.f.path))) && !st.distinct[c.id]?.includes(n.c.id) && !paths.includes(n.f.path)) paths.push(n.f.path); }
+    if (paths.length) out.push({ kind: 'moved', id: c.id, was: c.headwords, paths: paths.sort() });
   }
   return out;
+}
+
+// ---- saved sentences and their note --------------------------------------------------------------
+
+/** As written, but for spacing and the marks that disarm a template (note-text.ts). */
+export const plainSentence = (t: string) => t.normalize('NFC').replace(/\u200b/g, '').trim().replace(/\s+/g, ' ');
+
+/** The card a sentence is, or would be. The id comes from the text it was first saved with, so an edited one is found by its text. */
+export function sentenceCardFor(st: LanguageState, lang: string, text: string): { card: string; known: boolean } {
+  const want = plainSentence(text);
+  const have = Object.values(st.sentences).find((s) => s.lang === lang && plainSentence(s.text) === want);
+  if (have) return { card: have.card, known: true };
+  const id = sentenceCardId(lang, text);
+  let card = id;
+  for (let n = 2; st.sentences[card]; n++) card = `${id}-${n}`;
+  return { card, known: false };
+}
+
+/** The lines of a sentence note as this device last saw them (`seen`), and those a change is compared with (`was`). */
+export interface SentenceMemory { seen: string[]; was: string[] }
+
+/**
+ * Saved sentences against the lines of their note. A line that stands where a card's line stood, and reads almost like
+ * it, is that card, edited (0.6 is a DEFAULT; never guessed between two). A similar line anywhere else, or typed after
+ * the card's line was deleted, is another sentence: a deleted sentence gives its history to no other. A card with no line left is gone until its line is back.
+ */
+export function followSentences(cards: readonly SentenceRecord[], lines: readonly { text: string }[], memory: SentenceMemory | null = null):
+  { changed: { card: string; text: string }[]; gone: string[]; memory: SentenceMemory } {
+  const now = lines.map((l) => plainSentence(l.text)), was = memory?.was ?? [];
+  const nowSet = new Set(now), wasSet = new Set(was), known = new Set(cards.map((c) => plainSentence(c.text)));
+  /** Where a line stands: between the nearest lines above and below that are in both readings. */
+  const placeIn = (list: readonly string[]) => {
+    const other = list === now ? wasSet : nowSet, up: (string | null)[] = [], down: (string | null)[] = [];
+    let k: string | null = null;
+    for (let i = 0; i < list.length; i++) { up[i] = k; if (other.has(list[i])) k = list[i]; }
+    k = null;
+    for (let i = list.length - 1; i >= 0; i--) { down[i] = k; if (other.has(list[i])) k = list[i]; }
+    return new Map(list.map((t, i) => [t, JSON.stringify([up[i], down[i]])]));
+  };
+  const stood = placeIn(was), stands = placeIn(now);
+  const left = cards.filter((c) => !nowSet.has(plainSentence(c.text)));
+  const fresh = [...nowSet].filter((t) => !known.has(t) && !wasSet.has(t));
+  const near = left.flatMap((c) => { const t = plainSentence(c.text); return fresh.filter((x) => stood.has(t) && stood.get(t) === stands.get(x) && levSimilarity(t, x) >= 0.6).map((text) => ({ card: c.card, text })); });
+  const changed = near.filter((x) => near.every((y) => y === x || (y.card !== x.card && y.text !== x.text)));
+  const done = new Set(changed.map((x) => x.card)), taken = new Set(changed.map((x) => x.text));
+  const gone = left.filter((c) => !done.has(c.card));
+  // You may be half way through typing: while an unlike line stands in its place, the old one is remembered beside it.
+  const same = !!memory && memory.seen.length === now.length && memory.seen.every((t, i) => t === now[i]);
+  const held = gone.map((c) => plainSentence(c.text)).filter((t) => stood.has(t));
+  const next = same && !changed.length ? was : now.flatMap((t) => (fresh.includes(t) && !taken.has(t) ? [...held.filter((h) => stood.get(h) === stands.get(t) && !nowSet.has(h)), t] : [t]));
+  return { changed, gone: gone.map((c) => c.card), memory: { seen: now, was: [...new Set(next)] } };
 }
 
 // ---- scheduling -----------------------------------------------------------------------------------
@@ -395,7 +613,7 @@ export function languageToday(st: LanguageState, known: readonly KnownConcept[],
     const sched = memoSchedule(memo, sen.card, day(sen.at), st.reviews[sen.card] ?? [], P.sentence, K.sentence);
     place({ card: sen.card, kind: 'sentence', lang: sen.lang, concept: null, path: null, sentence: sen, schedule: sched });
   }
-  learning.sort((a, b) => (a.schedule.dueAt! < b.schedule.dueAt! ? -1 : a.schedule.dueAt! > b.schedule.dueAt! ? 1 : a.card < b.card ? -1 : 1));
+  learning.sort((a, b) => msOf(a.schedule.dueAt!) - msOf(b.schedule.dueAt!) || (a.card < b.card ? -1 : 1));
   due.sort(dueOrder);
   fresh.sort((a, b) => (a.schedule.start < b.schedule.start ? -1 : a.schedule.start > b.schedule.start ? 1 : a.card < b.card ? -1 : 1));
   const { pool, cap } = dayLimits(s);
@@ -434,7 +652,7 @@ export function languageToday(st: LanguageState, known: readonly KnownConcept[],
     // For "Tomorrow: 10 new" once today is done. Words offered today but not learned are among these, so none is counted twice.
     perLanguage[l.code].newTomorrow = Math.min(Math.max(0, s.newPerDay), open.length) + [...held.values()].filter((x) => x === l.code).length;
   }
-  later.sort((a, b) => (a.at < b.at ? -1 : 1));
+  later.sort((a, b) => msOf(a.at) - msOf(b.at));
   return { queue, due: queue, counts, later, waiting, over, perLanguage, next };
 }
 
@@ -469,7 +687,7 @@ function dueAnswered(st: LanguageState, today: string, pool: (code: string) => '
 }
 
 /** Due cards in the order they are given: longest due first, then fewest reviews (newer cards need the early repetitions), then by id. */
-const dueOrder = (a: { card: string; schedule: CardSchedule }, b: { card: string; schedule: CardSchedule }): number =>
+export const dueOrder = (a: { card: string; schedule: CardSchedule }, b: { card: string; schedule: CardSchedule }): number =>
   (a.schedule.due < b.schedule.due ? -1 : a.schedule.due > b.schedule.due ? 1 : 0) || a.schedule.reviews - b.schedule.reviews || (a.card < b.card ? -1 : 1);
 
 /**

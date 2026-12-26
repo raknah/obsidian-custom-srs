@@ -1,11 +1,13 @@
 /**
  * Moves and renames done outside Obsidian: a tracked canvas whose path vanished is matched
- * to a new path by fingerprint. Only an exact, unique content match is followed automatically.
+ * to a new path by fingerprint. Only an exact, unique content match is followed automatically: with what
+ * you signed, or with any later version seen since.
  * Anything else is a candidate for the Inbox, never a silent merge or drop. Pure.
  */
 import { nodeSig, type Fingerprint } from './fingerprint.ts';
 
-export interface Lost { cid: string; fp: Fingerprint }
+/** `fp`: what you signed, null for a canvas never signed off. `hashes`: content hashes of later versions seen. */
+export interface Lost { cid: string; fp: Fingerprint | null; hashes?: readonly string[] }
 export interface Found { path: string; fp: Fingerprint }
 export interface MoveResult {
   /** cid -> new path: exact content, one candidate each way. */
@@ -25,20 +27,30 @@ export function overlap(a: Fingerprint, b: Fingerprint): number {
   return common / Math.max(a.nodes.length, b.nodes.length, 1);
 }
 
+/**
+ * Match canvases whose file is gone with files that have no history. `nearThreshold`: how alike two canvases must be
+ * to be offered as a question (DEFAULT 0.8); only equal content is ever followed without asking.
+ */
 export function findMoved(lost: Lost[], found: Found[], nearThreshold = 0.8): MoveResult {
   const res: MoveResult = { moved: [], ambiguous: [], missing: [] };
   const byHash = new Map<string, Found[]>();
-  for (const f of found) { const a = byHash.get(f.fp.content_hash); if (a) a.push(f); else byHash.set(f.fp.content_hash, [f]); }
-  const lostByHash = new Map<string, number>();
-  for (const l of lost) lostByHash.set(l.fp.content_hash, (lostByHash.get(l.fp.content_hash) ?? 0) + 1);
+  // An empty canvas is like any other empty canvas: never a match.
+  for (const f of found) if (f.fp.nodes.length) { const a = byHash.get(f.fp.content_hash); if (a) a.push(f); else byHash.set(f.fp.content_hash, [f]); }
+  const exactOf = new Map(lost.map((l) => {
+    const hashes = new Set([...(l.fp ? [l.fp.content_hash] : []), ...(l.hashes ?? [])]);
+    return [l.cid, [...hashes].flatMap((h) => byHash.get(h) ?? [])];
+  }));
+  const claims = new Map<string, number>();
+  for (const xs of exactOf.values()) for (const f of xs) claims.set(f.path, (claims.get(f.path) ?? 0) + 1);
   for (const l of lost) {
-    const exact = byHash.get(l.fp.content_hash) ?? [];
-    if (exact.length === 1 && lostByHash.get(l.fp.content_hash) === 1) { res.moved.push({ cid: l.cid, path: exact[0].path }); continue; }
-    if (exact.length > 1 || (exact.length === 1 && lostByHash.get(l.fp.content_hash)! > 1)) {
+    const exact = exactOf.get(l.cid)!;
+    if (exact.length === 1 && claims.get(exact[0].path) === 1) { res.moved.push({ cid: l.cid, path: exact[0].path }); continue; }
+    if (exact.length) {
       res.ambiguous.push({ cid: l.cid, candidates: exact.map((f) => ({ path: f.path, overlap: 1, exact: true })) });
       continue;
     }
-    const near = found.map((f) => ({ path: f.path, overlap: overlap(l.fp, f.fp), exact: false })).filter((c) => c.overlap >= nearThreshold)
+    const fp = l.fp;
+    const near = !fp ? [] : found.map((f) => ({ path: f.path, overlap: overlap(fp, f.fp), exact: false })).filter((c) => c.overlap >= nearThreshold)
       .sort((a, b) => b.overlap - a.overlap);
     if (near.length) res.ambiguous.push({ cid: l.cid, candidates: near });
     else res.missing.push(l.cid);

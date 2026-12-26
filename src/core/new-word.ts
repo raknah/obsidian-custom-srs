@@ -11,7 +11,7 @@
  * Any of them may fail: the rest still answers, and `notes` says what is missing. No sound is fetched.
  * Pure apart from the `Http` passed in.
  */
-import { LINGUA_LIBRE, USER_AGENT, ipaFromHtml, genderFromHtml, lookupWord, wiktionaryPage } from './media.ts';
+import { LINGUA_LIBRE, USER_AGENT, ipaFromHtml, genderFromHtml, lookupWord, pluralOnly, wiktionaryPage } from './media.ts';
 import { chat, quick, translate, type Http, type LlmConfig, type TranslateConfig } from './sentences.ts';
 import type { Language } from './vocab.ts';
 
@@ -34,7 +34,7 @@ export function plainEnglish(base: string): string {
 
 // ---- dictionary ------------------------------------------------------------------------------------
 
-export interface DictionaryEntry { kinds: Kind[]; meanings: string[]; /** Dictionary forms this word is a form of (μήλα -> μήλο). */ lemmas: string[]; /** Its first meaning is only "a form of". */ isForm: boolean }
+export interface DictionaryEntry { kinds: Kind[]; meanings: string[]; /** Dictionary forms this word is a form of (μήλα -> μήλο). */ lemmas: string[]; /** Its first meaning is only "a form of". */ isForm: boolean; /** Partnerin -> Partner: a word of its own, with its own article, that the dictionary explains by the other. */ femaleOf: string | null }
 
 const kindOf = (pos: string): Kind => {
   const p = pos.toLowerCase();
@@ -52,7 +52,7 @@ export async function dictionaryEntry(http: Http, word: string, code: string): P
   if (r.status >= 400) return null;
   const list = (r.json as Record<string, { partOfSpeech?: string; definitions?: { definition?: string }[] }[]> | null)?.[code];
   if (!Array.isArray(list) || !list.length) return null;
-  const e: DictionaryEntry = { kinds: [], meanings: [], lemmas: [], isForm: false };
+  const e: DictionaryEntry = { kinds: [], meanings: [], lemmas: [], isForm: false, femaleOf: null };
   let first = true;
   for (const p of list) {
     const k = kindOf(p.partOfSpeech ?? '');
@@ -62,6 +62,7 @@ export async function dictionaryEntry(http: Http, word: string, code: string): P
       const of = /form-of-definition-link[\s\S]*?<a[^>]*title="([^"]+)"/.exec(html)?.[1];
       const t = text(html).split('\n')[0].trim();
       if (!t) continue;
+      if (of && /^(female|feminine) equivalent of/i.test(t)) { e.femaleOf ??= unescape(of); first = false; continue; }
       if (first) { e.isForm = !!of; first = false; }
       if (of) { const l = unescape(of); if (!e.lemmas.includes(l)) e.lemmas.push(l); } else if (!e.meanings.includes(t)) e.meanings.push(t);
     }
@@ -89,20 +90,25 @@ export function translationsFromHtml(html: string, lang: Pick<Language, 'code' |
 
 // ---- examples --------------------------------------------------------------------------------------
 
-export interface Example { text: string; credit: string }
+export interface Example { text: string; credit: string; /** Its English, written by a person too; absent when Tatoeba has none. */ english?: string }
 
-/** Short sentences containing the word, written by Tatoeba's volunteers. */
+/** Short sentences containing the word, written by Tatoeba's volunteers: those someone has put into English first. */
 export async function findExamples(http: Http, word: string, lang: Pick<Language, 'code' | 'iso3'>, n = 4): Promise<Example[]> {
   const iso3 = lang.iso3 ?? LINGUA_LIBRE[lang.code]?.iso3;
   if (!iso3) return [];
-  const q = new URLSearchParams({ from: iso3, query: `="${nfc(word)}"`, sort: 'relevance' });
-  const r = await http({ url: `https://tatoeba.org/en/api_v0/search?${q}`, method: 'GET', headers: { 'User-Agent': USER_AGENT } });
-  if (r.status >= 400) return [];
-  const res = (r.json as { results?: { id: number; text: string; license?: string; user?: { username?: string } | null }[] } | null)?.results ?? [];
+  type Found = { id: number; text: string; license?: string; user?: { username?: string } | null; translations?: { lang?: string; text?: string }[][] };
+  const ask = async (more: Record<string, string>): Promise<Found[]> => {
+    const q = new URLSearchParams({ from: iso3, query: `="${nfc(word)}"`, sort: 'relevance', ...more });
+    const r = await http({ url: `https://tatoeba.org/en/api_v0/search?${q}`, method: 'GET', headers: { 'User-Agent': USER_AGENT } });
+    return r.status >= 400 ? [] : (r.json as { results?: Found[] } | null)?.results ?? [];
+  };
+  let res = await ask({ to: 'eng' });
+  if (!res.length) res = await ask({});
+  const english = (x: Found) => (Array.isArray(x.translations) ? x.translations.flat() : []).find((t) => t?.lang === 'eng' && t.text)?.text?.trim();
   const count = (x: string) => x.trim().split(/\s+/).length;
   // Three words or more say something about the word; shorter ones (or a script without spaces) come after.
   return res.filter((x) => x.text && [...x.text].length <= 70).sort((a, b) => Number(count(b.text) >= 3) - Number(count(a.text) >= 3)).slice(0, n)
-    .map((x) => ({ text: x.text.trim(), credit: `"${x.text.trim()}": ${x.user?.username ?? 'unknown'}, ${x.license ?? 'see page'}, https://tatoeba.org/sentences/show/${x.id}` }));
+    .map((x) => ({ text: x.text.trim(), ...(english(x) ? { english: english(x) } : {}), credit: `"${x.text.trim()}": ${x.user?.username ?? 'unknown'}, ${x.license ?? 'see page'}, https://tatoeba.org/sentences/show/${x.id}` }));
 }
 
 // ---- naming (the local model) ------------------------------------------------------------------------
@@ -149,11 +155,15 @@ export interface HeadwordProposal {
   examples: Example[];
 }
 
-export interface WordProposal { english: string; kind: Kind; meanings: string[]; pictures: string[]; words: HeadwordProposal[]; /** Set when the typed word was a form and its dictionary form was used. */ lemma: string | null; notes: string[] }
+/** `inDictionary`: Wiktionary has the word you typed. False is often a slip of the finger. */
+export interface WordProposal { inDictionary: boolean; english: string; kind: Kind; meanings: string[]; pictures: string[]; words: HeadwordProposal[]; /** Set when the typed word was a form and its dictionary form was used. */ lemma: string | null; notes: string[] }
 
-export interface LookUpConfig { languages: readonly Language[]; base: { code: string; name: string }; naming: LlmConfig; translate: TranslateConfig }
+export interface LookUpConfig { languages: readonly Language[]; base: { code: string; name: string }; /** null: the dictionary names the word, and the model is asked separately (nameWord) so nothing waits for it. */ naming: LlmConfig | null; translate: TranslateConfig }
 
 const attempt = async <T>(p: Promise<T>, otherwise: T, failed?: (e: Error) => void): Promise<T> => { try { return await p; } catch (e) { failed?.(e as Error); return otherwise; } };
+/** The article a dictionary's gender gives. Never the local model's: it is often wrong ("das Leuchtturm"). */
+const ARTICLE: Record<string, Record<string, string>> = { el: { masculine: 'ο', feminine: 'η', neuter: 'το' }, de: { masculine: 'der', feminine: 'die', neuter: 'das' } };
+export const articleFor = (code: string, gender: string): string => ARTICLE[code]?.[gender] ?? '';
 const hasWord = (phrase: string, w: string) => nfc(phrase).toLowerCase().split(/\s+/).includes(nfc(w).toLowerCase());
 
 /**
@@ -161,25 +171,40 @@ const hasWord = (phrase: string, w: string) => nfc(phrase).toLowerCase().split(/
  * Nouns are asked for with "the", so the article comes back. Other words are asked of Wiktionary first, because
  * a translator inflects them ("to run" comes back as "να τρέξω", "red" as "κόκκινο") and a dictionary does not.
  */
-export async function lookUp(http: Http, cfg: LookUpConfig, typed: string, from: { code: string; name: string; deepl?: string }): Promise<WordProposal> {
+export async function lookUp(web: Http, cfg: LookUpConfig, typed: string, from: { code: string; name: string; deepl?: string }): Promise<WordProposal> {
+  // Each address is asked once, so what is started early below is not asked again when it is needed.
+  const asked = new Map<string, ReturnType<Http>>();
+  const http: Http = (r) => {
+    if (r.method !== 'GET') return web(r);
+    let a = asked.get(r.url);
+    if (!a) { a = web(r); asked.set(r.url, a); }
+    return a;
+  };
   const notes: string[] = [];
   const isBase = from.code === cfg.base.code;
   const eng = cfg.base.code === 'en';
   let word = nfc(typed.trim().replace(/\s+/g, ' '));
   let lemma: string | null = null;
   const plain = isBase ? plainEnglish(word) : lookupWord(word);
+  // Examples are the slowest answer, so they are asked for while the dictionary is read.
+  const mine = cfg.languages.find((l) => l.code === from.code);
+  if (!isBase && mine && plain) { void findExamples(http, plain, mine).catch(() => []); void wiktionaryPage(http, plain).catch(() => null); }
   let entry = eng ? await attempt(dictionaryEntry(http, isBase ? plain.replace(/^to /i, '') : plain, from.code), null, (e) => notes.push(`Wiktionary: ${e.message}`)) : null;
   if (!isBase && entry?.isForm && entry.lemmas.length) {
     const next = await attempt(dictionaryEntry(http, entry.lemmas[0], from.code), null);
     if (next) { lemma = entry.lemmas[0]; word = lemma; entry = next; }
+  } else if (!isBase && entry?.femaleOf && !entry.meanings.length) {
+    const other = await attempt(dictionaryEntry(http, entry.femaleOf, from.code), null);
+    if (other) entry = { ...entry, meanings: other.meanings.map((m) => `female ${plainEnglish(m)}`) };
   }
 
-  let naming = await attempt<Naming | null>(nameWord(http, cfg.naming, word, from.name, entry?.meanings ?? []), null, (e) => notes.push(`Local model: ${e.message}`));
+  let naming = cfg.naming && await attempt<Naming | null>(nameWord(http, cfg.naming, word, from.name, entry?.meanings ?? []), null, (e) => notes.push(`Local model: ${e.message}`));
   if (isBase) naming = { english: word, kind: naming?.kind ?? entry?.kinds[0] ?? 'other', pictures: naming?.pictures ?? [] };
   if (!naming) {
     const gloss = entry?.meanings[0] ? plainEnglish(entry.meanings[0]) : '';
     const english = gloss || (await attempt(translate(http, cfg.translate, word, from, cfg.base), { text: '', service: 'local' as const }, (e) => notes.push(`Translation: ${e.message}`))).text.replace(/[.!]$/, '').replace(/^the /i, '').toLowerCase();
-    naming = { english, kind: entry?.kinds[0] ?? 'other', pictures: [] };
+    const kind = entry?.kinds[0] ?? 'other';
+    naming = { english: kind === 'verb' && english && !/^to /i.test(english) ? `to ${english}` : english, kind, pictures: [] };
   }
   const en = plainEnglish(naming.english);
   const kind = naming.kind;
@@ -187,49 +212,67 @@ export async function lookUp(http: Http, cfg: LookUpConfig, typed: string, from:
   const own = en.replace(/^to /, '');
   const pictures = own && (kind === 'noun' || !naming.pictures.length) ? [...new Set([own, ...naming.pictures])] : naming.pictures;
 
-  const bareEn = en.replace(/^to /i, '');
-  let page = eng && en ? await attempt(wiktionaryPage(http, bareEn), null) : null;
-  // Common words keep their translations on a page of their own ("run/translations").
-  if (page?.includes('/translations#')) page = await attempt(wiktionaryPage(http, `${bareEn}/translations`), page) ?? page;
+  const page = eng && en ? await translationsPage(http, en) : null;
   // μήλα is also a word of its own ("dodgeball"), but if "apple" is μήλο, you meant μήλο.
   if (!isBase && !lemma && page && entry?.lemmas.length) {
     const listed = translationsFromHtml(page, from, kind);
     const l = !listed.some((x) => same(x, plain)) && entry.lemmas.find((x) => listed.some((y) => same(x, y)));
     if (l) { lemma = l; word = l; entry = await attempt(dictionaryEntry(http, l, from.code), entry) ?? entry; }
   }
-  const words = await Promise.all(cfg.languages.filter((l) => l.code).map(async (l): Promise<HeadwordProposal> => {
-    const listed = page ? translationsFromHtml(page, l, kind) : [];
-    const mine = !isBase && l.code === from.code;
-    const p: HeadwordProposal = { code: l.code, word: mine ? word : '', source: mine ? 'typed' : '', confirmed: false, options: [], ipa: '', gender: '', examples: [] };
-    const ask = async (q: string) => {
-      const t = await attempt(translate(http, cfg.translate, q, cfg.base, l), null, (e) => notes.push(`${l.name}: ${e.message}`));
-      if (t?.note && !notes.includes(`Translation: ${t.note}`)) notes.push(`Translation: ${t.note}`);
-      return t && t.text.trim() ? { word: t.text.replace(/[.!]$/, '').trim(), source: t.service } : null;
-    };
-    if (en && kind === 'noun') {
+  const words = await Promise.all(cfg.languages.filter((l) => l.code).map((l) => proposeWord(http, cfg, { english: naming.english, kind, page, typed: !isBase && l.code === from.code ? word : null }, l, notes)));
+  return { inDictionary: !!entry, english: naming.english, kind, meanings: entry?.meanings.slice(0, 5) ?? [], pictures, words, lemma, notes: [...new Set(notes)] };
+}
+
+/** English Wiktionary's page with the translation tables of a word. */
+export async function translationsPage(http: Http, english: string): Promise<string | null> {
+  const bare = plainEnglish(english).replace(/^to /i, '');
+  const page = await attempt(wiktionaryPage(http, bare), null);
+  // Common words keep their translations on a page of their own ("run/translations").
+  return page?.includes('/translations#') ? await attempt(wiktionaryPage(http, `${bare}/translations`), page) ?? page : page;
+}
+
+/**
+ * One thing in one language: the word, how it sounds, its gender and examples. `typed` is the word itself when it was
+ * typed in this language. Whatever fails is told in `notes`.
+ */
+export async function proposeWord(http: Http, cfg: Pick<LookUpConfig, 'base' | 'translate'>, w: { english: string; kind: Kind; page: string | null; typed: string | null }, l: Language, notes: string[] = []): Promise<HeadwordProposal> {
+  const { kind, page } = w, eng = cfg.base.code === 'en', en = plainEnglish(w.english);
+  const listed = page ? translationsFromHtml(page, l, kind) : [];
+  const mine = w.typed !== null;
+  const p: HeadwordProposal = { code: l.code, word: w.typed ?? '', source: mine ? 'typed' : '', confirmed: false, options: [], ipa: '', gender: '', examples: [] };
+  const ask = async (q: string) => {
+    const t = await attempt(translate(http, cfg.translate, q, cfg.base, l), null, (e) => notes.push(`${l.name}: ${e.message}`));
+    if (t?.note && !notes.includes(`Translation: ${t.note}`)) notes.push(`Translation: ${t.note}`);
+    return t && t.text.trim() ? { word: t.text.replace(/[.!]$/, '').trim(), source: t.service } : null;
+  };
+  if (en && kind === 'noun' && !mine) {
+    const t = await ask(eng ? `the ${en}` : en);
+    // The local model invents endings ("die Apfels"): the dictionary's word is safer, without its article.
+    // It also gets articles wrong, and a wrong gender learnt is hard to unlearn: its
+    // article is never kept when a dictionary has the word. DeepL's is.
+    if (t?.source === 'local') {
+      const inDict = listed.find((x) => same(x, lookupWord(t.word)) || same(x, t.word));
+      if (inDict || !listed.length) { p.word = inDict ?? t.word; p.source = 'local'; }
+    } else if (t) { p.word = t.word; p.source = t.source; }
+    if (!p.word && listed.length) { p.word = listed[0]; p.source = 'wiktionary'; }
+  } else if (en && !mine) {
+    if (listed.length) { p.word = listed[0]; p.source = 'wiktionary'; } else { const t = await ask(en); if (t) { p.word = t.word; p.source = t.source; } }
+  }
+  const bare = lookupWord(p.word);
+  p.confirmed = p.source !== 'wiktionary' && listed.some((x) => same(x, bare) || same(x, p.word));
+  p.options = listed.filter((x) => !same(x, bare) && !same(x, p.word)).slice(0, 5);
+  if (bare) {
+    const [html, ex] = await Promise.all([attempt(wiktionaryPage(http, bare), null), attempt(findExamples(http, bare, l), [])]);
+    p.ipa = html ? ipaFromHtml(html, l.name) ?? '' : '';
+    p.gender = html && kind === 'noun' ? genderFromHtml(html, l.name) : '';
+    p.examples = ex;
+    // One word and one gender: the article is certain. Words used only in the plural have another one.
+    if (html && kind === 'noun' && !/[\s'’]/.test(p.word) && !pluralOnly(html, l.name)) { const a = articleFor(l.code, p.gender); if (a) p.word = `${a} ${p.word}`; }
+    // For the word you typed, a translation is only good for its article, and only DeepL's.
+    if (mine && en && kind === 'noun' && p.word === w.typed && !/\s/.test(w.typed) && cfg.translate.deeplKey.trim()) {
       const t = await ask(eng ? `the ${en}` : en);
-      // For the word you typed, a translation is only good for its article.
-      // The local model invents endings ("die Apfels"): the dictionary's word is safer, without its article.
-      // It also gets articles wrong, and a wrong gender learnt is hard to unlearn: its
-      // article is never kept when a dictionary has the word. DeepL's is.
-      if (t?.source === 'local') {
-        const inDict = listed.find((x) => same(x, lookupWord(t.word)) || same(x, t.word));
-        if (!mine && (inDict || !listed.length)) { p.word = inDict ?? t.word; p.source = 'local'; }
-      } else if (t && (!mine || (hasWord(t.word, word) && !/\s/.test(word)))) { p.word = t.word; if (!mine) p.source = t.source; }
-      if (!p.word && listed.length) { p.word = listed[0]; p.source = 'wiktionary'; }
-    } else if (en && !mine) {
-      if (listed.length) { p.word = listed[0]; p.source = 'wiktionary'; } else { const t = await ask(en); if (t) { p.word = t.word; p.source = t.source; } }
+      if (t?.source === 'deepl' && hasWord(t.word, w.typed)) p.word = t.word;
     }
-    const bare = lookupWord(p.word);
-    p.confirmed = p.source !== 'wiktionary' && listed.some((x) => same(x, bare) || same(x, p.word));
-    p.options = listed.filter((x) => !same(x, bare) && !same(x, p.word)).slice(0, 5);
-    if (bare) {
-      const [html, ex] = await Promise.all([attempt(wiktionaryPage(http, bare), null), attempt(findExamples(http, bare, l), [])]);
-      p.ipa = html ? ipaFromHtml(html, l.name) ?? '' : '';
-      p.gender = html && kind === 'noun' ? genderFromHtml(html, l.name) : '';
-      p.examples = ex;
-    }
-    return p;
-  }));
-  return { english: naming.english, kind, meanings: entry?.meanings.slice(0, 5) ?? [], pictures, words, lemma, notes: [...new Set(notes)] };
+  }
+  return p;
 }

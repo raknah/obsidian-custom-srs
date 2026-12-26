@@ -24,6 +24,7 @@ export function unreadIn(g: GroupView, include: (path: string) => boolean): stri
   return [...new Set(g.members.filter((m) => m.cid && m.path && include(m.path) && isUnread(m.state)).map((m) => m.cid!))];
 }
 
+/** One summary per subject. `include`: does this canvas count on the page; `inLearn`: is it a card in Learn. */
 export function summarise(views: readonly SubjectView[], include: (path: string) => boolean, inLearn: (path: string) => boolean): SubjectSummary[] {
   return views.map((v) => {
     const seen = new Map<string, { cid: string | null; state: string }>();
