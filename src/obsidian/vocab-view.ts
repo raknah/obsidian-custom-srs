@@ -80,7 +80,7 @@ export class VocabView extends ItemView {
     });
     this.course = new SentenceSession({
       get lc() { return lc(); }, redraw: () => this.draw(), refresh: () => this.plugin.refreshPanel(), close: () => this.leaf.detach(),
-      play: (file) => this.play([file], '', true)(), stop: () => this.voice.stop(), voice: (el, again) => this.voice.draw(el, again),
+      play: (file) => this.play([file], '', true)(), stop: () => this.voice.stop(), voice: (el, again, key) => this.voice.draw(el, again, key),
       keepGoing: async (code) => { await this.plugin.keepGoing({ words: true, lang: code }); this.start('sentences', code); },
     });
   }
@@ -510,13 +510,15 @@ export class VocabView extends ItemView {
   private drawCourseCard(el: HTMLElement, q: QueueCard, lang: Language, left: number): void {
     const x = this.lc.courseText(q.card) ?? { text: q.sentence!.text, english: q.sentence!.english ?? '' };
     const card = this.card(el, `${this.endonym(lang)}, a sentence`, `${left} left`, lang);
+    card.addClass('is-sentence');
     this.sessionStrip(card);
     this.cardTools(card, q);
     this.lastAudio = this.revealed && x.audio ? this.play([x.audio], '', true) : null; // R must not give the answer away
     drawAsk(card.createDiv({ cls: 'csrs-vbody csrs-session' }), { ...x, ...this.lc.underWords(x), lang, base: this.lc.settings.base.code, rules: this.lc.courseOf(q.lang)?.rules ?? PLAIN, typed: this.said, shown: this.revealed, onType: (t) => { this.said = t; } });
-    if (x.audio) this.voice.draw(card, this.lastAudio);
+    const foot = !this.revealed || x.audio ? card.createDiv({ cls: 'csrs-vfoot' }) : null;
+    if (foot && x.audio) this.voice.draw(foot, this.lastAudio, 'R');
     if (!this.revealed) {
-      keyButton(card.createDiv({ cls: 'csrs-vfoot is-center' }), 'mod-cta csrs-primary', 'Show', '↵', () => this.reveal());
+      keyButton(foot!, 'mod-cta csrs-primary', 'Show', '↵', () => this.reveal());
       if (this.history.length) this.hint(card, [['⌘Z', 'undo']]);
       return;
     }

@@ -13,7 +13,7 @@ import { compareHeard } from '../core/heard.ts';
 import { courseCard, type SoundRules } from '../core/course.ts';
 import { arrange, putBack, RETURN_FIRST, returnAfter, stepsLeft, type Step } from '../core/sentence-steps.ts';
 import type { Language } from '../core/vocab.ts';
-import { keyButton, letterOf, strip } from './parts.ts';
+import { icon, keyButton, letterOf } from './parts.ts';
 
 export interface SentenceHost {
   lc: LanguageCards;
@@ -23,7 +23,7 @@ export interface SentenceHost {
   play(file: string): void;
   stop(): void;
   /** How often and how fast it is said; `again` says it, null where it may not be heard yet. */
-  voice(el: HTMLElement, again: (() => void) | null): void;
+  voice(el: HTMLElement, again: (() => void) | null, key: string): void;
   close(): void;
   /** The daily minutes start again from now, and so does the session. */
   keepGoing(code: string): Promise<void>;
@@ -47,7 +47,12 @@ function sentence(el: HTMLElement, x: Shown, unfinished: boolean): void {
     }
     to.appendText(x.text.slice(at, end));
   };
-  if (!x.gloss && !x.ipa) { write(el, 0, x.text.length); return; }
+  // As large as its length allows: three sizes, each also held by the size of the pane.
+  const long = [...x.text].length, words = !!(x.gloss || x.ipa);
+  el.toggleClass('is-middle', long > 16 && long <= 32);
+  el.toggleClass('is-long', long > 32);
+  el.toggleClass('has-words', words);
+  if (!words) { write(el, 0, x.text.length); return; }
   [...x.text.matchAll(/\S+/g)].forEach((m, i) => {
     if (i) el.appendText(' ');
     const word = el.createSpan({ cls: 'csrs-word' });
@@ -57,11 +62,13 @@ function sentence(el: HTMLElement, x: Shown, unfinished: boolean): void {
   });
 }
 
-/** Where you write, or a dictation writes for you. */
+/** The line you write on, or a dictation writes on for you. It grows with what is written. */
 function box(el: HTMLElement, x: { lang: Language; typed: string; onType(t: string): void }, hint: string): void {
-  const ta = el.createEl('textarea', { cls: 'csrs-textarea is-serif csrs-said', attr: { rows: '2', lang: x.lang.code, dir: x.lang.dir, placeholder: hint, 'aria-label': hint, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', autocomplete: 'off' } });
+  const ta = el.createEl('textarea', { cls: 'csrs-line', attr: { rows: '1', lang: x.lang.code, dir: x.lang.dir, placeholder: hint, 'aria-label': hint, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', autocomplete: 'off' } });
   ta.value = x.typed;
-  ta.oninput = () => x.onType(ta.value);
+  // CSS lets it grow; an older iPhone does not know that rule.
+  const grow = () => { if (!Platform.isMobile) return; ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight + 1}px`; };
+  ta.oninput = () => { x.onType(ta.value); grow(); };
   window.setTimeout(() => { if (ta.isConnected) ta.focus({ preventScroll: true }); }, 0);
 }
 
@@ -69,13 +76,13 @@ export interface Asked extends Shown { english: string; shown: boolean; onType(t
 /** A returning sentence, here and in Learn: its English and a box, or the answer with what you said under it. */
 export function drawAsk(el: HTMLElement, x: Asked): void {
   if (!x.shown) {
-    el.createDiv({ cls: 'csrs-gap', text: x.english, attr: { lang: x.base, dir: 'auto' } });
-    box(el, x, 'Say it, or write it');
+    el.createDiv({ cls: 'csrs-say-en is-question', text: x.english, attr: { lang: x.base, dir: 'auto' } });
+    box(el, x, `Say it in ${x.lang.name}`);
     return;
   }
-  el.createDiv({ cls: 'csrs-gap-en', text: x.english, attr: { lang: x.base, dir: 'auto' } });
-  sentence(el.createDiv({ cls: 'csrs-gap', attr: { lang: x.lang.code, dir: x.lang.dir } }), x, false);
-  if (x.typed.trim()) el.createDiv({ cls: 'csrs-said-line', text: x.typed.trim(), attr: { lang: x.lang.code, dir: x.lang.dir } });
+  el.createDiv({ cls: 'csrs-say-en', text: x.english, attr: { lang: x.base, dir: 'auto' } });
+  sentence(el.createDiv({ cls: 'csrs-say', attr: { lang: x.lang.code, dir: x.lang.dir } }), x, false);
+  if (x.typed.trim()) el.createDiv({ cls: 'csrs-line-said', text: x.typed.trim(), attr: { lang: x.lang.code, dir: x.lang.dir } });
 }
 
 interface Past { queue: Step[]; i: number; events: string[]; kind: 'met' | 'asked' | 'later'; card: string }
@@ -144,35 +151,43 @@ export class SentenceSession {
   draw(card: HTMLElement): void {
     const { lc } = this.h, lang = this.lang, x = this.now();
     if (!lang || (this.busy && !this.queue.length)) return;
+    card.addClass('is-sentence');
+    this.undoButton(card);
     if (!x) { this.drawEnd(card, lang); return; }
-    const c = { new: 0, learning: 0, due: 0 };
-    for (const s of this.queue.slice(this.i)) c[s.kind === 'meet' ? 'new' : s.schedule.state === 'review' ? 'due' : 'learning']++;
-    strip(card, c, this.past.length);
     const body = card.createDiv({ cls: 'csrs-vbody csrs-session' });
     const rules = lc.courseOf(lang.code)?.rules ?? PLAIN, base = lc.settings.base.code;
     const meet = this.queue[this.i].kind === 'meet', under = lc.underWords(x);
     if (meet) {
-      body.createDiv({ cls: 'csrs-gap-en', text: x.english, attr: { lang: base, dir: 'auto' } });
-      const p = body.createDiv({ cls: 'csrs-gap', attr: { lang: lang.code, dir: lang.dir } });
+      body.createDiv({ cls: 'csrs-say-en', text: x.english, attr: { lang: base, dir: 'auto' } });
+      const p = body.createDiv({ cls: 'csrs-say', attr: { lang: lang.code, dir: lang.dir } });
       const show = () => sentence(p, { text: x.text, ...under, lang, base, rules, typed: this.typed }, true);
       show();
       // Only the marks are drawn again: the box keeps its text, its place and what a dictation is writing into it.
       box(body, { lang, typed: this.typed, onType: (t) => { this.typed = t; show(); } }, 'Repeat it');
     } else drawAsk(body, { ...x, ...under, lang, base, rules, typed: this.typed, shown: this.shown, onType: (t) => { this.typed = t; } });
 
-    if (x.audio) this.h.voice(card, x.open ? () => this.hear() : null);
-    const foot = card.createDiv({ cls: 'csrs-vfoot csrs-session-foot' });
-    if (this.past.length) keyButton(foot, 'csrs-quiet', 'Undo', '⌘Z', () => void this.undo());
-    if (x.open && x.audio) keyButton(foot, 'csrs-quiet', 'Hear it', '⌘↵', () => { this.hear(); (card.querySelector('textarea') ?? card.closest<HTMLElement>('.csrs-vocab'))?.focus(); });
-    if (x.open) keyButton(foot, 'csrs-quiet', 'Again later', '⇧↵', () => void this.act(true));
+    // One row: the voice on the left; on the right what goes on, always in the same place.
+    const foot = card.createDiv({ cls: 'csrs-vfoot' });
+    if (x.audio) this.h.voice(foot, x.open ? () => this.hear() : null, '⌘↵');
+    if (x.open) keyButton(foot, 'csrs-quiet csrs-later', 'Again later', '⇧↵', () => void this.act(true));
     keyButton(foot, 'mod-cta csrs-primary', x.open ? 'Next' : 'Show', '↵', () => void this.act(false));
+  }
+
+  /** In the card's top line, once there is something to take back. Cmd+Z does the same. */
+  private undoButton(card: HTMLElement): void {
+    const top = card.querySelector<HTMLElement>('.csrs-vtop');
+    if (!top || !this.past.length) return;
+    const b = top.createSpan({ cls: 'csrs-vtools' }).createEl('button', { cls: 'csrs-vundo clickable-icon', attr: { 'aria-label': `Undo${Platform.isMobile ? '' : ' (⌘Z)'}` } });
+    icon(b, 'undo-2');
+    b.onmousedown = (e) => e.preventDefault(); // the line keeps the cursor
+    b.onclick = () => void this.undo();
   }
 
   private drawEnd(card: HTMLElement, lang: Language): void {
     const { lc } = this.h, course = lc.courseOf(lang.code);
     const body = card.createDiv({ cls: 'csrs-vbody' }).createDiv({ cls: 'csrs-finish' });
     const line = (t: string) => body.createEl('p', { cls: 'csrs-sub', text: t });
-    body.createDiv({ cls: 'csrs-head is-small', text: this.past.length ? 'Sentences done' : 'No sentences now' });
+    body.createDiv({ cls: 'csrs-head', text: this.past.length ? 'Sentences done' : 'No sentences now' });
     if (this.past.length) {
       const met = new Set(this.past.filter((p) => p.kind === 'met').map((p) => p.card)), back = new Set(this.past.filter((p) => p.kind === 'asked' && !met.has(p.card)).map((p) => p.card));
       line([met.size ? `${met.size} new` : '', back.size ? `${back.size} returning` : ''].filter(Boolean).join(', '));
@@ -184,9 +199,8 @@ export class SentenceSession {
     else line('New ones come tomorrow.');
     const held = lc.courseHeld(lang.code);
     if (held) line(`${held.toLocaleString('en')} more ${held === 1 ? 'waits' : 'wait'} behind your daily minutes.`);
-    const foot = card.createDiv({ cls: 'csrs-vfoot is-center' });
+    const foot = card.createDiv({ cls: 'csrs-vfoot' });
     if (held) foot.createEl('button', { text: 'Keep going', attr: { title: 'Your daily minutes start again from now' } }).onclick = () => void this.h.keepGoing(lang.code);
-    if (this.past.length) keyButton(foot, 'csrs-quiet', 'Undo', '⌘Z', () => void this.undo());
     keyButton(foot, 'mod-cta csrs-primary', 'Close', Platform.isMobile ? '' : 'Esc', () => this.h.close());
   }
 

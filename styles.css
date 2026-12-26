@@ -613,32 +613,59 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 
 .csrs-ratings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 /* The end of the words: what was done, what is still to come, and one way on. */
-/* A sentence session. What you said otherwise is dotted in the text's own colour: a place to look, not a verdict. */
-.csrs-differs { text-decoration: underline dotted; text-decoration-thickness: 2px; text-underline-offset: 0.28em; }
-.csrs-session { gap: 18px; }
+/* A sentence of a course: the sentence is the card, one row below it does everything else. */
+.csrs-vcard.is-sentence { height: min(560px, 100%); }
+.is-sentence .csrs-vtop { min-height: 28px; }
+.is-sentence .csrs-vtop > :nth-child(2) { margin-left: auto; }
+.is-sentence .csrs-vtop .csrs-vtools { overflow: visible; }
+.csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-rate) { --icon-size: 17px; min-height: 0; width: 32px; height: 32px; margin: -4px -8px -4px -4px; padding: 0; background: transparent; color: var(--text-muted); }
+.csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-rate):hover { background: var(--csrs-fill2); color: var(--text-normal); }
+.is-sentence .csrs-session { gap: 0; }
+/* The English is the way in. Alone it is the question; over the answer it steps back, in the same place. */
+.csrs-say-en { font-size: 17px; line-height: 1.4; color: var(--text-muted); max-width: 40ch; text-wrap: balance; }
+.csrs-say-en.is-question { font-size: clamp(26px, min(6.4cqw, 7cqh), 38px); line-height: 1.22; letter-spacing: -0.015em; color: var(--text-normal); max-width: 22ch; }
+.csrs-say { margin-top: 18px; font-family: var(--csrs-serif); font-size: clamp(30px, min(8.6cqw, 9cqh), 54px); line-height: 1.16; letter-spacing: -0.012em; color: var(--text-normal); text-wrap: balance; overflow-wrap: anywhere; }
+.csrs-say.is-middle { font-size: clamp(27px, min(6.4cqw, 7.4cqh), 42px); }
+.csrs-say.is-long { font-size: clamp(24px, min(5cqw, 6cqh), 33px); }
 /* Word by word: each word stands over how it sounds and what it means, and they wrap together. */
-.csrs-word { display: inline-flex; flex-direction: column; align-items: center; vertical-align: top; margin: 0 0.12em 0.3em; }
-.csrs-sounds { font-family: var(--font-interface); font-size: 13px; line-height: 18px; color: var(--text-muted); white-space: nowrap; }
-.csrs-gloss { font-family: var(--font-interface); font-size: 13px; line-height: 18px; color: var(--text-muted); white-space: nowrap; }
-.csrs-vcard .csrs-said { max-width: 34ch; min-height: 0; resize: none; text-align: center; }
-.csrs-said-line { font-family: var(--font-text-theme, var(--font-text)), Georgia, serif; font-size: 1.1em; line-height: 1.5; color: var(--text-muted); max-width: 40ch; text-wrap: balance; }
-.csrs-vcard .csrs-session-foot { justify-content: center; min-height: 90px; align-content: flex-end; }
-/* How often and how fast it is said: on the card, in the same place on every side. */
-.csrs-voice { flex: none; display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 24px; }
-.csrs-voice-one { display: flex; align-items: center; font-size: var(--font-ui-small); color: var(--text-muted); }
-.csrs-voice-name { margin-right: 4px; }
-.csrs-voice-value { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; color: var(--text-normal); }
-.csrs-vcard .csrs-voice button.csrs-quiet { width: 34px; height: 34px; min-height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-.csrs-vcard .csrs-voice button.csrs-quiet:disabled { color: var(--text-faint); background: transparent; }
-.csrs-voice svg { width: 14px; height: 14px; }
-.csrs-voice kbd { margin-left: 4px; }
-/* Both in one row on a phone, where the keyboard takes half the height. */
-body.is-mobile .csrs-vcard .csrs-voice button.csrs-quiet { width: 38px; height: 44px; }
-body.is-mobile .csrs-voice { gap: 0 10px; } body.is-mobile .csrs-voice-name { margin-right: 0; } body.is-mobile .csrs-voice-value { min-width: 28px; }
-/* The main button stays where it is from step to step; what else can be done stands in a row above it. */
-.csrs-session-foot::before { content: ''; flex: 0 0 100%; order: 1; }
-.csrs-vcard .csrs-session-foot button.csrs-primary { order: 2; }
-.csrs-vcard .csrs-session-foot .csrs-quiet:first-child { margin-right: 0; }
+.csrs-say.has-words { margin-bottom: -14px; }
+.csrs-word { display: inline-flex; flex-direction: column; align-items: center; vertical-align: top; margin: 0 0.03em 14px; }
+:is(.csrs-sounds, .csrs-gloss) { font-family: var(--font-interface); font-size: 14px; line-height: 19px; letter-spacing: 0; white-space: nowrap; }
+.csrs-sounds { color: var(--text-muted); }
+.csrs-word > span:nth-child(2) { margin-top: 7px; }
+/* What you said otherwise is dotted in the text's own colour: a place to look, not a verdict. */
+.csrs-differs { text-decoration: underline dotted; text-decoration-thickness: 2px; text-underline-offset: 0.28em; }
+/* What you say or writes stands on a line, as on paper, and stays in its place in the answer. */
+.csrs-vcard textarea.csrs-line, .csrs-line-said { margin-top: clamp(20px, 5cqh, 38px); padding: 6px 4px 9px; font-family: var(--csrs-serif); font-size: 20px; line-height: 1.4; text-align: center; }
+.csrs-vcard textarea.csrs-line, .csrs-vcard textarea.csrs-line:is(:hover, :focus, :focus-visible) { background: transparent; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--text-normal) 24%, transparent); border-radius: 0; box-shadow: none; outline: none; }
+.csrs-vcard textarea.csrs-line { width: min(17em, 100%); min-height: 0; max-height: 40cqh; field-sizing: content; resize: none; color: var(--text-normal); }
+.csrs-vcard textarea.csrs-line:hover { border-color: color-mix(in srgb, var(--text-normal) 40%, transparent); }
+.csrs-vcard textarea.csrs-line:is(:focus, :focus-visible) { border-color: var(--text-normal); }
+.csrs-vcard textarea.csrs-line::placeholder { color: var(--text-muted); opacity: 0.8; }
+.csrs-line-said { max-width: 40ch; border-bottom: 1px solid transparent; color: var(--text-muted); text-wrap: balance; }
+/* The row: the voice on the left, on to the next on the right. */
+.is-sentence .csrs-vfoot { flex-wrap: nowrap; justify-content: flex-end; gap: 6px; }
+.csrs-vcard.is-sentence .csrs-vfoot button.csrs-quiet { min-height: 48px; margin-right: 0; padding: 0 14px; font-size: 14px; }
+.csrs-vcard.is-sentence button.csrs-primary { min-width: 156px; }
+.csrs-sound { position: relative; flex: none; display: flex; align-items: center; margin: 0 auto 0 -12px; }
+.csrs-vcard .csrs-vfoot .csrs-sound button.csrs-hear { width: 48px; padding: 0; justify-content: center; border-radius: 50%; color: var(--text-normal); }
+.csrs-hear svg { width: 21px; height: 21px; }
+.csrs-vcard .csrs-sound button:disabled { opacity: 0.3; background: transparent; }
+.csrs-vcard .csrs-vfoot .csrs-sound button.csrs-how { padding: 0 10px; font-variant-numeric: tabular-nums; }
+.csrs-vcard button.csrs-quiet.csrs-how[aria-expanded='true'] { background: var(--csrs-fill2); color: var(--text-normal); }
+.csrs-sound-panel { position: absolute; left: 12px; bottom: calc(100% + 10px); z-index: 2; padding: 8px 10px 8px 18px; border-radius: 16px; background: var(--background-primary); border: 1px solid var(--csrs-frame); box-shadow: var(--shadow-l); font-size: 14px; }
+.csrs-sound-panel.is-closed { display: none; }
+.csrs-sound-one { display: flex; align-items: center; }
+.csrs-sound-name { min-width: 58px; }
+.csrs-vcard.is-sentence .csrs-vfoot .csrs-sound-panel button.csrs-sound-step { width: 40px; min-height: 40px; height: 40px; padding: 0; justify-content: center; color: var(--text-normal); }
+.csrs-sound-step svg { width: 15px; height: 15px; }
+.csrs-sound-value { min-width: 40px; text-align: center; font-weight: var(--font-semibold); font-variant-numeric: tabular-nums; }
+.csrs-sound-one kbd { min-width: 62px; margin-left: 14px; box-sizing: border-box; text-align: center; }
+body.is-mobile .csrs-vcard.is-sentence .csrs-vfoot .csrs-sound-panel button.csrs-sound-step { width: 44px; min-height: 44px; height: 44px; }
+body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-rate) { width: 44px; height: 44px; margin: -8px -14px -8px -8px; }
+.is-sentence .csrs-finish { gap: 2px; }
+.csrs-vcard.is-sentence .csrs-finish .csrs-head { font-size: 38px; line-height: 1.15; margin-bottom: 10px; }
+.is-sentence .csrs-finish .csrs-sub { font-size: 16px; }
 .csrs-finish { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .csrs-finish .csrs-done-icon { width: 56px; height: 56px; margin-bottom: 10px; } .csrs-finish .csrs-done-icon svg { width: 28px; height: 28px; }
 .csrs-finish .csrs-head { margin-bottom: 4px; }
@@ -698,6 +725,22 @@ body.is-mobile .csrs-voice { gap: 0 10px; } body.is-mobile .csrs-voice-name { ma
   .csrs-collage { --csrs-pic: 40cqh; } .csrs-collage.is-back { --csrs-pic: 21cqh; }
 }
 @container csrs-pane (max-height: 720px) { .csrs-collage.is-back { --csrs-pic: 21cqh; } .csrs-vbody { gap: 8px; } }
+@container csrs-pane (max-width: 520px) {
+  .is-sentence .csrs-vfoot { flex-wrap: wrap; }
+  .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { margin-right: -12px; }
+}
+@container csrs-pane (max-width: 380px) { .is-sentence .csrs-later kbd { display: none; } .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { padding: 0 6px; margin-right: -6px; } .csrs-vcard.is-sentence .csrs-vfoot .csrs-sound button.csrs-how { padding: 0 6px; } }
+/* A phone with its keyboard up, or a very low pane: the line you write on stays in view; how it is said waits (its keys work). */
+@container csrs-pane (max-height: 480px) {
+  .csrs-vcard.is-sentence { gap: 6px; padding-top: 12px; padding-bottom: 12px; }
+  .csrs-say-en:not(.is-question) { font-size: 15px; }
+  .csrs-say { margin-top: 6px; } .csrs-say.has-words { margin-bottom: -6px; } .csrs-word { margin-bottom: 6px; } .csrs-word > span:nth-child(2) { margin-top: 3px; }
+  .csrs-vcard textarea.csrs-line, .csrs-line-said { margin-top: 8px; padding: 4px 4px 6px; }
+  .is-sentence .csrs-vfoot { flex-wrap: nowrap; }
+  .csrs-vcard .csrs-vfoot .csrs-sound button.csrs-how, .csrs-sound-panel { display: none; }
+  .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { margin-right: 0; }
+  .csrs-vcard.is-sentence button.csrs-primary { min-width: 0; flex: 1 1 auto; }
+}
 /* Short pane: tighter, and the keyboard hint goes first. */
 @container csrs-pane (max-height: 560px) {
   .csrs-vcard { gap: 6px; }

@@ -126,7 +126,7 @@ Press *Start* on the Sentences page, or use the command *Languages: sentence ses
 
 - **A new sentence** shows its English, and the sentence with the sound and meaning of each word under it. Repeat it aloud. You can also write or dictate it. **Enter** goes on.
 - **A returning one** shows only the English. Say it first. **Enter** shows the sentence and puts dots under what you wrote differently. **Enter** again means you knew it; **Shift + Enter** asks it again soon.
-- **Cmd/Ctrl + Z** takes back the last step while the box is empty. **Esc** closes.
+- **Cmd/Ctrl + Z**, or the arrow at the top, takes back the last step. The key works while the line is empty. **Esc** closes.
 
 What you write is compared, not graded, and not saved. How many new sentences you get a day is set on the Sentences page; they share the daily minutes of your words. *Word by word* and *Pronunciation* there turn off the lines under each word.
 
@@ -134,7 +134,7 @@ Good to know about the Greek file:
 
 - **No native speaker has checked it.** The sentences were written by people on [Tatoeba](https://tatoeba.org). Their order, meanings and pronunciation were made with a language model and simple rules.
 - **Correct what looks wrong** in the file. The sentence keeps its history.
-- **It has no sound.** Give a sentence `"audio": "name.mp3"`, with the file anywhere in your vault, and it is spoken. *Times* and *Speed* on the card then set how often and how fast; **Cmd/Ctrl + ↑ ↓** changes the speed, with **Shift** the times.
+- **It has no sound.** Give a sentence `"audio": "name.mp3"`, with the file anywhere in your vault, and it is spoken. *Once at 1.0×* on the card then says how often and how fast. Press it to change that, or use the keys: **Cmd/Ctrl + ↑ ↓** changes the speed, with **Shift** the times.
 
 For another language, write a file of the same shape:
 

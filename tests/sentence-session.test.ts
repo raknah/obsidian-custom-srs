@@ -147,9 +147,9 @@ test('session: a write that fails keeps the sentence on screen and says so', asy
 test('session: the voice plays with a new sentence and with the answer, never on the English side', async () => {
   const f = structuredClone(COURSE) as any; f.items[0].audio = 'a.m4a';
   const s = await run(await greek({ [FILE_AT]: JSON.stringify(f) }, one)), again = { metaKey: true };
-  assert.equal(s.played.length, 1); assert.match(text(s.el), /Hear it/); await s.press('Enter', again); assert.equal(s.played.length, 2);
+  assert.equal(s.played.length, 1); await s.press('Enter', again); assert.equal(s.played.length, 2);
   await s.press('Enter'); await s.press('Enter', again); assert.equal(s.played.length, 2); assert.doesNotMatch(text(s.el), /νερό/);
-  assert.doesNotMatch(text(s.el), /Hear it/); await s.press('Enter'); assert.equal(s.played.length, 3);
+  await s.press('Enter'); assert.equal(s.played.length, 3);
 });
 
 test('session: Space writes in the box, and answers where there is none', async () => {
@@ -307,6 +307,19 @@ test('session: Enter on a button presses that button and nothing else; held down
   const target = s.el.querySelectorAll('button').find((b) => /Again later/.test(text(b)))!;
   assert.equal((await s.press('Enter', { target })).prevented, false); assert.equal(w.events.length, 1);
   assert.equal((await s.press('Enter', { target, repeat: true })).prevented, true);
+});
+
+test('session: undo stands in the top line once there is something to take back, also at the end', async () => {
+  const w = await greek({}, one), s = await run(w), again = async () => { s.el.empty(); s.el.createDiv({ cls: 'csrs-vtop' }); s.s.draw(s.el); await settled(); return s.el.querySelector('.csrs-vundo'); };
+  assert.equal(await again(), null); await s.press('Enter'); (await again())!.fire('click'); await settled();
+  assert.equal(w.events.at(-1).type, 'vocab.undone'); assert.match(text(s.el), WATER);
+  for (let i = 0; i < 5; i++) await s.press('Enter'); assert.match(text(s.el), /Sentences done/); assert.ok(await again());
+});
+
+test('session: the longer the sentence, the smaller it is set', async () => {
+  const f = structuredClone(COURSE) as any; f.items[1].text = 'Δεν ξέρω αν το έχω ακόμα.'; f.items[2].text = 'Ο Τομ κι εγώ είμαστε στην Αυστραλία τώρα.';
+  const s = await run(await greek({ [FILE_AT]: JSON.stringify(f) }, { newSentences: 3 })), size = () => ['is-middle', 'is-long'].filter((c) => s.el.querySelector('.csrs-say')!.hasClass(c)).join();
+  const seen = [size()]; await s.press('Enter'); seen.push(size()); await s.press('Enter'); seen.push(size()); assert.deepEqual(seen, ['', 'is-middle', 'is-long']);
 });
 
 // ---- word by word ------------------------------------------------------------------------------------------------------
