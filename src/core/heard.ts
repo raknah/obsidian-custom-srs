@@ -13,23 +13,35 @@ function soundKey(word: string, code: string, r: SoundRules): string {
   return r.doubled ? x.replace(/(.)\1+/gu, '$1') : x;
 }
 
+/** At most so many words are taken together when the same sounds were cut into other words. */
+const TOGETHER = 3;
+
 export interface HeardWord { word: string; index: number; marked: boolean }
 
 /**
- * The words of the sentence, those not heard marked: the ones outside the longest run of words the two share in order.
- * A number word is not marked when figures were written. `unfinished`: you are still at it, so nothing after the last word
+ * The words of the sentence, those not heard marked: the ones outside the longest run of words the two share in order,
+ * by sound.
+ * A name is never marked. A number word is not marked when figures were written. `unfinished`: you are still at it, so nothing after the last word
  * you got right is marked.
  */
 export function compareHeard(sentence: string, heard: string, code: string, rules: SoundRules, unfinished = false): HeardWord[] {
   const want = words(sentence, code), a = want.map((w) => soundKey(w.word, code, rules)), b = words(heard, code).map((w) => soundKey(w.word, code, rules));
   if (!b.length) return want.map((w) => ({ ...w, marked: false }));
+  // A recogniser cuts the same sounds into other words (σημαντικό στοιχείο, σημαντικός τοιχίο): a few words match a few
+  // words when they sound the same run together.
+  const pairs = (i: number, j: number): [number, number][] => {
+    const out: [number, number][] = [];
+    for (let p = 1; p <= TOGETHER && i + p <= a.length; p++) for (let q = 1; q <= TOGETHER && j + q <= b.length; q++) if (a.slice(i, i + p).join('') === b.slice(j, j + q).join('')) out.push([p, q]);
+    return out;
+  };
   const run = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) run[i][j] = a[i] === b[j] ? run[i + 1][j + 1] + 1 : Math.max(run[i + 1][j], run[i][j + 1]);
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) run[i][j] = Math.max(run[i + 1][j], run[i][j + 1], ...pairs(i, j).map(([p, q]) => p + run[i + p][j + q]));
   const hit = new Set<number>();
   for (let i = 0, j = 0; i < a.length && j < b.length;) {
-    if (a[i] === b[j]) { hit.add(i); i++; j++; } else if (run[i + 1][j] >= run[i][j + 1]) i++; else j++;
+    const pair = pairs(i, j).find(([p, q]) => p + run[i + p][j + q] === run[i][j]);
+    if (pair) { for (let k = 0; k < pair[0]; k++) hit.add(i + k); i += pair[0]; j += pair[1]; } else if (run[i + 1][j] >= run[i][j + 1]) i++; else j++;
   }
   const last = unfinished ? Math.max(-1, ...hit) : a.length;
-  const figures = /\p{N}/u.test(heard), numbers = new Set(rules.numbers.map((w) => soundKey(w, code, rules)));
-  return want.map((w, i) => ({ ...w, marked: i <= last && !hit.has(i) && !(figures && numbers.has(a[i])) }));
+  const figures = /\p{N}/u.test(heard), numbers = new Set(rules.numbers.map((w) => soundKey(w, code, rules))), names = new Set((rules.names ?? []).map((w) => soundKey(w, code, rules)));
+  return want.map((w, i) => ({ ...w, marked: i <= last && !hit.has(i) && !names.has(a[i]) && !(figures && numbers.has(a[i])) }));
 }

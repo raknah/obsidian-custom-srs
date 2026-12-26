@@ -2,7 +2,7 @@
 
 The plugin itself contains none of this material.
 
-**The Greek course**, `courses/greek-course.json`: the sentences and their English are from [Tatoeba](https://tatoeba.org), CC BY 2.0 FR. The authors of each are named on its page, `tatoeba.org/sentences/show/` followed by the `id` in the file. The order, meanings and pronunciation are this project's and under its MIT licence.
+**The Greek course**, `courses/greek-course.json`: the sentences and their English are from [Tatoeba](https://tatoeba.org), CC BY 2.0 FR. The authors of each are named on its page, `tatoeba.org/sentences/show/` followed by the `id` in the file. Changed: in 19 sentences the names are Greek ones. The order, meanings and pronunciation are this project's and under its MIT licence.
 
 **Photographs on the word cards**
 

@@ -8,7 +8,7 @@ import { plainSentence, type LanguageState } from './language.ts';
 
 export interface CourseItem { id: string; text: string; english: string; adds: { word?: string; structure?: string }; audio?: string; /** What each word means, in order; as many as the text has words between spaces. */ gloss?: string[]; /** How each word sounds on its own (IPA), likewise. */ ipa?: string[] }
 /** `marks`: accents and umlauts tell words apart (German yes, Greek no). `doubled`: a doubled letter sounds single (Greek). */
-export interface SoundRules { marks: boolean; doubled: boolean; sounds: [string, string][]; numbers: string[] }
+export interface SoundRules { marks: boolean; doubled: boolean; sounds: [string, string][]; numbers: string[]; /** Names: never marked. */ names?: string[] }
 export interface Course { lang: string; rules: SoundRules; items: CourseItem[]; /** What could not be read, in words. */ problems: string[] }
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
@@ -25,6 +25,7 @@ export function parseCourse(json: string, lang: string): Course {
     marks: raw.marks !== false, doubled: raw.doubled === true,
     sounds: (Array.isArray(raw.sounds) ? raw.sounds : []).filter((p): p is [string, string] => Array.isArray(p) && p.length === 2 && p.every((x) => typeof x === 'string') && p[0] !== ''),
     numbers: (Array.isArray(raw.numbers) ? raw.numbers : []).filter((x): x is string => typeof x === 'string'),
+    names: (Array.isArray(raw.names) ? raw.names : []).filter((x): x is string => typeof x === 'string'),
   };
   const seen = new Set<string>();
   raw.items.forEach((x: unknown, i: number) => {

@@ -128,11 +128,11 @@ Press *Start* on the Sentences page, or use the command *Languages: sentence ses
 - **A returning one** shows only the English. Say it first. **Enter** shows the sentence and puts dots under what you wrote differently. **Enter** again means you knew it; **Shift + Enter** asks it again soon.
 - **Cmd/Ctrl + Z**, or the arrow at the top, takes back the last step. The key works while the line is empty. **Esc** closes.
 
-What you write is compared, not graded, and not saved. How many new sentences you get a day is set on the Sentences page; they share the daily minutes of your words. *Word by word* and *Pronunciation* there turn off the lines under each word.
+What you write is compared, not graded, and not saved. Spelling that sounds the same is not marked, also when the same sounds are cut into other words, and nor are the names the file lists. How many new sentences you get a day is set on the Sentences page; they share the daily minutes of your words. *Word by word* and *Pronunciation* there turn off the lines under each word.
 
 Good to know about the Greek file:
 
-- **No native speaker has checked it.** The sentences were written by people on [Tatoeba](https://tatoeba.org). Their order, meanings and pronunciation were made with a language model and simple rules.
+- **No native speaker has checked it.** The sentences were written by people on [Tatoeba](https://tatoeba.org). Their order, meanings and pronunciation were made with a language model and simple rules. In 19 sentences the names are changed to Greek ones, *Γιώργος* and *Μαρία*.
 - **Correct what looks wrong** in the file. The sentence keeps its history.
 - **It has no sound.** Give a sentence `"audio": "name.mp3"`, with the file anywhere in your vault, and it is spoken. *Once at 1.0×* on the card then says how often and how fast. Press it to change that, or use the keys: **Cmd/Ctrl + ↑ ↓** changes the speed, with **Shift** the times.
 
@@ -154,7 +154,7 @@ For another language, write a file of the same shape:
 }
 ```
 
-Each sentence needs an `id` of its own and either a `word` or a `structure` in `adds`. `gloss` and `ipa` are optional, with one entry for each word. `"marks": true` means that accents and umlauts count when your text is compared.
+Each sentence needs an `id` of its own and either a `word` or a `structure` in `adds`. `gloss` and `ipa` are optional, with one entry for each word. `"marks": true` means that accents and umlauts count when your text is compared. `"names": ["Anna"]` lists words that are never marked.
 
 ## More words in English
 

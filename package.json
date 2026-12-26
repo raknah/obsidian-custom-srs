@@ -1,6 +1,6 @@
 {
   "name": "obsidian-custom-srs",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "Spaced repetition for canvases and languages inside your vault. Review a canvas on the canvas itself, learn words with pictures and sound, scheduled by FSRS.",
   "license": "MIT",
