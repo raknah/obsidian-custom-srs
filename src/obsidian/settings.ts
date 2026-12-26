@@ -8,7 +8,7 @@ import { HIDDEN_FOLDER } from './main.ts';
 import { deeplUsage, isThisComputer, listModels } from '../core/sentences.ts';
 import { makeTemplate } from './new-word-modal.ts';
 import { obsidianHttp } from './language.ts';
-import { App, Notice, Platform, PluginSettingTab, Setting, setIcon } from 'obsidian';
+import { App, Notice, Platform, PluginSettingTab, Setting, setIcon, type TextComponent } from 'obsidian';
 import { DEFAULT_WEIGHTS, formatSteps, fsrsParamsOf, parseSteps, parseWeights, type FsrsParams } from '../core/steps.ts';
 import { FLAGS } from '../core/replay.ts';
 import { realDay } from '../core/schedule.ts';
@@ -29,6 +29,9 @@ interface Section {
   /** Drawn only once the log is loaded. */
   engine?: boolean;
 }
+
+/** What you typed as a number; an emptied field is none, though JavaScript reads it as 0. */
+const numberIn = (text: string): number | null => { const n = Number(text); return text.trim() && Number.isFinite(n) ? n : null; };
 
 type FsrsTab = 'canvas' | 'vocab' | 'sentence';
 
@@ -168,15 +171,15 @@ export class SrsSettingTab extends PluginSettingTab {
         .onChange((v) => p.run(() => eng.setSetting('scheduler.buttons', v))));
 
     this.heading(el, 'Each day', 'Logged, so every device and any later replay uses the same values.');
-    this.logged(el, 'daily.capMinutes', 'Minutes for due canvases', 'Due canvases beyond this wait for the next day, most overdue first; what you have reviewed today counts. Keep going gives you more. A study plan sets its own. Learning and New canvases are not capped by it. Default 60.', s.daily.capMinutes, 1);
-    this.logged(el, 'scheduler.learnAhead', 'Learn ahead (minutes)', 'A learning card due within this many minutes is shown now rather than leaving you waiting, as in Anki. Default 20.', s.scheduler.learnAhead, 0);
+    this.logged(el, 'daily.capMinutes', 'Minutes for due canvases', 'Due canvases beyond this wait for the next day, most overdue first; what you have reviewed today counts. Keep going gives you more. A study plan sets its own. Learning and New canvases are not capped by it. Default 60.', 1);
+    this.logged(el, 'scheduler.learnAhead', 'Learn ahead (minutes)', 'A learning card due within this many minutes is shown now rather than leaving you waiting, as in Anki. Default 20.', 0);
     new Setting(el).setName('Exam date').setDesc('Intervals leave room for 4 reviews before this date. Empty: no exam cap.')
       .addText((t) => {
         t.setValue(s.scheduler.examDate ?? '').setPlaceholder('YYYY-MM-DD'); t.inputEl.addClass('csrs-num-field');
         t.inputEl.addEventListener('change', () => {
           const v = t.getValue().trim();
-          if (v !== '' && !realDay(v)) { new Notice(`${v} is not a date (YYYY-MM-DD): not saved.`); t.setValue(s.scheduler.examDate ?? ''); return; }
-          if ((v || null) !== s.scheduler.examDate) p.run(() => eng.setSetting('scheduler.examDate', v || null));
+          if (v !== '' && !realDay(v)) { new Notice(`${v} is not a date (YYYY-MM-DD): not saved.`); t.setValue(eng.settings.scheduler.examDate ?? ''); return; }
+          p.run(async () => { if ((v || null) !== eng.settings.scheduler.examDate) await eng.setSetting('scheduler.examDate', v || null); });
         });
       });
 
@@ -191,16 +194,20 @@ export class SrsSettingTab extends PluginSettingTab {
       }));
   }
 
-  /** A number kept in the log (`setting.set`), written once on Enter or leaving the field. */
-  private logged(el: HTMLElement, key: string, name: string, desc: string, value: number, min: number, max = Infinity): Setting {
-    const eng = this.plugin.engine!;
+  /**
+   * A number kept in the log (`setting.set`), written once on Enter or leaving the field. Compared with the value in
+   * force when its turn to be written comes, not with the one drawn: you may change it and change it back.
+   */
+  private logged(el: HTMLElement, key: string, name: string, desc: string, min: number, max = Infinity): Setting {
+    const eng = this.plugin.engine!, [group, field] = key.split('.');
+    const now = () => (eng.settings as unknown as Record<string, Record<string, number>>)[group][field];
     return new Setting(el).setName(name).setDesc(desc).addText((t) => {
-      t.setValue(String(value));
+      t.setValue(String(now()));
       t.inputEl.addClass('csrs-num-field');
       t.inputEl.addEventListener('change', () => {
-        const n = Number(t.getValue());
-        if (Number.isFinite(n) && n >= min && n <= max && n !== value) this.plugin.run(() => eng.setSetting(key, n));
-        else if (!Number.isFinite(n) || n < min || n > max) { new Notice(`${name}: between ${min} and ${max === Infinity ? 'any' : max}.`); t.setValue(String(value)); }
+        const n = numberIn(t.getValue());
+        if (n === null || n < min || n > max) { new Notice(`${name}: ${max === Infinity ? `a number, ${min} or more` : `between ${min} and ${max}`}.`); t.setValue(String(now())); return; }
+        this.plugin.run(async () => { if (n !== now()) await eng.setSetting(key, n); });
       });
     });
   }
@@ -227,8 +234,8 @@ export class SrsSettingTab extends PluginSettingTab {
       this.fsrsFields(box, s, async (patch) => { for (const [k, v] of Object.entries(patch)) await eng.setSetting(`scheduler.${k}`, v); },
         { learning: '10m', relearning: '10m' });
       this.heading(box, 'Canvases only');
-      this.logged(box, 'scheduler.newPerDay', 'New canvases a day', 'At most this many New canvases start in Learn each day; the rest wait, in the order you signed them off. 0: no limit. Default 0.', s.newPerDay, 0);
-      this.logged(box, 'scheduler.sizeWeight', 'Big-canvas handicap', `At its first rating a canvas's difficulty rises by this per doubling of cards above ${s.sizeRef}, so large canvases come back sooner. 0 turns it off. Default 1.5 (a heuristic, not fitted to data).`, s.sizeWeight, 0, 5);
+      this.logged(box, 'scheduler.newPerDay', 'New canvases a day', 'At most this many New canvases start in Learn each day; the rest wait, in the order you signed them off. 0: no limit. Default 0.', 0);
+      this.logged(box, 'scheduler.sizeWeight', 'Big-canvas handicap', `At its first rating a canvas's difficulty rises by this per doubling of cards above ${s.sizeRef}, so large canvases come back sooner. 0 turns it off. Default 1.5 (a heuristic, not fitted to data).`, 0, 5);
       return;
     }
     if (!hasLang) { this.intro(box, 'Add a language under Languages first.'); return; }
@@ -389,14 +396,23 @@ export class SrsSettingTab extends PluginSettingTab {
       .addToggle((t) => t.setValue(v.gapEnglish).onChange((x) => void save({ gapEnglish: x })));
     new Setting(box).setName('Memory heading').setDesc('The section holding your own memory of the thing; shown on the back of a card only.')
       .addText((t) => { t.setValue(v.memoryHeading).setPlaceholder('Memory'); t.inputEl.addClass('csrs-input-word'); onLeave(t.inputEl, (x) => void save({ memoryHeading: x.trim() || DEFAULT_VOCAB.memoryHeading })); });
-    const num = (x: string, d: number, lo: number, hi: number) => { const n = Number(x); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+    /** A number field: one out of range is brought into it, and the field shows what was saved; what is no number changes nothing. */
+    const num = (t: TextComponent, name: string, now: () => number, lo: number, hi: number, set: (n: number) => void, whole = true) => {
+      t.setValue(String(now())); t.inputEl.addClass('csrs-input-short');
+      onLeave(t.inputEl, (x) => {
+        const n = numberIn(x);
+        if (n === null) { new Notice(`${name}: a number, ${lo} to ${hi}.`); t.setValue(String(now())); return; }
+        const k = Math.min(hi, Math.max(lo, whole ? Math.round(n) : n));
+        t.setValue(String(k)); set(k);
+      });
+    };
 
     box.createEl('h4', { cls: 'csrs-subhead', text: 'Each day' });
     new Setting(box).setName('New words a day').setDesc('Per language. Learn shows each one whole first, then asks it a few cards later.')
-      .addText((t) => { t.setValue(String(v.newPerDay)); t.inputEl.addClass('csrs-input-short'); onLeave(t.inputEl, (x) => void save({ newPerDay: Math.round(num(x, DEFAULT_VOCAB.newPerDay, 0, 200)) })); });
+      .addText((t) => num(t, 'New words a day', () => p.vocabSettings().newPerDay, 0, 200, (n) => void save({ newPerDay: n })));
     new Setting(box).setName('Minutes a day').setDesc(`All languages together, costed at ${v.secondsPerCard} s a card. Due cards beyond it wait for the next day, most overdue first; those answered today count. Keep going gives you more.`)
-      .addText((t) => { t.setValue(String(v.dailyMinutes)); t.inputEl.addClass('csrs-input-short'); onLeave(t.inputEl, (x) => void save({ dailyMinutes: num(x, DEFAULT_VOCAB.dailyMinutes, 1, 600) })); })
-      .addText((t) => { t.setValue(String(v.secondsPerCard)); t.setPlaceholder('s/card'); t.inputEl.addClass('csrs-input-short'); t.inputEl.setAttr('aria-label', 'Seconds per card'); onLeave(t.inputEl, (x) => void save({ secondsPerCard: num(x, DEFAULT_VOCAB.secondsPerCard, 3, 120) }, true)); });
+      .addText((t) => num(t, 'Minutes', () => p.vocabSettings().dailyMinutes, 1, 600, (n) => void save({ dailyMinutes: n }), false))
+      .addText((t) => { num(t, 'Seconds per card', () => p.vocabSettings().secondsPerCard, 3, 120, (n) => void save({ secondsPerCard: n }, true), false); t.setPlaceholder('s/card'); t.inputEl.setAttr('aria-label', 'Seconds per card'); });
     new Setting(box).setName('One card per word a day').setDesc('Once one direction of a word is shown, its other directions wait for another day, so one answer does not give away the next.')
       .addToggle((t) => t.setValue(v.siblings).onChange((x) => void save({ siblings: x })));
     new Setting(box).setName('Several pictures').setDesc('A collage of up to four, shuffled at every showing so you learn the thing, not one arrangement; or one picture at a time, at random.')
@@ -416,12 +432,12 @@ export class SrsSettingTab extends PluginSettingTab {
     new Setting(box).setName(`Learn ${v.base.name} words`).setDesc(`Precise words from a word list, a few a day. Each counts once you have written a sentence of your own with it. Find a word goes the other way: from a feeling to the word. What you write stays on this computer.`)
       .addToggle((t) => t.setValue(v.study.on).onChange((x) => { v.study = { ...v.study, on: !x }; void study({ on: x }, true); }));
     if (v.study.on) {
-      const short = (name: string, desc: string, value: number, set: (n: number) => Partial<VocabSettings['study']>, lo: number, hi: number, d: number) =>
-        new Setting(box).setName(name).setDesc(desc).addText((t) => { t.setValue(String(value)); t.inputEl.addClass('csrs-input-short'); onLeave(t.inputEl, (x) => { const k = Math.round(num(x, d, lo, hi)); t.setValue(String(k)); void study(set(k)); }); });
-      short('New words a day', 'Learn starts with them.', v.study.newPerDay, (n) => ({ newPerDay: n }), 0, 50, DEFAULT_VOCAB.study.newPerDay);
-      short('Minutes a day', 'For cards that come back. Your other languages keep their own.', v.study.minutes, (n) => ({ minutes: n }), 1, 600, DEFAULT_VOCAB.study.minutes);
-      short('New sentence after', 'Days. Once a word is known this long, its card asks for a new sentence instead of a gap.', v.study.rewriteAfter, (n) => ({ rewriteAfter: n }), 1, 3650, DEFAULT_VOCAB.study.rewriteAfter);
-      short('Keep near words apart', 'Days. Two words that are easily confused are not both new within this time.', v.study.spacing, (n) => ({ spacing: n }), 0, 365, DEFAULT_VOCAB.study.spacing);
+      const short = (name: string, desc: string, key: 'newPerDay' | 'minutes' | 'rewriteAfter' | 'spacing', lo: number, hi: number) =>
+        new Setting(box).setName(name).setDesc(desc).addText((t) => num(t, name, () => p.vocabSettings().study[key], lo, hi, (n) => void study({ [key]: n })));
+      short('New words a day', 'Learn starts with them.', 'newPerDay', 0, 50);
+      short('Minutes a day', 'For cards that come back. Your other languages keep their own.', 'minutes', 1, 600);
+      short('New sentence after', 'Days. Once a word is known this long, its card asks for a new sentence instead of a gap.', 'rewriteAfter', 1, 3650);
+      short('Keep near words apart', 'Days. Two words that are easily confused are not both new within this time.', 'spacing', 0, 365);
       new Setting(box).setName('Interests').setDesc('Separated by commas. An example written for a word that has none is set in one of these. Only this list is given to the model, never your notes.')
         .addText((t) => { t.setValue(v.study.interests.join(', ')).setPlaceholder('philosophy, sailing'); t.inputEl.addClass('csrs-input-wide'); onLeave(t.inputEl, (x) => void study({ interests: x.split(',').map((y) => y.trim()).filter(Boolean) })); });
       new Setting(box).setName('Model').setDesc('Finds words and comments on your sentences, on this computer. Empty: a Gemma if your server lists one (the best of two tested), else the model for new words.')
@@ -462,7 +478,7 @@ export class SrsSettingTab extends PluginSettingTab {
     where(v.llm.endpoint);
     new Setting(box).setName('Model for new words').setDesc('Names a new card in English and suggests pictures. A small one is enough (a 9B answers in about 2 s once loaded). Empty: the sentence model, else the first the server lists.')
       .addText((t) => { t.setValue(v.llm.wordModel).setPlaceholder('model name'); t.inputEl.addClass('csrs-input-word'); offer(t.inputEl); onLeave(t.inputEl, (x) => void save({ llm: { ...p.vocabSettings().llm, wordModel: x.trim() } })); });
-    new Setting(box).setName('Sentences per round').addText((t) => { t.setValue(String(v.sentencesPerRound)); t.inputEl.addClass('csrs-input-short'); onLeave(t.inputEl, (x) => void save({ sentencesPerRound: Math.round(num(x, DEFAULT_VOCAB.sentencesPerRound, 1, 50)) })); });
+    new Setting(box).setName('Sentences per round').addText((t) => num(t, 'Sentences per round', () => p.vocabSettings().sentencesPerRound, 1, 50, (n) => void save({ sentencesPerRound: n })));
     new Setting(box).setName('Words not met yet').setDesc('A generated sentence that uses a word you have not met: show it with the word marked, or drop it.')
       .addDropdown((d) => d.addOptions({ mark: 'Show, marked', drop: 'Drop the sentence' }).setValue(v.unknownWords).onChange((x) => void save({ unknownWords: x as VocabSettings['unknownWords'] })));
     const lc = p.languages;

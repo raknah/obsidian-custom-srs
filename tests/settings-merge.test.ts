@@ -27,7 +27,7 @@ test('two saves one after the other, and a file that is not there or cannot be r
   assert.deepEqual(disk, { n: { a: 4, b: 3 }, other: 7 });
   await f.save(mine); // unchanged since: `other` stays, though it is still 1 in memory
   assert.deepEqual(disk, { n: { a: 4, b: 3 }, other: 7 });
-  assert.deepEqual(await f.changed(mine), { n: { a: 4, b: 3 }, other: 7 });
+  let next: unknown; await f.changed(mine, (x) => { next = x; }); assert.deepEqual(next, { n: { a: 4, b: 3 }, other: 7 });
   disk = null; await f.save(mine); assert.deepEqual(disk, { n: { a: 4, b: 3 }, other: 1 });
   disk = 'broken'; await f.save(mine); assert.deepEqual(disk, { n: { a: 4, b: 3 }, other: 1 });
 });

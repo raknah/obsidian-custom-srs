@@ -70,7 +70,9 @@ export const notices: string[] = [];
 class Setting {
   el: El; name = '';
   constructor(el: El) { this.el = el.createDiv(); }
-  setName(n: string) { this.name = n; this.el.createDiv({ text: n }); return this; }
+  get settingEl() { return this.el; } get controlEl() { return this.el; }
+  setClass(c: string) { this.el.addClass(c); return this; }
+  setName(n: string) { this.name = n; this.el.dataset.setting = n; this.el.createDiv({ text: n }); return this; }
   setDesc(n: string) { this.el.createDiv({ text: n }); return this; }
   setHeading() { return this; }
   addButton(f: (b: any) => void) {
@@ -79,9 +81,12 @@ class Setting {
       onClick(g: () => unknown) { e.press = async () => { if (!e.disabled) await g(); }; return b; } };
     f(b); return this;
   }
-  addText(f: (t: any) => void) { const e = this.el.createEl('input'); const t: any = { inputEl: e, setValue(v: string) { e.value = v; return t; }, setPlaceholder() { return t; }, onChange(g: (v: string) => void) { e.oninput = () => g(e.value); return t; } }; f(t); return this; }
+  addText(f: (t: any) => void) { return this.field('input', f); }
+  addTextArea(f: (t: any) => void) { return this.field('textarea', f); }
+  private field(tag: string, f: (t: any) => void) { const e = this.el.createEl(tag); const t: any = { inputEl: e, getValue: () => e.value, setValue(v: string) { e.value = v; return t; }, setPlaceholder() { return t; }, onChange(g: (v: string) => void) { e.oninput = () => g(e.value); return t; } }; f(t); return this; }
   addDropdown(f: (d: any) => void) { const d: any = new Proxy({}, { get: (_t, k) => (k === 'then' ? undefined : () => d) }); f(d); return this; }
   addToggle(f: (d: any) => void) { return this.addDropdown(f); }
+  addExtraButton(f: (d: any) => void) { return this.addDropdown(f); }
 }
 class Component { load() {} unload() {} register() {} registerEvent() {} registerInterval() {} registerEditorExtension() {} registerMarkdownPostProcessor() {} registerDomEvent(el: El, t: string, f: (e: any) => void) { el.addEventListener?.(t, f); } addChild(c: unknown) { return c; } }
 class Modal extends Component { setTitle() {} app: any; contentEl = page(); titleEl = page(); modalEl = page(); constructor(app: any) { super(); this.app = app; } shut = false; open() { (this as any).onOpen?.(); } close() { this.shut = true; (this as any).onClose?.(); } }
@@ -93,7 +98,7 @@ export class TFile { path: string; name: string; basename: string; extension: st
 export class FileSystemAdapter { base: string; constructor(base = '') { this.base = base; } getBasePath() { return this.base; } }
 class Notice { constructor(t: string) { notices.push(String(t)); } }
 
-export const obsidian: Record<string, any> = { Platform: { isMacOS: true, isMobile: false } as Record<string, boolean>, Component, Modal, Plugin, ItemView, FileView: ItemView, TextFileView: ItemView, PluginSettingTab: Component, Setting, Notice, TFile, TAbstractFile: TFile, TFolder: class TFolder {}, FileSystemAdapter, Menu: Component, Scope: Component,
+export const obsidian: Record<string, any> = { Platform: { isMacOS: true, isMobile: false } as Record<string, boolean>, Component, Modal, Plugin, ItemView, FileView: ItemView, TextFileView: ItemView, PluginSettingTab: class extends Component { app: any; containerEl = page(); constructor(app: any) { super(); this.app = app; } hide() {} }, Setting, Notice, TFile, TAbstractFile: TFile, TFolder: class TFolder {}, FileSystemAdapter, Menu: Component, Scope: Component,
   setIcon() {}, loadPdfJs: async () => ({}), getLinkpath: (l: string) => l.split('|')[0].split('#')[0], normalizePath: (p: string) => p.replace(/\/+/g, '/').replace(/^\/|\/$/g, ''), debounce: (f: unknown) => f, requestUrl: async () => ({ status: 500, headers: {} }), parseYaml: (t: string) => Object.fromEntries(t.split('\n').filter((l) => /^[\w()-]+:/.test(l)).map((l) => { const i = l.indexOf(':'); return [l.slice(0, i), l.slice(i + 1).trim().replace(/^"|"$/g, '')]; })), getFrontMatterInfo: () => ({ contentStart: 0 }), MarkdownRenderer: { async render() {} } };
 
 /** The exports of one source file, run against the stubs. */
@@ -104,6 +109,7 @@ export function adapter<T = Record<string, any>>(file: string): T {
   const need = (n: string) => (obsidian.Platform.isMobile && ['fs', 'os', 'path'].includes(n) ? (() => { throw new Error(`no ${n} on a phone`); })() : n === 'obsidian' ? obsidian : n === '@codemirror/view' ? { ViewPlugin: { fromClass: () => ({}) }, EditorView: { updateListener: { of: () => ({}) } } } : n.startsWith('@') || n === 'electron' ? {} : real(n));
   const window: any = { setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, document: doc, matchMedia: () => ({ matches: true }) };
   runInNewContext(code, { module: mod, exports: mod.exports, require: need, console, process, Buffer, TextEncoder, TextDecoder, URL, URLSearchParams, Blob, Response, CompressionStream, DecompressionStream, structuredClone, setTimeout, clearTimeout, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, crypto, CSS: { escape: (s: string) => s },
+    createSpan: (o?: any) => new El('span', o), createFragment: (f?: (e: El) => void) => { const e = new El('fragment'); f?.(e); return e; },
     window, activeWindow: window, document: doc, activeDocument: doc, HTMLElement: El, HTMLInputElement: El, HTMLTextAreaElement: El, Node: El, Element: El, navigator: { platform: 'MacIntel' }, Map, Date, Math, JSON, Intl, performance });
   return mod.exports;
 }

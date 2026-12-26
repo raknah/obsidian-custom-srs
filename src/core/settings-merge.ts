@@ -45,14 +45,18 @@ export class SharedFile {
     return run;
   }
 
-  /** The file was changed by another device: what is to be in memory from now on, with what was changed here and not saved yet. */
-  changed(mine: object): Promise<Json> {
+  /**
+   * The file was changed by another device. `take` gets what is to be in memory from now on, with what was changed here
+   * and not saved yet, and must put it into `mine` itself, at once: `mine` is read only after the file, so nothing
+   * changed meanwhile is missed, and a save that is waiting writes the same object.
+   */
+  changed(mine: object, take: (next: Json) => void): Promise<void> {
     const run = this.last.then(async () => {
-      const now = copy(mine) as Json, there = await this.disk();
-      if (!there) return now;
-      const next = merged(this.base, now, there);
+      const there = await this.disk();
+      if (!there) return;
+      const next = merged(this.base, copy(mine) as Json, there);
       this.base = there;
-      return copy(next);
+      take(copy(next));
     });
     this.last = run.catch(() => undefined);
     return run;

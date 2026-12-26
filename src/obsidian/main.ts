@@ -910,8 +910,15 @@ export default class CanvasSrsPlugin extends Plugin {
 
   /** Obsidian: data.json came from another device. */
   async onExternalSettingsChange(): Promise<void> {
-    const was = this.data, now = { ...DEFAULT_DATA, ...await this.file.changed(this.data) } as PluginData, eng = this.engine, moved = now.folder !== was.folder;
-    this.data = now;
+    const now = this.data, eng = this.engine;
+    let was = now;
+    // The same object goes on: an open settings page holds it, and a save may be waiting with it.
+    await this.file.changed(now, (next) => {
+      was = { ...now };
+      for (const k of Object.keys(now)) delete (now as unknown as Record<string, unknown>)[k];
+      Object.assign(now, DEFAULT_DATA, next);
+    });
+    const moved = now.folder !== was.folder;
     // The log is still being written to its old place, if that is there: a restart sorts it out, a guess could split it.
     if (moved) new Notice('Custom SRS: the log folder was moved on another device. Restart Obsidian to follow it.', 0);
     const other = (k: 'subjects' | 'vocab' | 'notecards'): boolean => JSON.stringify(was[k]) !== JSON.stringify(now[k]);
