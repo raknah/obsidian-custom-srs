@@ -11,7 +11,7 @@ export interface Player { currentTime: number; onended: unknown; onerror: unknow
 /** The world outside, replaced in tests. */
 export interface SoundParts { player(url: string): Player; decode(b: ArrayBuffer): Promise<{ samples: Float32Array; rate: number }>; /** Milliseconds between two looks at where it is. */ look: number }
 const REAL: SoundParts = {
-  player: (url) => new Audio(url) as unknown as Player,
+  player: (url) => new Audio(url),
   decode: async (b) => { const a = await new OfflineAudioContext(1, 1, 22050).decodeAudioData(b); return { samples: a.getChannelData(0), rate: a.sampleRate }; },
   look: 25,
 };

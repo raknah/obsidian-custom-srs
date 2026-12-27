@@ -130,7 +130,7 @@ function week(v: SrsView, el: HTMLElement, canvasNow: number, wordsNow: number, 
   const p = v.plugin, eng = p.engine!, lc = p.languages;
   const fc = eng.forecast(7, (x) => p.inScope(x));
   const speaks = !!lc?.learning.length;
-  const words = speaks ? languageForecast(lc!.state(), lc!.known(), lc!.settings, lc!.today(), 7, lc!.memo, lc!.since).map((n) => p.wordMinutes(n)) : [];
+  const words = speaks ? languageForecast(lc.state(), lc.known(), lc.settings, lc.today(), 7, lc.memo, lc.since).map((n) => p.wordMinutes(n)) : [];
   const facts = p.facts?.ready ? p.facts.forecast(7).map((n) => p.factMinutes(n)) : [];
   const days = weekOf(fc.map((d, i) => (i ? d.minutes : canvasNow)), fc.map((_, i) => (i ? words[i] ?? 0 : wordsNow)), fc.map((_, i) => (i ? facts[i] ?? 0 : factsNow)));
   if (!days.some((d) => d.total > 0)) return;

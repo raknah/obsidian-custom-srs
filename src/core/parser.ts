@@ -126,12 +126,12 @@ export function clozes(raw: string): Cloze[] {
   const add = (kind: ClozeKind, m: RegExpMatchArray, grp: number) => {
     const [a, b] = m.indices![grp]!;
     if (out.some((o) => a < o.b && b > o.a)) return;
-    out.push({ kind, text: stripMarkup(m[grp]!), a, b });
+    out.push({ kind, text: stripMarkup(m[grp]), a, b });
   };
   for (const m of raw.matchAll(rx(ENTITY_SRC))) add('entity', m, 1);
   for (const m of raw.matchAll(rx(LAB_SRC))) add('lab', m, 1);
   for (const m of unled(raw, BOLD_SRC, NO_STAR)) {
-    const inner = pyStrip(m[1]!);
+    const inner = pyStrip(m[1]);
     const t = stripMarkup(inner);
     if (!t || [...t].every((c) => BOLD_ONLY_SYMBOLS.has(c)) || t === '//' || t === '+' || t === '→') continue;
     if (inner.startsWith('==') && inner.endsWith('==')) { add('label', m, 1); continue; }
@@ -142,7 +142,7 @@ export function clozes(raw: string): Cloze[] {
   for (const m of raw.matchAll(rx(LABEL_SRC))) add('label', m, 1);
   const wiki = [...raw.matchAll(rx(WIKI_SRC))].map((m) => m.indices![0]!);
   for (const m of unled(raw, CAPS_SRC, NO_WORD)) {
-    const st = m.index!;
+    const st = m.index;
     if (OPERATORS.has(m[0]) || wiki.some(([a, b]) => a <= st && st < b)) continue;
     add('caps', m, 0);
   }
@@ -195,7 +195,7 @@ export function blocks(text: string): RawBlock[] {
         continue;
       }
       if (cur === null) cur = { type: 'quote', lines: [] };
-      (cur as RawBlock).lines.push([depth, body]);
+      cur.lines.push([depth, body]);
       continue;
     }
     close();
@@ -229,7 +229,7 @@ function parseNode(text: string): Block[] {
       beyond, // as the reference: the flag after the whole block, applied to every claim in it
       clozes: c.role === 'source' ? [] : clozes(c.raw),
       steps: c.raw.includes(ARROW) ? c.raw.split(ARROW).map(stripMarkup) : [],
-      links: [...c.raw.matchAll(rx(WIKI_SRC))].map((m) => m[1]!),
+      links: [...c.raw.matchAll(rx(WIKI_SRC))].map((m) => m[1]),
     }));
     const { lines: _lines, ...rest } = b;
     out.push({ ...rest, claims: full });

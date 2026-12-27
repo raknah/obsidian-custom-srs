@@ -192,14 +192,14 @@ export function languageSheet(v: SrsView, s: SheetParts): void {
   const g = group(s.body);
   for (const l of p.vocabSettings().languages.filter((x) => x.code)) {
     const on = l.code === shown?.code, x = w?.perLanguage[l.code];
-    const n = x ? x.new + x.learning + x.due + (w!.next[l.code]?.length ?? 0) : 0;
+    const n = x ? x.new + x.learning + x.due + (w.next[l.code]?.length ?? 0) : 0;
     const r = row(g, { title: l.name || l.code, sub: l.now ? (n ? plural(n, 'card') + ' now' : 'Nothing waiting') : 'Paused: every word keeps its schedule', lead: radio(on), role: 'radio', checked: on, end: 'act', key: `lang ${l.code}`,
       on: () => { if (!l.now) { resume(v, l.code); return; } p.data.panel = { ...p.data.panel, lang: l.code }; void p.saveSettings(); v.closeSheet(); } });
     rowAction(r, `${l.now ? 'Pause' : 'Resume'} ${l.name}`, l.now ? 'pause' : 'play', () => setNow(v, l.code, !l.now));
   }
   const { base, study } = p.vocabSettings();
   if (base.code) {
-    const x = w?.perLanguage[base.code], n = x ? x.new + x.learning + x.due + (w!.next[base.code]?.length ?? 0) : 0, on = study.on && shown?.code === base.code;
+    const x = w?.perLanguage[base.code], n = x ? x.new + x.learning + x.due + (w.next[base.code]?.length ?? 0) : 0, on = study.on && shown?.code === base.code;
     const r = row(g, { title: base.name, sub: study.on ? (n ? plural(n, 'card') + ' now' : 'Nothing waiting') : 'Off. More words in it, each used in a sentence of your own', lead: radio(on), role: 'radio', checked: on, end: 'act', key: `lang ${base.code}`,
       on: () => { if (!study.on) { resume(v, base.code); v.closeSheet(); return; } p.data.panel = { ...p.data.panel, lang: base.code }; void p.saveSettings(); v.closeSheet(); } });
     if (study.on) rowAction(r, `Pause ${base.name}`, 'pause', () => setNow(v, base.code, false));

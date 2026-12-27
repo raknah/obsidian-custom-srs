@@ -14,7 +14,7 @@ import { WORDS_VERSION, type Had, type Keeping, type Meaning, type Words } from 
 import { obsidianHttp, within, type LanguageCards } from './language.ts';
 import { WordDetailsModal } from './word-details.ts';
 
-declare const require: (n: string) => any;
+declare const require: { (n: 'path'): typeof import('path'); (n: 'os'): typeof import('os'); (n: 'fs'): typeof import('fs'); (n: 'child_process'): typeof import('child_process') };
 const flat = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
 /** Asks a program for one word: on its input, since a command line can be read by any other program. Null: no answer, or none in time. */
@@ -22,8 +22,8 @@ export function askProgram(path: string, word: string, ms: number): Promise<stri
   return new Promise((done) => {
     const p = require('child_process').spawn(path, [], { stdio: ['pipe', 'pipe', 'ignore'] });
     let out = '';
-    const late = setTimeout(() => { p.kill('SIGKILL'); done(null); }, ms);
-    const end = (x: string | null): void => { clearTimeout(late); done(x); };
+    const late = window.setTimeout(() => { p.kill('SIGKILL'); done(null); }, ms);
+    const end = (x: string | null): void => { window.clearTimeout(late); done(x); };
     p.stdout.setEncoding('utf8');
     p.stdout.on('data', (d: string) => { out += d; });
     p.stdin.on('error', () => {}); // it has gone: `close` says so
@@ -122,7 +122,9 @@ export class WordDesk implements Words {
     events.push(...(await lc.readWord(path)).events.map((e) => e.id));
     if (first) await this.switchOn(name);
     lc.settleSoon();
-    const file = app.vault.getAbstractFileByPath(path) as TFile, mine: Kept = { file, after: await app.vault.read(file) }, before = was as string | null;
+    const file = app.vault.getFileByPath(path);
+    if (!file) throw new Error('its note is no longer there');
+    const mine: Kept = { file, after: await app.vault.read(file) }, before = was as string | null;
     this.kept.add(mine);
     let done: Promise<void> | null = null;
     return { path, isNew: before === null, undo: () => (done ??= this.inTurn(() => this.takeBack(word, mine, before, events))) };
@@ -147,7 +149,7 @@ export class WordDesk implements Words {
     const now = vault.getAbstractFileByPath(path) === k.file ? await vault.read(k.file) : null;
     if (now === null) return; // you have thrown it away yourself
     if (now !== k.after) new Notice(`${word}: you have changed its note since, so it stays. Learn does not ask for it.`, 8000);
-    else if (before === null) { await vault.trash(k.file, true); lc.deleted(path); } else { await lc.editNote(path, () => before); await lc.take(path); }
+    else if (before === null) { await this.plugin.app.fileManager.trashFile(k.file); lc.deleted(path); } else { await lc.editNote(path, () => before); await lc.take(path); }
     lc.settleSoon();
     this.plugin.refresh();
   }
@@ -169,7 +171,7 @@ export class WordDesk implements Words {
   change(path: string, c: WordChange): Promise<void> {
     return this.inTurn(async () => {
       const lc = this.cards(), s = this.plugin.vocabSettings(), { code, name } = s.base, words = Object.entries(c.words), app = this.plugin.app;
-      const file = app.vault.getAbstractFileByPath(path) as TFile | null;
+      const file = app.vault.getFileByPath(path);
       if (!file || !lc.allConcepts().some((x) => x.path === path && x.own)) throw new Error('its note is no longer there');
       const given = <T>(f: (w: WordChange['words'][string]) => T): Record<string, T> => Object.fromEntries(words.filter(([, w]) => w.value !== null).map(([l, w]) => [l, f(w)]));
       await lc.editNote(path, (t) => {

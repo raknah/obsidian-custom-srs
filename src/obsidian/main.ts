@@ -146,7 +146,7 @@ export default class CanvasSrsPlugin extends Plugin {
   async onload(): Promise<void> {
     const saved = await this.file.load<Partial<PluginData>>();
     this.hadSettings = !!saved;
-    this.data = saved ? { ...DEFAULT_DATA, ...saved } : structuredClone(FRESH_DATA) as PluginData;
+    this.data = saved ? { ...DEFAULT_DATA, ...saved } : structuredClone(FRESH_DATA);
     this.paintWindow(document);
     this.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new SrsView(leaf, this));
     this.registerView(VOCAB_VIEW, (leaf: WorkspaceLeaf) => new VocabView(leaf, this));
@@ -182,13 +182,13 @@ export default class CanvasSrsPlugin extends Plugin {
     }));
     // Review keys as commands, so they can be bound to global hotkeys (Settings, Hotkeys).
     const reviewCmd = (id: string, nm: string, when: (s: ReviewSession) => boolean, act: (s: ReviewSession) => void) => this.addCommand({
-      id, name: nm, checkCallback: (checking) => { const s = this.session; const ok = !!s && when(s); if (ok && !checking) act(s!); return ok; },
+      id, name: nm, checkCallback: (checking) => { const s = this.session; const ok = !!s && when(s); if (ok && !checking) act(s); return ok; },
     });
     reviewCmd('reveal', 'Learn: show canvas', (s) => !s.done && !s.revealed, (s) => s.reveal());
     // With two buttons, Again and Good stand for Fail and Pass; Hard and Easy are not offered.
     const asKey = (s: ReviewSession, k: string) => (s.ratingKeys().includes(k) ? k : ({ again: 'fail', good: 'pass' } as Record<string, string>)[k]);
     for (const [k, label] of [['again', 'Again'], ['hard', 'Hard'], ['good', 'Good'], ['easy', 'Easy']] as const) {
-      reviewCmd(`rate-${k}`, `Learn: rate ${label}`, (s) => s.mode === 'review' && s.revealed && !!asKey(s, k), (s) => s.rate(asKey(s, k)!));
+      reviewCmd(`rate-${k}`, `Learn: rate ${label}`, (s) => s.mode === 'review' && s.revealed && !!asKey(s, k), (s) => s.rate(asKey(s, k)));
     }
     reviewCmd('end-review', 'Learn: end session', () => true, (s) => void s.end());
     this.addCommand({ id: 'undo-rating', name: 'Undo last rating (or, while reading, the last sign-off)', checkCallback: (checking) => {
@@ -219,7 +219,7 @@ export default class CanvasSrsPlugin extends Plugin {
       checkCallback: (checking) => {
         const f = this.app.workspace.getActiveFile();
         const ok = !!f && !!this.languages?.conceptAt(f.path);
-        if (ok && !checking) this.openMediaHelper(f!.path);
+        if (ok && !checking) this.openMediaHelper(f.path);
         return ok;
       },
     });
@@ -262,7 +262,7 @@ export default class CanvasSrsPlugin extends Plugin {
   scope(): { off: Set<string>; tags: string[] } {
     if (this.engine?.activePlan()) return { off: new Set(), tags: [] };
     // data.json is this device's and could be damaged or hand-edited: anything not of the expected shape counts as "all on".
-    const l = (this.data.learn && typeof this.data.learn === 'object' ? this.data.learn : {}) as NonNullable<PluginData['learn']>;
+    const l = (this.data.learn && typeof this.data.learn === 'object' ? this.data.learn : {});
     const strings = (x: unknown) => (Array.isArray(x) ? x.filter((y): y is string => typeof y === 'string') : []);
     // A group is saved by its parent's name: one renamed since is still the same group.
     const eng = this.engine;
@@ -571,7 +571,7 @@ export default class CanvasSrsPlugin extends Plugin {
     const saved = this.app.loadLocalStorage(DEVICE_KEY) as string | null;
     if (saved && validDevice(saved)) return saved;
     const host = name.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'device';
-    const rand = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(2)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const rand = Array.from(crypto.getRandomValues(new Uint8Array(2)), (b) => b.toString(16).padStart(2, '0')).join('');
     const id = `${host}-${rand}`;
     this.app.saveLocalStorage(DEVICE_KEY, id);
     return id;
@@ -710,13 +710,13 @@ export default class CanvasSrsPlugin extends Plugin {
         what.push(`plan "${plan.name}"`);
       }
     }
-    const nc = (this.data.notecards ?? {}) as Partial<NoteCardSettings>;
+    const nc = (this.data.notecards ?? {});
     const ncFolders = renameInList(nc.folders ?? [], from, to), ncExclude = renameInList(nc.exclude ?? [], from, to);
     if (ncFolders || ncExclude) {
       this.data.notecards = { ...nc, ...(ncFolders ? { folders: ncFolders } : {}), ...(ncExclude ? { exclude: ncExclude } : {}) };
       what.push('flashcard folders');
     }
-    const vc = (this.data.vocab ?? {}) as Partial<VocabSettings>, moved = moveVocabFolders(vc, from, to);
+    const vc = (this.data.vocab ?? {}), moved = moveVocabFolders(vc, from, to);
     if (moved) { this.data.vocab = { ...vc, ...moved }; what.push('the languages settings'); }
     if (!what.length) return;
     void this.saveSettings();
@@ -1141,11 +1141,11 @@ export default class CanvasSrsPlugin extends Plugin {
 
   openMediaHelper(path: string, lang: string | null = null, saved?: () => void): void { new MediaModal(this.app, this, path, lang, saved).open(); }
 
-  noteCardSettings(): NoteCardSettings { return { ...DEFAULT_NOTECARDS, ...(this.data.notecards as Partial<NoteCardSettings> | undefined) }; }
+  noteCardSettings(): NoteCardSettings { return { ...DEFAULT_NOTECARDS, ...this.data.notecards }; }
 
   factSettings(): FactSettings {
     const s = factSettingsOf(this.data.facts), logged = this.engine?.loggedValue('fsrs.fact');
-    return { ...s, fsrs: fsrsParamsOf(logged && typeof logged === 'object' ? logged as Partial<FsrsParams> : s.fsrs) };
+    return { ...s, fsrs: fsrsParamsOf(logged && typeof logged === 'object' ? logged : s.fsrs) };
   }
 
   /**
@@ -1155,7 +1155,7 @@ export default class CanvasSrsPlugin extends Plugin {
    */
   private async moveWordSettingsToLog(engine: Engine): Promise<void> {
     if (engine.readOnly || !engine.keeps) return;
-    const saved = (this.data.vocab as Partial<VocabSettings> | undefined)?.fsrs;
+    const saved = this.data.vocab?.fsrs;
     for (const k of ['vocab', 'sentence'] as const) {
       if (engine.loggedValue(`fsrs.${k}`) !== undefined || !saved?.[k]) continue;
       await engine.setSetting(`fsrs.${k}`, fsrsParamsOf(saved[k]));
@@ -1163,7 +1163,7 @@ export default class CanvasSrsPlugin extends Plugin {
   }
 
   vocabSettings(): VocabSettings {
-    const v = (this.data.vocab ?? {}) as Partial<VocabSettings>;
+    const v = (this.data.vocab ?? {});
     // `retention` was the single vocabulary setting before SPEC 16.3; it seeds the words' FSRS settings when those were never saved.
     const legacy = (v as { retention?: number }).retention;
     // Since 2026-12-22 these live in the log (`fsrs.vocab`, `fsrs.sentence`), so every device schedules words alike.

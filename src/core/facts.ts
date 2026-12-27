@@ -237,7 +237,7 @@ export function factSettingsOf(saved: unknown): FactSettings {
   return {
     newPerDay: Math.floor(num(x.newPerDay, DEFAULT_FACTS.newPerDay, 0)), dailyMinutes: num(x.dailyMinutes, DEFAULT_FACTS.dailyMinutes, 1), secondsPerCard: num(x.secondsPerCard, DEFAULT_FACTS.secondsPerCard, 1),
     decks: x.decks === 'folders' || x.decks === 'tags' ? x.decks : 'auto', off: Array.isArray(x.off) ? x.off.filter((o): o is string => typeof o === 'string') : [], auto: x.auto === true,
-    fsrs: x.fsrs && typeof x.fsrs === 'object' ? x.fsrs as Partial<FsrsParams> : {},
+    fsrs: x.fsrs && typeof x.fsrs === 'object' ? x.fsrs : {},
   };
 }
 

@@ -579,7 +579,7 @@ export class Engine {
 
   /** Minutes of today's limit already used, costed as the limit costs what is left. */
   private minutesUsed(secondsPerNode: number): number {
-    const from = this.keepGoingFrom?.slice(0, 10) === this.today() ? Date.parse(this.keepGoingFrom!) : -Infinity;
+    const from = this.keepGoingFrom?.slice(0, 10) === this.today() ? Date.parse(this.keepGoingFrom) : -Infinity;
     return this.dueRatedToday().filter((x) => Date.parse(x.ts) > from)
       .reduce((m, x) => m + ((this.live.get(this.pathOf(x.cid) ?? '')?.nodes.length ?? 0) * secondsPerNode) / 60, 0);
   }
@@ -1123,7 +1123,7 @@ export class Engine {
       const base = { path, cid: c.cid, queued: c.queued !== null, subject: this.subjectOf(path) };
       if (c.pending && (c.pending.origin === 'claude' || c.pending.origin === 'outside-unstamped')) {
         const s = (c.pending.summary ?? {}) as Record<string, unknown>;
-        const n = (k: string) => (typeof s[k] === 'number' ? (s[k] as number) : 0);
+        const n = (k: string) => (typeof s[k] === 'number' ? s[k] : 0);
         out.push({ ...base, kind: c.pending.origin === 'claude' ? 'changed' : 'held', at: c.pending.at,
           nodes: { added: n('added'), removed: n('removed'), edited: n('edited') } });
       } else if (!c.signoff) {

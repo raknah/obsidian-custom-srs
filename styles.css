@@ -612,7 +612,6 @@ body.is-mobile .csrs-poem-foot { padding-bottom: 12px; }
 /* ---- Language cards ----------------
    Theme variables only, so the cards follow any theme. Serif for the target language, interface font for
    the rest; English never on a card unless asked for. */
-.csrs-subhead { margin: 18px 0 4px; font-size: var(--font-ui-small); color: var(--text-normal); font-weight: var(--font-semibold); }
 
 /* Sizing. The pane is a size
    container: the card is sized to the pane, never to the window (vh), and shrinks to fit it. The top line,

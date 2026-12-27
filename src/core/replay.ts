@@ -289,7 +289,7 @@ export function lifecycle(c: CanvasState): Lifecycle {
 export function stableStringify(x: unknown): string {
   return JSON.stringify(x, (_k, v: unknown) => {
     if (v && typeof v === 'object' && !Array.isArray(v)) {
-      return Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, (v as Record<string, unknown>)[k]]));
+      return Object.fromEntries(Object.keys(v).sort().map((k) => [k, (v as Record<string, unknown>)[k]]));
     }
     return v;
   });

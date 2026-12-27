@@ -51,10 +51,10 @@ export class OwnCards {
   reset(): void { this.text = ''; this.textOf = ''; this.comment = null; this.shown = ''; this.update = null; this.act = null; }
 
   private info(c: Concept | null, e: ListEntry | null): WordInfo {
-    const o = c?.own, code = this.h.lc.settings.base.code, word = o ? c!.headwords[code][0] : e?.word ?? '';
+    const o = c?.own, code = this.h.lc.settings.base.code, word = o ? c.headwords[code][0] : e?.word ?? '';
     const l = e ?? this.h.lc.entryOf(word);
     return {
-      word, pos: c?.pos ?? l?.pos ?? '', ipa: (o ? c!.sections[code]?.ipa : null) ?? l?.ipa ?? '', meaning: o?.meaning || l?.meaning || '', meant: o?.meant ?? '', reading: o?.reading ?? '',
+      word, pos: c?.pos ?? l?.pos ?? '', ipa: (o ? c.sections[code]?.ipa : null) ?? l?.ipa ?? '', meaning: o?.meaning || l?.meaning || '', meant: o?.meant ?? '', reading: o?.reading ?? '',
       clinical: l?.clinical ?? false, goesWith: l?.goesWith ?? [], near: o?.near.length ? o.near : l?.near ?? [],
       sentences: o ? o.sentences : l?.sentence ? [{ text: l.sentence, mine: false }] : [], group: o?.set ?? l?.group ?? '', path: c?.path ?? '',
     };

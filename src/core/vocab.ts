@@ -431,7 +431,7 @@ export function parseConcept(path: string, text: string, fm: Record<string, unkn
     if (s.directions.say) {
       let gap: string | null = null, english: string | undefined;
       if (concept.isFunction || !pictures.length) {
-        for (const [i, sent] of (sec?.sentences ?? []).entries()) { gap = gapSentence(sent, hw, forms[l.code] ?? [], l.code); if (gap) { english = sec!.english?.[i]?.text; break; } }
+        for (const [i, sent] of (sec?.sentences ?? []).entries()) { gap = gapSentence(sent, hw, forms[l.code] ?? [], l.code); if (gap) { english = sec.english?.[i]?.text; break; } }
       }
       if (!concept.isFunction && pictures.length) out.cards.push({ lang: l.code, direction: 'say', front: 'picture' });
       else if (gap) out.cards.push({ lang: l.code, direction: 'say', front: 'gap', gap, ...(english ? { english } : {}) });

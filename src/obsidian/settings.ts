@@ -375,7 +375,7 @@ export class SrsSettingTab extends PluginSettingTab {
     const p = this.plugin;
     const v: VocabSettings = p.vocabSettings();
     const save = async (patch: Partial<VocabSettings>, redraw = false) => {
-      p.data.vocab = { ...(p.data.vocab as Partial<VocabSettings> | undefined), ...patch };
+      p.data.vocab = { ...p.data.vocab, ...patch };
       await p.saveSettings();
       // These decide what a note's cards are: read the notes again, or a language added here waits for a restart.
       if (patch.languages || patch.base || patch.directions || patch.memoryHeading || (patch.study && patch.study.on !== v.study.on)) p.languages?.readAgainSoon();
@@ -429,7 +429,7 @@ export class SrsSettingTab extends PluginSettingTab {
       });
     };
 
-    box.createEl('h4', { cls: 'csrs-subhead', text: 'Each day' });
+    this.heading(box, 'Each day');
     new Setting(box).setName('New words a day').setDesc('Per language. Learn shows each one whole first, then asks it a few cards later.')
       .addText((t) => num(t, 'New words a day', () => p.vocabSettings().newPerDay, 0, 200, (n) => void save({ newPerDay: n })));
     new Setting(box).setName('Minutes a day').setDesc(`All languages together, costed at ${v.secondsPerCard} s a card. Due cards beyond it wait for the next day, most overdue first; those answered today count. Keep going gives you more.`)
@@ -449,7 +449,7 @@ export class SrsSettingTab extends PluginSettingTab {
       void listModels(obsidianHttp, p.vocabSettings().llm.endpoint).then((all) => { for (const m of all) models.createEl('option', { value: m }); }, () => { asked = false; });
     }); };
     // The base language itself.
-    box.createEl('h4', { cls: 'csrs-subhead', text: `More words in ${v.base.name}` });
+    this.heading(box, `More words in ${v.base.name}`);
     const study = (patch: Partial<VocabSettings['study']>, redraw = false) => save({ study: { ...p.vocabSettings().study, ...patch } }, redraw);
     new Setting(box).setName(`Learn ${v.base.name} words`).setDesc(`Precise words, a few a day. One from the word list counts once you have written a sentence of your own with it; one you kept counts from the start. Find a word goes the other way: from a feeling to the word. What you write stays on this computer.`)
       .addToggle((t) => t.setValue(v.study.on).onChange((x) => { v.study = { ...v.study, on: !x }; void study({ on: x }, true); }));
@@ -472,7 +472,7 @@ export class SrsSettingTab extends PluginSettingTab {
         .addText((t) => { t.setValue(v.study.model).setPlaceholder('chosen for you'); t.inputEl.addClass('csrs-input-word'); offer(t.inputEl); onLeave(t.inputEl, (x) => void study({ model: x.trim() })); });
     }
 
-    box.createEl('h4', { cls: 'csrs-subhead', text: 'Notes and files' });
+    this.heading(box, 'Notes and files');
     new Setting(box).setName('Vocabulary notes folder').setDesc('Where Add a word and Import put notes. Notes anywhere else are read too.')
       .addText((t) => { t.setValue(v.conceptFolder); onLeave(t.inputEl, (x) => void save({ conceptFolder: x.trim().replace(/\/+$/, '') || DEFAULT_VOCAB.conceptFolder })); });
     new Setting(box).setName('File names start with').setDesc(`Then the ${v.base.name} word: ${v.filePrefix || ''}apple.md. Only new notes; existing names are never changed.`)
@@ -496,7 +496,7 @@ export class SrsSettingTab extends PluginSettingTab {
     new Setting(box).setName('Saved sentences').setDesc('One note per language; {language} is its name in lower case, {name} as written. Each saved sentence is a line tagged #sentence and becomes a card.')
       .addText((t) => { t.setValue(v.sentenceNote); onLeave(t.inputEl, (x) => void save({ sentenceNote: x.trim() || DEFAULT_VOCAB.sentenceNote, sentenceNotes: {} })); });
 
-    box.createEl('h4', { cls: 'csrs-subhead', text: 'Sentences and translation' });
+    this.heading(box, 'Sentences and translation');
     new Setting(box).setName('Local model server').setDesc('An OpenAI-compatible server on this computer (LM Studio: Developer > Start server). Model names as the server lists them; empty uses the loaded one.')
       .addText((t) => { t.setValue(v.llm.endpoint); onLeave(t.inputEl, (x) => { where(x.trim() || DEFAULT_VOCAB.llm.endpoint); void save({ llm: { ...p.vocabSettings().llm, endpoint: x.trim() || DEFAULT_VOCAB.llm.endpoint } }); }); })
       .addText((t) => { t.setValue(v.llm.model).setPlaceholder('sentence model'); t.inputEl.addClass('csrs-input-word'); offer(t.inputEl); onLeave(t.inputEl, (x) => void save({ llm: { ...p.vocabSettings().llm, model: x.trim() } })); })
@@ -528,7 +528,7 @@ export class SrsSettingTab extends PluginSettingTab {
     new Setting(box).setName('Stop DeepL at').setDesc('Share of the month\'s characters after which the local model is used instead.')
       .addDropdown((d) => d.addOptions({ '0.8': '80 %', '0.9': '90 %', '0.95': '95 %', '1': '100 %' }).setValue(String(v.deeplStopAt)).onChange((x) => void save({ deeplStopAt: Number(x) })));
 
-    box.createEl('h4', { cls: 'csrs-subhead', text: 'Native recordings' });
+    this.heading(box, 'Native recordings');
     for (const [i, l] of langs.entries()) {
       if (!l.code) continue;
       new Setting(box).setName(`${l.name || l.code}: Lingua Libre language`).setDesc('Its Wikidata id and ISO 639-3 code, e.g. Q9129 ell for Greek. Common languages are filled in already; leave empty for those.')

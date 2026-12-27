@@ -49,7 +49,7 @@ export class Poems {
   constructor(plugin: CanvasSrsPlugin) { this.plugin = plugin; }
   private get app() { return this.plugin.app; }
 
-  private front(f: TFile): Record<string, unknown> { return (this.app.metadataCache.getFileCache(f)?.frontmatter ?? {}) as Record<string, unknown>; }
+  private front(f: TFile): Record<string, unknown> { return (this.app.metadataCache.getFileCache(f)?.frontmatter ?? {}); }
   /** The notes that say they are poems, with what their frontmatter says. */
   notes(): { path: string; title: string; author: string; lang: string; source: string }[] {
     const key = this.plugin.noteCardSettings().property, str = (x: unknown) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '');
@@ -441,7 +441,7 @@ export class PoemView extends ItemView {
       if (on) { e.preventDefault(); if (!e.repeat) on(); }
       return;
     }
-    const act = { m: () => this.turnMeaning(), l: () => this.listen(), b: () => void this.plugin.openPoemLearn(this.path!), arrowright: () => this.wanderOn(), arrowleft: () => this.wanderBack(), escape: () => { this.word = null; this.draw(); } }[k];
+    const act = { m: () => this.turnMeaning(), l: () => this.listen(), b: () => void this.plugin.openPoemLearn(this.path), arrowright: () => this.wanderOn(), arrowleft: () => this.wanderBack(), escape: () => { this.word = null; this.draw(); } }[k];
     if (!act || !this.poem || (k === 'escape' && !this.word)) return;
     e.preventDefault();
     if (!e.repeat) act();

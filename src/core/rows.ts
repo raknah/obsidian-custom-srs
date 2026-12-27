@@ -49,7 +49,7 @@ function outLinks(canvas: { nodes?: unknown }): string[] {
     if (n.type !== 'text') continue;
     const t = typeof n.text === 'string' ? n.text : '';
     for (const m of t.matchAll(WLINK)) {
-      const tg = basename(pyStrip(m[1]!));
+      const tg = basename(pyStrip(m[1]));
       if (!NON_CANVAS_EXT.test(tg)) outs.add(tg);
     }
   }

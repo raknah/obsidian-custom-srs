@@ -99,7 +99,7 @@ export function cardsOf(p: Poem): PoemCard[] {
 
 /** The fold of the facts over the events of poems. */
 export function replayPoems(events: readonly SrsEvent[]): FactState {
-  return replayFacts(events.filter((e) => e.type.startsWith('poem.')).map((e) => ({ ...e, type: `fact.${e.type.slice(5)}`, unit: e.unit && (e.unit.kind as string) === 'poem' ? { ...e.unit, kind: 'fact' } : e.unit }) as SrsEvent));
+  return replayFacts(events.filter((e) => e.type.startsWith('poem.')).map((e) => ({ ...e, type: `fact.${e.type.slice(5)}`, unit: e.unit && e.unit.kind === 'poem' ? { ...e.unit, kind: 'fact' } : e.unit })));
 }
 /** Sentences whose words were corrected, and what each has become. */
 export function followPoems(st: FactState, lessons: readonly Lesson[], read: ReadonlySet<string>, exists: (path: string) => boolean = () => false): ReturnType<typeof followFacts> {

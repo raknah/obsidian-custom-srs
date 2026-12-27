@@ -636,7 +636,7 @@ export class LanguageCards {
         const all = await within(listModels(obsidianHttp, endpoint), 8);
         this.picked = { endpoint, model: all.find((m) => /gemma/i.test(m) && !/translat/i.test(m)) ?? '' };
       }
-      model = this.picked!.model || s.llm.wordModel || s.llm.model;
+      model = this.picked.model || s.llm.wordModel || s.llm.model;
     }
     return within(quick((more) => chat(obsidianHttp, { endpoint, model }, messages, 0.2, { max_tokens: maxTokens, ...more })), seconds);
   }

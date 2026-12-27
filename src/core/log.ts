@@ -30,7 +30,7 @@ export interface IdSource { now(): number; random(n: number): Uint8Array }
 /** The computer's clock and randomness; tests pass their own. */
 export const systemIds: IdSource = {
   now: () => Date.now(),
-  random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
+  random: (n) => crypto.getRandomValues(new Uint8Array(n)),
 };
 
 /** ULID generator: 48-bit milliseconds then 80 random bits, monotonic within one millisecond. */

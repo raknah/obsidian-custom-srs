@@ -97,7 +97,7 @@ export class Ear {
 
 // ---- the real microphone and helper ------------------------------------------------------------------------------------
 
-declare const require: (n: string) => any;
+declare const require: { (n: 'path'): typeof import('path'); (n: 'os'): typeof import('os'); (n: 'fs'): typeof import('fs'); (n: 'child_process'): typeof import('child_process') };
 /** Loaded when they are needed: a phone has none of them. */
 const helperPath = (): string => require('path').join(require('os').homedir(), 'Library/Application Support/Custom SRS/sentence-ear');
 
@@ -112,7 +112,7 @@ export const MAC: EarParts = {
     p.stdout.on('data', (d: string) => {
       const lines = (rest + d).split('\n');
       rest = lines.pop()!;
-      for (const l of lines) { let o: Record<string, unknown>; try { o = JSON.parse(l); } catch { continue; } on.line(o); }
+      for (const l of lines) { let o: Record<string, unknown>; try { o = JSON.parse(l) as Record<string, unknown>; } catch { continue; } on.line(o); }
     });
     p.stdin.on('error', () => {}); // it has gone: `close` says so
     p.on('error', (e: Error) => { if (!ended) on.gone(e.message); });
