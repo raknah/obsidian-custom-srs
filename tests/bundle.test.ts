@@ -26,7 +26,7 @@ test('Custom SRS: main.js loads; onload registers its view, commands, ribbon ico
     registerEditorExtension() { calls.push('editor-extension'); }
   }
   const obsidian = { Platform: {}, debounce: (f: unknown) => f, editorInfoField: {}, Plugin, ItemView: Base, FileView: Base, FileSystemAdapter: Base, Menu: Base, Notice: Base, TFile: Base,
-    TAbstractFile: Base, PluginSettingTab: Base, Setting: Base, Modal: Base, TextFileView: Base };
+    TAbstractFile: Base, requireApiVersion: () => true, PluginSettingTab: Base, Setting: Base, Modal: Base, TextFileView: Base };
   const mod = { exports: {} as Record<string, unknown> };
   const req = (name: string) => {
     if (name === 'obsidian') return obsidian;
@@ -39,9 +39,9 @@ test('Custom SRS: main.js loads; onload registers its view, commands, ribbon ico
   const P = mod.exports.default as new () => { onload(): Promise<void> };
   await new P().onload();
   // Since the split no canvas tool is registered here: no portal or scroll command, no editor extension.
-  assert.deepEqual(calls.sort(), ['command:end-review', 'command:flag-blue', 'command:flag-green', 'command:flag-orange', 'command:flag-pink', 'command:flag-purple', 'command:flag-red', 'command:flag-turquoise',
-    'command:mark-reviewed', 'command:new-drill', 'command:open-browser', 'command:open-view', 'command:own-capture-word', 'command:own-find-word', 'command:rate-again', 'command:rate-easy', 'command:rate-good', 'command:rate-hard', 'command:reveal', 'command:start-review', 'command:undo-rating', 'command:unsign', 'command:vocab-add-language', 'command:vocab-basic-words', 'command:vocab-import', 'command:vocab-learn', 'command:vocab-media', 'command:vocab-new-concept', 'command:vocab-practice', 'command:vocab-review', 'command:vocab-sentences',
-    'onLayoutReady', 'ribbon', 'ribbon', 'settings', 'statusbar', 'view:canvas-srs-main', 'view:csrs-browser', 'view:csrs-vocab']);
+  assert.deepEqual(calls.sort(), ['command:end-review', 'command:facts-learn', 'command:flag-blue', 'command:flag-green', 'command:flag-orange', 'command:flag-pink', 'command:flag-purple', 'command:flag-red', 'command:flag-turquoise',
+    'command:mark-reviewed', 'command:new-drill', 'command:open-browser', 'command:open-view', 'command:own-capture-word', 'command:own-find-word', 'command:poems-find', 'command:poems-learn', 'command:poems-open', 'command:rate-again', 'command:rate-easy', 'command:rate-good', 'command:rate-hard', 'command:reveal', 'command:start-review', 'command:undo-rating', 'command:unsign', 'command:vocab-add-language', 'command:vocab-basic-words', 'command:vocab-import', 'command:vocab-learn', 'command:vocab-media', 'command:vocab-new-concept', 'command:vocab-practice', 'command:vocab-review', 'command:vocab-sentences',
+    'onLayoutReady', 'ribbon', 'ribbon', 'ribbon', 'settings', 'statusbar', 'view:canvas-srs-main', 'view:csrs-browser', 'view:csrs-facts', 'view:csrs-poem', 'view:csrs-poem-learn', 'view:csrs-vocab']);
   const manifest = JSON.parse(readFileSync(join(SRS, 'manifest.json'), 'utf-8'));
   assert.equal(manifest.id, 'canvas-srs'); // kept, so your data.json, log folder setting and hotkeys carry over
   assert.equal(manifest.name, 'Custom SRS');
@@ -58,7 +58,7 @@ test('open-canvas tracking survives a deferred tab (no addAction) and buttons on
     registerEvent() {}
   }
   const obsidian = { Platform: {}, setIcon() {}, Plugin, ItemView: Base, FileView, FileSystemAdapter: Base, Menu: Base, Notice: Base, TFile: Base,
-    TAbstractFile: Base, PluginSettingTab: Base, Setting: Base, Modal: Base, TextFileView: Base };
+    TAbstractFile: Base, requireApiVersion: () => true, PluginSettingTab: Base, Setting: Base, Modal: Base, TextFileView: Base };
   const mod = { exports: {} as Record<string, unknown> };
   runInNewContext(readFileSync(join(SRS, 'main.js'), 'utf-8'), { module: mod, exports: mod.exports, require: (n: string) => (n === 'obsidian' ? obsidian : {}), console, TextEncoder });
   const p = new (mod.exports.default as new () => Record<string, unknown>)();

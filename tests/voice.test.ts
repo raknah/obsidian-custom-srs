@@ -80,3 +80,10 @@ test('voice: hear it says it again, and is off where it may not be heard; Enter 
   for (const k of ['Enter', ' ']) { const r = x.key(k, { metaKey: false, target: hear }); assert.deepEqual([r.used, r.e.prevented], [true, false]); assert.equal(x.key(k, { metaKey: false, target: page() }).used, false); }
   x.el.empty(); x.v.draw(x.el, null); assert.equal(x.el.querySelector('.csrs-hear')!.disabled, true);
 });
+
+test('voice: it says when it has said everything, also when it cannot; not when it was stopped', async () => {
+  const x = voice({ voiceTimes: 2, voiceSpeed: 1 }); let ended = 0; const end = () => { ended++; };
+  x.v.start('a', true, end); await x.over(); assert.equal(ended, 0); await x.over(); assert.equal(ended, 1);
+  x.v.start('b', true, end); x.v.stop(); await x.over(); x.v.start('c', true, end); x.v.start('d', true); await tick(); assert.equal(ended, 1);
+  const broken = new Voice({ how: () => x.how, save() {}, make: () => ({ play: async () => { throw new Error('no sound'); }, pause() {} }) }); broken.start('e', true, end); await tick(); assert.equal(ended, 2);
+});

@@ -9,7 +9,7 @@ import { minutes } from './ui.ts';
 import { languageForecast } from '../core/language.ts';
 import { findPrompt, parseFound, searchWords, wordKey, type Found } from '../core/own-words.ts';
 import type { Language, StudySettings, WordSet } from '../core/vocab.ts';
-import { saveVocab } from './page-languages.ts';
+import { poemsRow, saveVocab } from './page-languages.ts';
 
 /** One search, kept while the panel is open: leaving the page and coming back finds it. */
 export interface Finding { text: string; asked: string; state: 'idle' | 'asking' | 'done'; from: 'model' | 'search'; items: Found[]; done: Record<string, string>; kept: boolean; wait: string }
@@ -81,6 +81,7 @@ export function ownPage(v: SrsView, el: HTMLElement, l: Language): void {
   const m = group(el);
   stepper(row(m, { title: 'New words a day', end: 'none' }), 'New words a day', s.study.newPerDay, 0, 1, (k) => saveStudy(v, { newPerDay: k }));
   stepper(row(m, { title: 'Minutes a day', sub: 'For cards that come back', end: 'none' }), 'Minutes a day', s.study.minutes, 1, 5, (k) => saveStudy(v, { minutes: k }));
+  poemsRow(v, el);
 }
 
 // ---- Find a word -----------------------------------------------------------------------------------------

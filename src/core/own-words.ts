@@ -4,7 +4,7 @@
  * Pure: no Obsidian, no file system, no clock.
  */
 import { visibleLines } from './notecards.ts';
-import { inert } from './note-text.ts';
+import { inert, sentences } from './note-text.ts';
 import { daysBetween } from './schedule.ts';
 import type { LanguageState, KnownConcept, QueueCard } from './language.ts';
 import { gapOwn, inWordSet, ownSets, words, type NearWord, type VocabSettings, type WordSet } from './vocab.ts';
@@ -132,7 +132,8 @@ export function nextOwn(st: LanguageState, known: readonly KnownConcept[], s: Vo
 
   const notes = mine.filter((k) => !st.exposed[k.id]?.[code] && !(k.concept.headwords[code] ?? []).some((h) => wordKey(h) in knows)
     && (!!k.concept.own!.meant || sets.some((x) => inWordSet(k.concept, x, code))));
-  const ahead = entries.filter((e) => { const w = wordKey(e.word); return !has.has(w) && !(w in knows); });
+  const ahead = study.list === false ? [] : entries.filter((e) => { const w = wordKey(e.word); return !has.has(w) && !(w in knows); });
+  // With the list off its words are neither offered nor counted as ahead; Find a word goes on searching them.
   const listed = ahead.filter((e) => !used.has(wordKey(e.word)) && sets.some((x) => x.kind === 'list' && wordKey(x.value ?? '') === wordKey(e.group)))
     .sort((a, b) => place.get(a)! / size[a.group] - place.get(b)! / size[b.group] || a.line - b.line);
 
@@ -174,10 +175,10 @@ export function ownProgress(st: LanguageState, known: readonly KnownConcept[], s
   return { sets, skipped: open.length - fresh.length };
 }
 
-/** A Use card that is known well enough to be asked for a new sentence instead of a gap. */
-export function asksForSentence(q: Pick<QueueCard, 'plan' | 'schedule'>, after: number): boolean {
+/** A Use card that asks for a sentence instead of a gap: there is none of your yet, or you know the word well enough for a new one. */
+export function asksForSentence(q: Pick<QueueCard, 'plan' | 'schedule'>, after: number, hasMine: boolean): boolean {
   const c = q.schedule;
-  return q.plan?.front === 'cue' && c.state === 'review' && !!c.last && daysBetween(c.last, c.due) > after;
+  return q.plan?.front === 'cue' && (!hasMine || (c.state === 'review' && !!c.last && daysBetween(c.last, c.due) > after));
 }
 
 /** The sentence of a note that says what the word is ("Spike sorting is ..."), or ''. Its first paragraph is often no definition. */
@@ -187,7 +188,7 @@ export function definitionIn(text: string, words: readonly string[], max = 400):
   const rx = new RegExp(`^(?:the |an? )?(?:${w.join('|')})(?: \\([^)]*\\))?,? (?:is|are|was|means|refers to|describes|denotes|names|consists of) `, 'iu');
   for (const block of text.replace(/^---\n[\s\S]*?\n---\n/, '').split(/\n+/)) {
     const p = firstParagraph(block.replace(/^\s*[-*+]\s+/, ''), 4000);
-    const hit = p.split(/(?<=[.!?])\s+(?=\p{Lu})/u).find((x) => rx.test(x));
+    const hit = sentences(p).find((x) => rx.test(x));
     if (hit) return hit.slice(0, max);
   }
   return '';
@@ -208,7 +209,7 @@ export function firstParagraph(text: string, max = 400): string {
 
 /** Text you selected or copied, when it can be a word to learn; '' for anything longer. */
 export function captured(text: string): string {
-  const t = text.trim().replace(/^[\s"“'‘(\[]+|[\s"”'’)\].,;:!?]+$/g, '');
+  const t = text.trim().replace(/^[\s"“'‘([]+|[\s"”'’)\].,;:!?]+$/g, '');
   return t && t.length <= 60 && !/\n/.test(t) && t.split(/\s+/).length <= 6 && /\p{L}/u.test(t) ? t : '';
 }
 
@@ -289,13 +290,22 @@ const oneLine = (s: string) => inert(s.replace(/\s+/g, ' ').trim());
 /** Text put under a heading must not start one, or a list the reader takes for a sentence. */
 const plainText = (s: string) => s.split('\n').map((l) => oneLine(l).replace(/^(?:#{1,6}|[-*+]|\d+[.)])\s+/, '')).filter(Boolean).join('\n');
 
-export interface OwnDraft { word: string; set: string; pos: string; ipa: string; meaning: string; near: readonly NearWord[]; sentences: readonly { text: string; mine: boolean }[]; meant: string }
+export interface OwnDraft { word: string; set: string; pos: string; ipa: string; meaning: string; near: readonly NearWord[]; sentences: readonly { text: string; mine: boolean }[]; meant: string;
+  /** How you understand it. */
+  reading?: string;
+  /** The sentence of the book you met it in, and the link to its page, brackets and all ('' for none). */
+  read?: { text: string; reference: string } }
 
-const markedSentence = (text: string, mine: boolean): string => `- ${oneLine(text)} *${mine ? 'mine' : 'generated'}*`;
+/** `reference`: given for a sentence you read, whatever `mine` says. */
+const markedSentence = (text: string, mine: boolean, reference?: string): string =>
+  `- ${oneLine(text)} ${reference === undefined ? (mine ? '*mine*' : '*generated*') : `${reference ? `${oneLine(reference)} ` : ''}*read*`}`;
+/** Your reading as you typed it, except that no line of it starts a heading: that would end it. */
+const readingText = (s: string) => inert(s.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trimEnd().replace(/^\s*(?:#{1,6}\s+)+/, '')).join('\n').trim());
 
 function ownBody(d: OwnDraft): string[] {
   return [
-    ...(d.ipa ? [`/${oneLine(d.ipa)}/`] : []), plainText(d.meaning), ...d.sentences.map((x) => markedSentence(x.text, x.mine)),
+    ...(d.ipa ? [`/${oneLine(d.ipa)}/`] : []), plainText(d.meaning), ...(d.read ? [markedSentence(d.read.text, false, d.read.reference)] : []), ...d.sentences.map((x) => markedSentence(x.text, x.mine)),
+    ...(d.reading?.trim() ? ['', '### My reading', readingText(d.reading)] : []),
     ...(d.meant ? ['', '### Meant', plainText(d.meant)] : []),
     ...(d.near.length ? ['', '### Near', ...d.near.map((n) => `- ${oneLine(n.word)}${n.note ? `: ${oneLine(n.note)}` : ''}`)] : []),
   ];
@@ -328,15 +338,15 @@ export function mergeOwn(text: string, d: OwnDraft, code: string, name: string):
   return [...lines.slice(0, end), ...ownBody(d), ...(sec.end < lines.length ? [''] : []), ...lines.slice(sec.end)].join('\n').replace(/\s*$/, '\n');
 }
 
-/** One more sentence, after the ones there (or after the meaning), before Meant and Near. */
-export function addOwnSentence(text: string, sentence: string, mine: boolean, code: string, name: string): string {
+/** One more sentence, after the ones there (or after the meaning), before My reading, Meant and Near. `reference`: you read it there. */
+export function addOwnSentence(text: string, sentence: string, mine: boolean, code: string, name: string, reference?: string): string {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const sec = section(lines, code, name);
   if (!sec) throw new Error(`the note has no ${code} section`);
   let at = lines.findIndex((l, i) => i > sec.start && i < sec.end && /^#{1,6}\s/.test(l.trim()));
   if (at < 0) at = sec.end;
   while (at > sec.start + 1 && !lines[at - 1].trim()) at--;
-  return [...lines.slice(0, at), markedSentence(sentence, mine), ...lines.slice(at)].join('\n');
+  return [...lines.slice(0, at), markedSentence(sentence, mine, reference), ...lines.slice(at)].join('\n');
 }
 
 /** The sentence you wrote before you undid it, put right: the line is replaced, not doubled. */
@@ -359,4 +369,36 @@ export function addMeant(text: string, meant: string, code: string, name: string
   if (at >= 0 && lines.slice(at + 1, end).some((l) => oneLine(l) === add)) return text;
   while (end > sec.start + 1 && !lines[end - 1].trim()) end--;
   return [...lines.slice(0, end), ...(at >= 0 ? [] : ['', '### Meant']), add, ...lines.slice(end)].join('\n');
+}
+
+/** Another meaning in place of the one there: your sentences, the sound, and what stands under headings stay as they are. */
+export function setMeaning(text: string, meaning: string, code: string, name: string): string {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n'), sec = section(lines, code, name), now = plainText(meaning);
+  if (!sec) throw new Error(`the note has no ${code} section`);
+  if (!now) throw new Error('there is no meaning');
+  const vis = visibleLines(lines.join('\n'));
+  let end = vis.findIndex((l, i) => i > sec.start && i < sec.end && /^#{1,6}\s/.test(l.trim()));
+  if (end < 0) end = sec.end;
+  // As `readOwn` reads it: neither a sentence nor the sound.
+  const sound = lines.findIndex((l, i) => i > sec.start && i < end && /^\/[^/]+\/(?=\s|$)/.test(l.trim()));
+  const old = lines.flatMap((l, i) => (i > sec.start && i < end && i !== sound && l.trim() && !/^\s*(?:[-*+]|\d+[.)])\s+/.test(l) ? [i] : []));
+  const at = old[0] ?? Math.max(sec.start, sound) + 1;
+  return [...lines.slice(0, at), now, ...lines.slice(at).filter((_, i) => !old.includes(at + i))].join('\n');
+}
+
+/** How you understand the word, under My reading: in place of what stood there, made before Meant and Near if missing, taken out when empty. */
+export function setReading(text: string, reading: string, code: string, name: string): string {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const sec = section(lines, code, name);
+  if (!sec) throw new Error(`the note has no ${code} section`);
+  const vis = visibleLines(lines.join('\n')), now = readingText(reading);
+  const heads = vis.flatMap((l, i) => { const m = i > sec.start && i < sec.end ? /^#{1,6}\s+(.*\S)\s*$/.exec(l.trim()) : null; return m ? [{ i, name: m[1].toLowerCase() }] : []; });
+  const k = heads.findIndex((h) => h.name === 'my reading');
+  if (k < 0 && !now) return text;
+  let from = k < 0 ? heads[0]?.i ?? sec.end : heads[k].i;
+  const to = k < 0 ? from : heads[k + 1]?.i ?? sec.end;
+  while (from > sec.start + 1 && !lines[from - 1].trim()) from--;
+  const rest = lines.slice(to);
+  while (rest.length && !rest[0].trim()) rest.shift();
+  return [...lines.slice(0, from), ...(now ? ['', '### My reading', now] : []), '', ...rest].join('\n');
 }

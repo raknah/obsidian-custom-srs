@@ -121,8 +121,11 @@ export function planSheet(v: SrsView, s: SheetParts): void {
   } });
   const g = group(s.body);
   const name = field(g, 'Name', 'text', d.name, (x) => { d.name = x; say.setText(''); }, 'Finals');
-  field(g, 'Finish by', 'date', d.deadline ?? '', (x) => { const had = !!d.deadline; d.deadline = x || null; if (had !== !!d.deadline) v.render(); });
-  if (d.deadline) row(g, { title: 'This is an exam date', sub: 'Gaps stay short enough to see each canvas again before it', lead: tick(!!d.examCap), role: 'checkbox', checked: !!d.examCap, end: 'act', on: () => { d.examCap = !d.examCap; v.render(); } });
+  field(g, 'Finish by', 'date', d.deadline ?? '', (x) => { d.deadline = x || null; showExam(); });
+  // Shown and hidden in place: drawing the sheet again takes the keyboard from a date that is being typed.
+  const exam = row(g, { title: 'This is an exam date', sub: 'Gaps stay short enough to see each canvas again before it', lead: tick(!!d.examCap), role: 'checkbox', checked: !!d.examCap, end: 'act', on: () => { d.examCap = !d.examCap; v.render(); } });
+  const showExam = (): void => { if (d.deadline) exam.show(); else exam.hide(); };
+  showExam();
   const m = row(g, { title: 'Minutes a day', sub: 'Due canvases beyond this wait for tomorrow', end: 'none' });
   stepper(m, 'Minutes a day', d.minutes, 5, 5, (n) => { d.minutes = n; v.render(); });
 
@@ -167,7 +170,7 @@ export function drillSheet(v: SrsView, s: SheetParts): void {
     if (!f.cids.length) return;
     const q = d.query.trim(), preset = PRESETS.find((x) => x.q === q);
     v.closeSheet(true);
-    p.startDrill(f.cids, preset?.label ?? q, q);
+    void p.startDrill(f.cids, preset?.label ?? q, q).catch((e: Error) => console.error(e));
   };
   const go = primary(s.foot, 'Start drill', '', null, start);
   const note = s.foot.createDiv({ cls: 'csrs-quiet-line' });

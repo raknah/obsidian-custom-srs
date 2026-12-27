@@ -25,7 +25,8 @@ export class El {
   insertBefore(e: El, before: El) { e.remove(); e.parent = this; this.children.splice(this.children.indexOf(before), 0, e); return e; }
   get nextElementSibling(): El | null { const all = this.parent?.children ?? []; return all[all.indexOf(this) + 1] ?? null; }
   appendText(t: string) { this.text += t; }
-  setText(t: string) { this.text = t; }
+  get textContent(): string { return this.text + this.children.map((c) => c.textContent).join(''); } set textContent(t: string) { this.empty(); this.text = t; }
+  setText(t: string) { for (const c of this.children) c.parent = null; this.children = []; this.text = t; }
   empty() { for (const c of this.children) { c.parent = null; } if (doc.activeElement && !doc.activeElement.isConnected) doc.activeElement.blur(); /* as Chrome may */ this.children = []; this.text = ''; }
   setAttr(k: string, v: string) { this.attrs[k] = v; } setAttrs(o: Record<string, string>) { Object.assign(this.attrs, o); }
   getAttribute(k: string) { return this.attrs[k] ?? null; }
@@ -42,7 +43,7 @@ export class El {
   get clientHeight(): number { return this.high ?? this.parent?.clientHeight ?? 0; } set clientHeight(v: number) { this.high = v; }
   tabIndex = 0;
   setPointerCapture() {} releasePointerCapture() {}
-  getContext() { return { drawImage() {}, getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }) }; }
+  getContext() { return { drawImage() {}, fillRect() {}, getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }) }; }
   toBlob(f: (b: Blob) => void) { f(new Blob(["picture"])); }
   getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }; }
   remove() { const p = this.parent; if (p) p.children = p.children.filter((c) => c !== this); this.parent = null; }
@@ -60,7 +61,8 @@ export class El {
   closest(s: string): El | null { return this.is(s) ? this : this.parent?.closest(s) ?? null; }
   querySelector(s: string): El | null { return this.all().find((e) => e.is(s)) ?? null; }
   querySelectorAll(s: string): El[] { return this.all().filter((e) => e.is(s)); }
-  button(text: string | RegExp): El { const b = this.all().find((e) => e.tag === 'button' && (typeof text === 'string' ? e.text === text : text.test(e.text))); if (!b) throw new Error(`no button ${text}`); return b; }
+  /** By what it says; a button that is only a picture, by its name. */
+  button(text: string | RegExp): El { const is = (t: string) => (typeof text === 'string' ? t === text : text.test(t)), all = this.all().filter((e) => e.tag === 'button'), b = all.find((e) => is(e.text)) ?? all.find((e) => !e.text && !e.children.length && is(e.attrs['aria-label'] ?? '')); if (!b) throw new Error(`no button ${text}`); return b; }
 }
 export const page = (): El => { const e = new El(); e.root = true; return e; };
 export const doc: any = { activeElement: null, on: {} as Record<string, unknown>, createElement: (t: string) => new El(t), addEventListener() {}, removeEventListener() {} };
@@ -75,6 +77,9 @@ class Setting {
   setName(n: string) { this.name = n; this.el.dataset.setting = n; this.el.createDiv({ text: n }); return this; }
   setDesc(n: string) { this.el.createDiv({ text: n }); return this; }
   setHeading() { return this; }
+  /** As in Obsidian, where it is for chaining. So a promise that gives a Setting asks it for its answer, gets the same Setting, and asks for ever: Obsidian stands still. */
+  asked = 0;
+  then(f: (s: this) => unknown) { if (++this.asked > 20) throw new Error('A promise gives a Setting, and never ends'); f(this); return this; }
   addButton(f: (b: any) => void) {
     const e = this.el.createEl('button');
     const b: any = { buttonEl: e, get disabled() { return e.disabled; }, setButtonText(t: string) { e.text = t; return b; }, setCta() { return b; }, setWarning() { return b; }, setDisabled(d: boolean) { e.disabled = d; return b; }, setTooltip() { return b; }, setIcon() { return b; },
@@ -83,13 +88,26 @@ class Setting {
   }
   addText(f: (t: any) => void) { return this.field('input', f); }
   addTextArea(f: (t: any) => void) { return this.field('textarea', f); }
-  private field(tag: string, f: (t: any) => void) { const e = this.el.createEl(tag); const t: any = { inputEl: e, getValue: () => e.value, setValue(v: string) { e.value = v; return t; }, setPlaceholder() { return t; }, onChange(g: (v: string) => void) { e.oninput = () => g(e.value); return t; } }; f(t); return this; }
+  private field(tag: string, f: (t: any) => void) { const e = this.el.createEl(tag); const t: any = { inputEl: e, getValue: () => e.value, setValue(v: string) { e.value = v; return t; }, setPlaceholder(v: string) { e.placeholder = v; return t; }, onChange(g: (v: string) => void) { e.oninput = () => g(e.value); return t; } }; f(t); return this; }
   addDropdown(f: (d: any) => void) { const d: any = new Proxy({}, { get: (_t, k) => (k === 'then' ? undefined : () => d) }); f(d); return this; }
-  addToggle(f: (d: any) => void) { return this.addDropdown(f); }
-  addExtraButton(f: (d: any) => void) { return this.addDropdown(f); }
+  /** A toggle keeps what it shows, and `set` is you pressing it. */
+  addToggle(f: (d: any) => void) {
+    const e = this.el.createDiv({ cls: 'toggle' });
+    const d: any = new Proxy({}, { get: (_t, k) => (k === 'then' ? undefined : k === 'setValue' ? (v: boolean) => { e.checked = v; return d; } : k === 'onChange' ? (g: (v: boolean) => unknown) => { e.set = (v: boolean) => { e.checked = v; return g(v); }; return d; } : () => d) });
+    f(d); return this;
+  }
+  /** A slider: `input` while you drag, `change` when you let go. */
+  addSlider(f: (s: any) => void) { const e = this.el.createEl('input'); const d: any = { sliderEl: e, getValue: () => Number(e.value), setLimits() { return d; }, setDynamicTooltip() { return d; }, setValue(v: number) { (e as any).value = v; return d; } }; f(d); return this; }
+  addColorPicker(f: (d: any) => void) { return this.addDropdown(f); }
+  addExtraButton(f: (b: any) => void) {
+    const e = this.el.createEl('button');
+    const b: any = { extraSettingsEl: e, setIcon() { return b; }, setTooltip(t: string) { e.setAttr('aria-label', t); return b; }, setDisabled(d: boolean) { e.disabled = d; return b; }, onClick(g: () => unknown) { e.press = async () => { if (!e.disabled) await g(); }; return b; } };
+    f(b); return this;
+  }
 }
-class Component { load() {} unload() {} register() {} registerEvent() {} registerInterval() {} registerEditorExtension() {} registerMarkdownPostProcessor() {} registerDomEvent(el: El, t: string, f: (e: any) => void) { el.addEventListener?.(t, f); } addChild(c: unknown) { return c; } }
+class Component { load() {} unload() {} register() {} registerEvent() {} registerInterval() {} registerEditorExtension() {} registerMarkdownPostProcessor() {} registerDomEvent(el: El, t: string, f: (e: any) => void) { el.addEventListener?.(t, f); } addChild(c: unknown) { return c; } removeChild() {} }
 class Modal extends Component { setTitle() {} app: any; contentEl = page(); titleEl = page(); modalEl = page(); constructor(app: any) { super(); this.app = app; } shut = false; open() { (this as any).onOpen?.(); } close() { this.shut = true; (this as any).onClose?.(); } }
+class SuggestModal extends Modal { setPlaceholder() {} setInstructions() {} getSuggestions(_q: string): any { return []; } choose(q: string, i = 0): any { const x = this.getSuggestions(q)[i]; (this as any).onChooseSuggestion(x, {}); return x; } }
 class Plugin extends Component { app: any; manifest = { id: 'x', name: 'X' }; constructor(app: any) { super(); this.app = app; }
   registerView() {} addRibbonIcon() {} addCommand() {} addSettingTab() {} addStatusBarItem() { return new El(); } async loadData() { return null; } async saveData() {} }
 class ItemView extends Component { addAction() {} async onOpen() {} app: any; leaf: any; contentEl = page(); containerEl = page(); constructor(leaf: any) { super(); this.leaf = leaf; this.app = leaf?.app; } async setState() {} getState() { return {}; } }
@@ -98,7 +116,7 @@ export class TFile { path: string; name: string; basename: string; extension: st
 export class FileSystemAdapter { base: string; constructor(base = '') { this.base = base; } getBasePath() { return this.base; } }
 class Notice { constructor(t: string) { notices.push(String(t)); } }
 
-export const obsidian: Record<string, any> = { Platform: { isMacOS: true, isMobile: false } as Record<string, boolean>, Component, Modal, Plugin, ItemView, FileView: ItemView, TextFileView: ItemView, PluginSettingTab: class extends Component { app: any; containerEl = page(); constructor(app: any) { super(); this.app = app; } hide() {} }, Setting, Notice, TFile, TAbstractFile: TFile, TFolder: class TFolder {}, FileSystemAdapter, Menu: Component, Scope: Component,
+export const obsidian: Record<string, any> = { requireApiVersion: () => true, Platform: { isMacOS: true, isMobile: false } as Record<string, boolean>, Component, Modal, SuggestModal, Plugin, ItemView, FileView: ItemView, TextFileView: ItemView, PluginSettingTab: class extends Component { app: any; containerEl = page(); constructor(app: any) { super(); this.app = app; } hide() {} }, Setting, Notice, TFile, TAbstractFile: TFile, TFolder: class TFolder {}, FileSystemAdapter, Menu: Component, Scope: class { keys: { mods: string[]; key: string; fn: (e: any) => unknown }[] = []; register(mods: string[], key: string, fn: (e: any) => unknown) { this.keys.push({ mods, key, fn }); } unregister() {} },
   setIcon() {}, loadPdfJs: async () => ({}), getLinkpath: (l: string) => l.split('|')[0].split('#')[0], normalizePath: (p: string) => p.replace(/\/+/g, '/').replace(/^\/|\/$/g, ''), debounce: (f: unknown) => f, requestUrl: async () => ({ status: 500, headers: {} }), parseYaml: (t: string) => Object.fromEntries(t.split('\n').filter((l) => /^[\w()-]+:/.test(l)).map((l) => { const i = l.indexOf(':'); return [l.slice(0, i), l.slice(i + 1).trim().replace(/^"|"$/g, '')]; })), getFrontMatterInfo: () => ({ contentStart: 0 }), MarkdownRenderer: { async render() {} } };
 
 /** The exports of one source file, run against the stubs. */
@@ -107,7 +125,7 @@ export function adapter<T = Record<string, any>>(file: string): T {
   const mod = { exports: {} as T };
   const real = createRequire(import.meta.url);
   const need = (n: string) => (obsidian.Platform.isMobile && ['fs', 'os', 'path'].includes(n) ? (() => { throw new Error(`no ${n} on a phone`); })() : n === 'obsidian' ? obsidian : n === '@codemirror/view' ? { ViewPlugin: { fromClass: () => ({}) }, EditorView: { updateListener: { of: () => ({}) } } } : n.startsWith('@') || n === 'electron' ? {} : real(n));
-  const window: any = { setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, document: doc, matchMedia: () => ({ matches: true }) };
+  const window: any = { setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, document: doc, matchMedia: () => ({ matches: true }), getSelection: () => null };
   runInNewContext(code, { module: mod, exports: mod.exports, require: need, console, process, Buffer, TextEncoder, TextDecoder, URL, URLSearchParams, Blob, Response, CompressionStream, DecompressionStream, structuredClone, setTimeout, clearTimeout, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, crypto, CSS: { escape: (s: string) => s },
     createSpan: (o?: any) => new El('span', o), createFragment: (f?: (e: El) => void) => { const e = new El('fragment'); f?.(e); return e; },
     window, activeWindow: window, document: doc, activeDocument: doc, HTMLElement: El, HTMLInputElement: El, HTMLTextAreaElement: El, Node: El, Element: El, navigator: { platform: 'MacIntel' }, Map, Date, Math, JSON, Intl, performance });

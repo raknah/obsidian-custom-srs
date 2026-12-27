@@ -1,4 +1,4 @@
-[Custom SRS](../README.md) › [Learning](learning.md) · **Choosing** · [Languages](languages.md) · [Browser](browser.md) · [Settings](settings.md) · [Your data](data.md)
+[Custom SRS](../README.md) › [Learning](learning.md) | [Facts](facts.md) | [Poems](poems.md) | **Choosing** | [Languages](languages.md) | [Browser](browser.md) | [Settings](settings.md) | [Your data](data.md)
 
 # Choosing what you study
 
@@ -37,11 +37,15 @@ Tick the ones you study now in *What counts*. The others keep their schedule and
 
 A plan is *What counts*, remembered, with a finish date and minutes a day. Make one with *New plan* on the same sheet. The page then shows the days left and how many canvases to read a day.
 
+![A plan is chosen, and the panel then counts only its canvases and the days left](../images/plan.gif)
+
 Tick *This is an exam date* and intervals leave room for a few last reviews before it.
 
 ## Drills
 
 A drill is a temporary deck: go through it once and it is gone. Press *New drill* on the Canvases page and pick a preset, such as *Missed last time*, or type any [search](browser.md#search).
+
+![A drill of the canvases missed last time is started, and the first is recalled](../images/drill.gif)
 
 Cards that are due get a real rating. The others are practice: your misses are noted, and no date moves.
 

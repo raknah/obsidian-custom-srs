@@ -54,5 +54,5 @@ export const QUERY_HELP: Record<string, string> = {
   canvases: 'is:new is:learning is:due is:today is:missed is:unread is:hidden is:current · flag:red flag:any · lapses>2 · tag: curriculum: subject: group: path: · -negates (-path:individual)',
   words: 'flag:red flag:any is:new is:met is:due is:nopicture is:noaudio is:memory is:function is:basic · lapses>2 · lang: kind: tag: · -negates',
   sentences: 'flag:red flag:any is:due is:new · lang: source:mine source:generated · -negates',
-  facts: 'template: tag: · -negates',
+  facts: 'is:new is:learning is:due is:later is:found is:aside is:check · flag:red flag:any · lapses>2 · tag: template: · -negates',
 };

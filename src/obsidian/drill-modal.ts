@@ -102,6 +102,6 @@ export class DrillModal extends Modal {
     const f = this.found();
     if (!f.cids.length) return;
     this.close();
-    this.plugin.startDrill(f.cids, 'Chosen in the browser', '(chosen in the browser)');
+    void this.plugin.startDrill(f.cids, 'Chosen in the browser', '(chosen in the browser)').catch((e: Error) => console.error(e));
   }
 }

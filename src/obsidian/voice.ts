@@ -31,19 +31,20 @@ export class Voice {
   private get times(): number { return Math.round(within(this.h.how().voiceTimes, TIMES)); }
   private get speed(): number { return within(this.h.how().voiceSpeed, SPEED); }
 
-  start(url: string, sentence: boolean): void {
+  /** `ended`: it has been said as often as it should, or cannot be; not when it was stopped. */
+  start(url: string, sentence: boolean, ended?: () => void): void {
     this.stop();
     const sound = this.h.make ? this.h.make(url) : new Audio(url) as Sound;
     const mine = this.now = { sound, sentence, said: 0, wait: 0 };
     const say = () => {
       if (this.now !== mine) return;
       if (sentence) sound.playbackRate = this.speed;
-      sound.play().catch(() => { if (this.now === mine) this.now = null; });
+      sound.play().catch(() => { if (this.now === mine) { this.now = null; ended?.(); } });
     };
     sound.onended = () => {
       if (this.now !== mine) return;
       mine.said++;
-      if (!sentence || mine.said >= this.times) { this.now = null; return; }
+      if (!sentence || mine.said >= this.times) { this.now = null; ended?.(); return; }
       mine.wait = window.setTimeout(say, this.h.gap ?? 700);
     };
     say();

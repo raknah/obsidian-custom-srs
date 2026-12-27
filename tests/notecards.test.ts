@@ -21,6 +21,11 @@ test('inline: list bullets and quote marks are not part of the card', () => {
   assert.deepEqual(fronts('- A :: B #flashcard\n> C :: D #flashcard\n1. E :: F #flashcard'), [['inline', 'A', 'B'], ['inline', 'C', 'D'], ['inline', 'E', 'F']]);
 });
 
+test('a quotation kept from a book is no card because its note is tagged; a line you tagged yourself is one', () => {
+  const note = '> [!hl|idea] `p 3` [[a.pdf#page=3|↗]]\n> The method :: is a word of the author.\n\nMine :: yes\n\n> Plain quote :: his too\n', on = { ...DEFAULT_NOTECARDS }, all = { ...DEFAULT_NOTECARDS, tag: '' };
+  for (const [fm, s] of [[{ tags: ['flashcard'] }, on], [null, all]] as const) assert.deepEqual(parseNote('a.md', note, fm, s).cards.map((c) => c.front), ['Mine', 'Plain quote']);
+  assert.deepEqual(parseNote('a.md', note.replace('author.', 'author. #flashcard'), null, on).cards.map((c) => c.front), ['The method']);
+});
 test('reversed: ::: makes both directions with distinct ids', () => {
   const r = parseNote('n.md', 'der Apfel ::: the apple #flashcard', null);
   assert.deepEqual(r.cards.map((c) => [c.front, c.back]), [['der Apfel', 'the apple'], ['the apple', 'der Apfel']]);
@@ -145,4 +150,38 @@ test('scope: folders, exclusions, and folders starting with _ or . never read', 
   assert.equal(noteInScope('other/d.md', s), false);
   assert.equal(noteInScope('notes/_srs/e.md', S), false);
   assert.equal(noteInScope('anything/f.md', S), true);
+});
+
+// Expected values taken from the split by lookbehind this replaced: a card is recognised by its text, so not a character may move.
+test('tableCells: bars escaped, doubled, leading, trailing, empty', () => {
+  const table: [string, string[]][] = [
+  ["", [""]],
+  ["|", [""]],
+  ["||", [""]],
+  ["|||", ["",""]],
+  ["a", ["a"]],
+  ["a|b", ["a","b"]],
+  ["| a | b |", ["a","b"]],
+  ["  | a | b |  ", ["a","b"]],
+  ["||a||", ["","a",""]],
+  ["| a || b |", ["a","","b"]],
+  ["a \\| b", ["a | b"]],
+  ["| a \\| b | c |", ["a | b","c"]],
+  ["| a \\\\| b |", ["a \\| b"]],
+  ["| a \\\\\\| b |", ["a \\\\| b"]],
+  ["|\\|", ["\\"]],
+  ["\\|", ["\\"]],
+  ["\\||", ["|"]],
+  ["| \\| |", ["|"]],
+  ["\\|a|b\\|", ["|a","b\\"]],
+  ["| a \\|", ["a \\"]],
+  ["a\\|b\\|c", ["a|b|c"]],
+  ["|a|\\||b|", ["a","|","b"]],
+  ["| \\ | x\\ |", ["\\","x\\"]],
+  ["| a |\\\\|", ["a","\\\\"]],
+  ["![[a.png\\|100]] | [[n\\|alias]]", ["![[a.png|100]]","[[n|alias]]"]],
+  ["| α \\| 😀 | é |", ["α | 😀","é"]],
+  ["| a\t|\tb |", ["a","b"]],
+  ];
+  for (const [row, cells] of table) assert.deepEqual(tableCells(row), cells, JSON.stringify(row));
 });

@@ -1,4 +1,5 @@
 /** The Languages page and what lies under it: Words with their sets, Sentences, choosing pictures. */
+import { earThere } from './ear.ts';
 import { Notice, Platform } from 'obsidian';
 import type { SrsView } from './view.ts';
 import { counts, countsLine, group, groupNote, icon, keepGoing, meter, primary, row, rowAction, secondary, stepper, tick, tomorrowLine } from './parts.ts';
@@ -81,6 +82,19 @@ export function languagesPage(v: SrsView, el: HTMLElement): void {
     const waiting = w.queue.filter((q) => q.kind === 'sentence' && q.lang === l.code).length;
     row(s, { title: 'Sentences', sub: course?.line || [saved ? `${saved} saved` : 'Built from words you’ve met', waiting ? `${waiting} in Learn now` : ''].filter(Boolean).join(', '), lead: 'message-square', on: () => v.push('sentences') });
   }
+  poemsRow(v, el);
+}
+
+/** The way to the poems. A number stands there only for one you are learning by heart. */
+export function poemsRow(v: SrsView, el: HTMLElement): void {
+  const g = group(el);
+  row(g, { title: 'Poems', sub: 'One at a time, for their own sake', lead: 'feather', end: 'out', on: () => void v.plugin.openPoems() });
+  byHeartRow(v, g);
+}
+/** What waits of the poems you learn, and nothing when none does. They are apart from Learn (DEFAULT). */
+export function byHeartRow(v: SrsView, g: HTMLElement): void {
+  const w = v.plugin.lessons?.today();
+  if (w?.queue.length) row(g, { title: 'By heart', sub: `${w.queue.length} ${w.queue.length === 1 ? 'line' : 'lines'} to say`, lead: 'heart', end: 'out', on: () => void v.plugin.openPoemLearn(null) });
 }
 
 /** The next new words, as Learn will show them: picture first. A word with no picture yet shows itself. */
@@ -110,6 +124,7 @@ function emptyLanguages(v: SrsView, el: HTMLElement): void {
   primary(el, 'Add a language', '', 'plus', () => p.openSettings('languages'));
   const b = p.vocabSettings().base;
   if (b.code) row(group(el), { title: `More words in ${b.name}`, sub: 'Precise words, each used in a sentence of your own', lead: 'quote', end: 'act', on: () => setNow(v, b.code, true) });
+  poemsRow(v, el);
 }
 
 export function resume(v: SrsView, code: string): void { setNow(v, code, true); }
@@ -202,6 +217,7 @@ export function sentencesPage(v: SrsView, el: HTMLElement): void {
     stepper(row(g, { title: 'New sentences a day', end: 'none' }), 'New sentences a day', s.newSentences, 0, 5, (n) => void saveVocab(v, { newSentences: n }));
     if (lc.courseOf(l.code)?.items.some((x) => x.gloss)) row(g, { title: 'Word by word', sub: 'What each word means, under the sentence', lead: tick(s.wordByWord), role: 'checkbox', checked: s.wordByWord, end: 'act', on: () => void saveVocab(v, { wordByWord: !s.wordByWord }) });
     if (lc.courseOf(l.code)?.items.some((x) => x.ipa)) row(g, { title: 'Pronunciation', sub: 'How each word sounds, in IPA', lead: tick(s.wordSounds), role: 'checkbox', checked: s.wordSounds, end: 'act', on: () => void saveVocab(v, { wordSounds: !s.wordSounds }) });
+    if (earThere()) row(g, { title: 'Show it when said right', sub: 'With the microphone on, a returning sentence shows itself', lead: tick(s.saidShows), role: 'checkbox', checked: s.saidShows, end: 'act', on: () => void saveVocab(v, { saidShows: !s.saidShows }) });
     if (t.met) row(g, { title: 'Practise', sub: 'Sentences written from the words you’ve met', lead: 'message-square', end: 'out', on: () => void p.openVocab('practice', l.code) });
   }
   const r = row(g, { title: 'Sentences a round', end: 'none' });

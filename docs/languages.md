@@ -1,4 +1,4 @@
-[Custom SRS](../README.md) › [Learning](learning.md) · [Choosing](choosing.md) · **Languages** · [Browser](browser.md) · [Settings](settings.md) · [Your data](data.md)
+[Custom SRS](../README.md) › [Learning](learning.md) | [Facts](facts.md) | [Poems](poems.md) | [Choosing](choosing.md) | **Languages** | [Browser](browser.md) | [Settings](settings.md) | [Your data](data.md)
 
 # Languages
 
@@ -12,12 +12,13 @@
 - [Sentences](#sentences)
 - [Sentences in order](#sentences-in-order)
 - [More words in English](#more-words-in-english)
+- [Words from your reading](#words-from-your-reading)
 
 ## How a word is learnt
 
 The front shows pictures and no English. The back shows the word, its sound, IPA and a sentence. Press **E** if you need the English: the word's, and each sentence's.
 
-![Front: two photographs of a hedgehog. Back: the Greek word, IPA and part of speech](../images/word.jpg)
+![Words are recalled from sentences with a gap, and then shown with more sentences](../images/words.gif)
 
 One note serves every language you learn. Here the German side of another word, and a Greek word met for the first time:
 
@@ -39,9 +40,11 @@ Press the **Add a word** icon in the left ribbon, *New word* on the Languages pa
 2. **Look at what was found**: the word with its article, its English, an example, pictures. Correct anything. The round arrow by the example shows another one.
 3. **Cmd/Ctrl + Enter** adds it, and the window is ready for the next word. Nothing is written before that.
 
+![A Greek word is typed in Latin letters, a photograph is chosen, and its note is made](../images/addword.gif)
+
 A word you already have shows its note as it is, and you can add an example or a picture to it. *Also in …* looks up the same thing in another of your languages.
 
-The words come from Wiktionary, the examples from Tatoeba. It works with no accounts at all. Two optional helpers:
+The words come from Wiktionary, the examples from Tatoeba. [Your data](data.md#what-goes-online-and-what-it-reads-outside-your-vault) says what is sent. It works with no accounts at all. Two optional helpers:
 
 - **DeepL** translates. Add a key in *Settings > Languages*.
 - **A model on your own computer**, through [LM Studio](https://lmstudio.ai) or any OpenAI-compatible server, suggests picture searches and names words Wiktionary lacks.
@@ -124,6 +127,8 @@ With a **course file**, *Sentences* gives you sentences in an order where each a
 
 Press *Start* on the Sentences page, or use the command *Languages: sentence session*.
 
+![Greek sentences come one by one, with the sound and meaning of each word below](../images/sentences.gif)
+
 - **A new sentence** shows its English, and the sentence with the sound and meaning of each word under it. Repeat it aloud. You can also write or dictate it. **Enter** goes on.
 - **A returning one** shows only the English. Say it first. **Enter** shows the sentence and puts dots under what you wrote differently. **Enter** again means you knew it; **Shift + Enter** asks it again soon.
 - **Cmd/Ctrl + Z**, or the arrow at the top, takes back the last step. The key works while the line is empty. **Esc** closes.
@@ -172,6 +177,20 @@ lang: en
 - **A new word** counts once you have written a sentence of your own with it.
 - **Find a word**: describe a feeling roughly, and the local model picks words from your list that may fit.
 
-Without a model, sentences are kept without a comment and *Find a word* is a plain search. What you write goes only to the model on your computer.
+Without a model, sentences are kept without a comment and *Find a word* is a plain search. What you write goes to the model at the address in Settings, which by default is on your computer.
+
+## Words from your reading
+
+A word you came across can be kept with its meaning, without writing a sentence first. It is part of *More words in English*, which is switched on by itself when you keep your first word from [Literature Reader](https://github.com/raknah/obsidian-literature-reader).
+
+- **While reading a PDF** in Literature Reader, double-click a word and press **W**. It is kept with its meaning, the sentence it stood in and *My reading*, which is how you understand it.
+- **Anywhere else**, use *New word* on the page for your own language, or the command *Languages: add the selected or copied word (jargon)*.
+- **One note a word**, however often you meet it. Each new sentence is added to it.
+- **The same day.** Learn asks for a kept word from the day you keep it: the meaning first, and on a later day a sentence of your own. *Ask for a kept word the same day*, in *Settings > Languages*, turns this off.
+- **A day's share.** At most 10 kept words are asked for the first time in one day, the oldest first.
+
+**Details**, in *New word* for a word you have or in the reader after **W**, shows what the note says: meaning, your reading, kind, field and the word in your other languages. What is found for those languages is only offered. It comes from Wiktionary, and from DeepL if you have saved a key. With an example it gets a card of its own in that language.
+
+**Meanings** are taken from your own note if it defines the word, else from Wiktionary or Wikipedia. Each has a switch under *Meanings* in *Settings > Languages*, and can be moved earlier. If none has the word, the word it is made from is looked up, such as *subitism* for *subitist*.
 
 Next: [Browser and search](browser.md)

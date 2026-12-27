@@ -25,8 +25,8 @@ import { kbd, keyButton, letterOf, strip } from './parts.ts';
 import { Voice } from './voice.ts';
 
 export const VOCAB_VIEW = 'csrs-vocab';
-/** How Learn opens this view: which cards, and what follows them (the canvases). */
-export interface VocabStart { then?: { label: string; count: number; run: () => void } | null }
+/** How Learn opens this view: which cards, and what follows them (facts, canvases). */
+export interface VocabStart { then?: { label: string; detail: string; run: () => void } | null }
 /** A word shown whole for the first time, inside Learn; its first card follows a few cards later. */
 /** `word`: from the base language's list, with no note yet. */
 interface MeetItem { meet: true; concept: string; lang: string; word?: string }
@@ -80,7 +80,9 @@ export class VocabView extends ItemView {
     });
     this.course = new SentenceSession({
       get lc() { return lc(); }, redraw: () => this.draw(), refresh: () => this.plugin.refreshPanel(), close: () => this.leaf.detach(),
-      play: (file) => this.play([file], '', true)(), stop: () => this.voice.stop(), voice: (el, again, key) => this.voice.draw(el, again, key),
+      play: (file, ended) => this.play([file], '', true, ended)(), stop: () => this.voice.stop(), voice: (el, again, key) => this.voice.draw(el, again, key),
+      // Not in a tab Obsidian restored at start-up: only you open the microphone.
+      mic: { on: () => this.begun && this.plugin.vocabSettings().mic, shows: () => this.plugin.vocabSettings().saidShows, set: (mic) => { this.plugin.data.vocab = { ...this.plugin.data.vocab, mic }; void this.plugin.saveSettings(); } },
       keepGoing: async (code) => { await this.plugin.keepGoing({ words: true, lang: code }); this.start('sentences', code); },
     });
   }
@@ -96,6 +98,10 @@ export class VocabView extends ItemView {
     this.scope = new Scope(this.app.scope);
     this.scope.register(null, null, (e) => { this.onKey(e); return e.defaultPrevented ? false : undefined; });
     this.contentEl.tabIndex = 0;
+    // A session in a tab behind another does not listen.
+    const away = () => { if (this.mode === 'sentences') this.course.away(!this.contentEl.isShown()); };
+    this.registerEvent(this.app.workspace.on('active-leaf-change', away));
+    this.registerEvent(this.app.workspace.on('layout-change', away));
     this.draw();
   }
 
@@ -111,7 +117,7 @@ export class VocabView extends ItemView {
     if (this.mode === 'sentences') return this.begun || this.course.answered ? this.course.progress() : null;
     // A tab Obsidian restored at start-up shows its cards, but it is no session until you start or answers one.
     if (this.mode === 'practice' || !this.queue.length || this.i >= this.queue.length || (!this.begun && !this.history.length)) return null;
-    const then = this.then ? `, then ${this.then.count} canvas${this.then.count === 1 ? '' : 'es'}` : '';
+    const then = this.then ? `, ${this.then.detail}` : '';
     return { title: this.mode === 'learn' ? 'New words' : 'Learning', detail: `${this.i + 1} of ${this.queue.length}${then}`, part: this.i / this.queue.length };
   }
 
@@ -291,13 +297,13 @@ export class VocabView extends ItemView {
     else h.setText(text);
   }
 
-  private play(files: string[], from: string, sentence = false): () => void {
+  private play(files: string[], from: string, sentence = false, ended?: () => void): () => void {
     return () => {
       if (!files.length) return;
       const f = files[Math.floor(Math.random() * files.length)];
       const url = this.lc.resourceUrl(f, from);
-      if (!url) { new Notice(`Sound not found: ${f}`); return; }
-      this.voice.start(url, sentence);
+      if (!url) { new Notice(`Sound not found: ${f}`); ended?.(); return; }
+      this.voice.start(url, sentence, ended);
     };
   }
 
@@ -619,7 +625,7 @@ export class VocabView extends ItemView {
     if (w.later.length) body.createEl('p', { cls: 'csrs-sub', text: `${w.later.length === 1 ? '1 is' : `${w.later.length} are`} still being learned. Come back from ${w.later[0].at.slice(11, 16)}.` });
     const held = this.plugin.heldBack(w, this.only).words;
     if (held) body.createEl('p', { cls: 'csrs-sub', text: `${held.toLocaleString('en')} more ${held === 1 ? 'waits' : 'wait'} behind your daily minutes.` });
-    else if (w.waiting) body.createEl('p', { cls: 'csrs-sub', text: `${w.waiting.toLocaleString('en')} more can wait for another day.`, attr: { title: 'Another card of the same word came up today' } });
+    else if (w.waiting) body.createEl('p', { cls: 'csrs-sub', text: `${w.waiting.toLocaleString('en')} more can wait for another day.`, attr: { title: 'Not asked today: a card of the same word came up, or the day has its new words' } });
     const foot = card.createDiv({ cls: 'csrs-vfoot is-center' });
     if (this.then) {
       const t = this.then;
@@ -850,7 +856,7 @@ export class VocabView extends ItemView {
 
   // ---- keys ---------------------------------------------------------------------------------------
 
-  /** On to the canvases. The finished words tab closes, so that the day leaves no tabs behind. */
+  /** On to what follows. The finished words tab closes, so that the day leaves no tabs behind. */
   private goOn(t: { run: () => void }): void { this.then = null; t.run(); this.leaf.detach(); }
 
   private onKey(e: KeyboardEvent): void {

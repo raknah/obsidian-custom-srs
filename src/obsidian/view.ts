@@ -10,23 +10,24 @@ import { icon, meter, pressable } from './parts.ts';
 import { todayPage } from './page-today.ts';
 import { canvasesPage, checkPage, subjectPage, vaultPage } from './page-canvases.ts';
 import { languagesPage, picturesPage, sentencesPage, wordsPage } from './page-languages.ts';
+import { deckPage, factsPage, factsSheet, FIRST_ROWS, foundInPage, foundPage, leftOutPage, lostPage } from './page-facts.ts';
 import { findPage, knownPage, lookingPage, type Finding } from './page-own.ts';
 import { drillSheet, languageSheet, planSheet, scopeSheet, setSheet, tagSheet, type DrillDraft, type PlanDraft } from './sheets.ts';
 import type { WordSet } from '../core/vocab.ts';
 import type { PicturePicker } from './picture-picker.ts';
 
 export const VIEW_TYPE = 'canvas-srs-main';
-export type Tab = 'today' | 'canvases' | 'languages';
-export type Deeper = 'subject' | 'check' | 'vault' | 'words' | 'sentences' | 'pictures' | 'find' | 'looking' | 'known-words';
-export type Sheet = 'scope' | 'tag' | 'plan' | 'drill' | 'language' | 'set';
+export type Tab = 'today' | 'canvases' | 'languages' | 'facts';
+export type Deeper = 'subject' | 'check' | 'vault' | 'words' | 'sentences' | 'pictures' | 'find' | 'looking' | 'known-words' | 'found' | 'found-in' | 'deck' | 'left-out' | 'lost';
+export type Sheet = 'scope' | 'tag' | 'plan' | 'drill' | 'language' | 'set' | 'facts';
 interface Place { page: Tab | Deeper; key?: string; scroll: number }
-const TABS: [Tab, string][] = [['today', 'Today'], ['canvases', 'Canvases'], ['languages', 'Languages']];
+const TABS: [Tab, string][] = [['today', 'Today'], ['canvases', 'Canvases'], ['languages', 'Languages'], ['facts', 'Facts']];
 
 export class SrsView extends ItemView {
   readonly plugin: CanvasSrsPlugin;
   private tab: Tab = 'today';
   /** Where you are in each tab: coming back to a tab finds it as you left it. */
-  private stacks: Record<Tab, Place[]> = { today: [{ page: 'today', scroll: 0 }], canvases: [{ page: 'canvases', scroll: 0 }], languages: [{ page: 'languages', scroll: 0 }] };
+  private stacks: Record<Tab, Place[]> = { today: [{ page: 'today', scroll: 0 }], canvases: [{ page: 'canvases', scroll: 0 }], languages: [{ page: 'languages', scroll: 0 }], facts: [{ page: 'facts', scroll: 0 }] };
   private sheets: Sheet[] = [];
   private sheetScroll = 0;
   private opening = false;
@@ -35,6 +36,10 @@ export class SrsView extends ItemView {
   // What pages and sheets remember while the panel is open.
   readonly openGroups = new Set<string>();
   query = '';
+  /** Cards found in the notes that you do not want (ids); null until you open the page. */
+  unticked: Set<string> | null = null;
+  /** Rows drawn of a long list. */
+  shownRows = FIRST_ROWS;
   hideRead = false;
   planDraft: PlanDraft | null = null;
   drillDraft: DrillDraft = { query: 'is:missed', limit: 20, order: 'random' };
@@ -78,7 +83,7 @@ export class SrsView extends ItemView {
   push(page: Deeper, key?: string, tab: Tab = this.tab): void {
     this.keep();
     if (tab !== this.tab) { this.tab = tab; this.stacks[tab] = [{ page: tab, scroll: 0 }]; }
-    this.query = '';
+    this.query = ''; this.shownRows = FIRST_ROWS;
     this.stack.push({ page, key, scroll: 0 });
     this.sheets = []; this.render();
   }
@@ -181,6 +186,12 @@ export class SrsView extends ItemView {
       case 'find': return findPage(this, el);
       case 'looking': return lookingPage(this, el);
       case 'known-words': return knownPage(this, el);
+      case 'facts': return factsPage(this, el);
+      case 'found': return foundPage(this, el);
+      case 'found-in': return foundInPage(this, el, p.key ?? '');
+      case 'deck': return deckPage(this, el, p.key ?? '');
+      case 'left-out': return leftOutPage(this, el);
+      case 'lost': return lostPage(this, el);
     }
   }
 
@@ -209,6 +220,7 @@ export class SrsView extends ItemView {
       case 'drill': drillSheet(this, parts); break;
       case 'language': languageSheet(this, parts); break;
       case 'set': setSheet(this, parts); break;
+      case 'facts': factsSheet(this, parts); break;
     }
     if (!foot.childElementCount) foot.remove();
     body.scrollTop = this.sheetScroll;
@@ -231,7 +243,7 @@ export class SrsView extends ItemView {
   // ---- what pages share ---------------------------------------------------------------------------
 
   /** The page's head: a named way back, the title (which is the filter when it opens a sheet), and its two buttons. */
-  head(el: HTMLElement, o: { title: string; sub?: string; back?: string; sheet?: Sheet; browse?: { tab: 'canvases' | 'words' | 'sentences'; query?: string }; more?: (m: Menu) => void }): void {
+  head(el: HTMLElement, o: { title: string; sub?: string; back?: string; sheet?: Sheet; browse?: { tab: 'canvases' | 'words' | 'sentences' | 'facts'; query?: string }; more?: (m: Menu) => void }): void {
     const h = el.createDiv({ cls: 'csrs-head-block' });
     if (o.back) {
       const b = h.createDiv({ cls: 'csrs-back' });

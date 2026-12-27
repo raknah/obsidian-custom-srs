@@ -5,6 +5,8 @@
  * set-up live in this device's data.json (the queue joins a subject change causes are logged).
  */
 import { HIDDEN_FOLDER } from './main.ts';
+import type { Source, SourceId } from '../core/look-up.ts';
+import { macHelper } from './words-api.ts';
 import { deeplUsage, isThisComputer, listModels } from '../core/sentences.ts';
 import { makeTemplate } from './new-word-modal.ts';
 import { obsidianHttp } from './language.ts';
@@ -33,7 +35,7 @@ interface Section {
 /** What you typed as a number; an emptied field is none, though JavaScript reads it as 0. */
 const numberIn = (text: string): number | null => { const n = Number(text); return text.trim() && Number.isFinite(n) ? n : null; };
 
-type FsrsTab = 'canvas' | 'vocab' | 'sentence';
+type FsrsTab = 'canvas' | 'vocab' | 'sentence' | 'fact';
 
 export class SrsSettingTab extends PluginSettingTab {
   readonly plugin: CanvasSrsPlugin;
@@ -78,7 +80,7 @@ export class SrsSettingTab extends PluginSettingTab {
         now: () => (eng ? `${eng.detectSubjects(cfg).filter((x) => !cfg.off.includes(x.id)).length} subjects, from ${cfg.source === 'tag' ? 'tags' : 'folders'}` : ''), draw: (el) => this.subjectsSection(el), engine: true },
       { id: 'languages', name: 'Languages', icon: 'languages', desc: 'Vocabulary notes, card directions, sentences and translation, native recordings.',
         now: () => v.languages.map((l) => l.name || l.code).filter(Boolean).join(', ') || 'none yet', draw: (el) => this.languages(el) },
-      { id: 'notes', name: 'Flashcards in notes', icon: 'sticky-note', desc: 'Cards written in your notes: the templates they follow, where to look. Found and counted; not scheduled yet.',
+      { id: 'notes', name: 'Flashcards in notes', icon: 'sticky-note', desc: 'Facts: how a card is written in a note, where to look, how many a day.',
         now: () => { const n = p.noteCardSettings(); return n.tag ? `#${n.tag}` : `${n.separator} separator`; }, draw: (el) => this.noteCards(el) },
       { id: 'flags', name: 'Flags', icon: 'flag', desc: 'Seven flags for any card, with names and colours you choose. Cmd+1 to 7 while learning.',
         now: () => { const n = Object.values(p.data.flagNames ?? {}).filter((x) => x?.trim()).length; return n ? `${n} named` : 'colour names'; }, draw: (el) => this.flagsSection(el) },
@@ -150,7 +152,7 @@ export class SrsSettingTab extends PluginSettingTab {
     const p = this.plugin;
     const d = p.data;
     this.heading(el, 'Pages of the panel', 'Today is always there. A page switched off only leaves the tabs: its cards stay in Learn.');
-    for (const [id, name] of [['canvases', 'Canvases'], ['languages', 'Languages']] as const) {
+    for (const [id, name] of [['canvases', 'Canvases'], ['languages', 'Languages'], ['facts', 'Facts']] as const) {
       const hide = d.panel?.hide ?? [];
       new Setting(el).setName(name).addToggle((t) => t.setValue(!hide.includes(id)).onChange(async (v) => {
         const now = d.panel?.hide ?? [];
@@ -219,7 +221,7 @@ export class SrsSettingTab extends PluginSettingTab {
     const eng = p.engine!;
     const tabs = el.createDiv({ cls: 'csrs-seg', attr: { role: 'tablist' } });
     const hasLang = p.vocabSettings().languages.length > 0;
-    for (const [k, label] of [['canvas', 'Canvases'], ['vocab', 'Words'], ['sentence', 'Sentences']] as [FsrsTab, string][]) {
+    for (const [k, label] of [['canvas', 'Canvases'], ['vocab', 'Words'], ['sentence', 'Sentences'], ['fact', 'Facts']] as [FsrsTab, string][]) {
       const b = tabs.createEl('button', { cls: `csrs-seg-btn${this.fsrsTab === k ? ' is-active' : ''}`, text: label, attr: { role: 'tab', 'aria-selected': String(this.fsrsTab === k) } });
       b.onclick = () => { this.fsrsTab = k; this.display(); };
     }
@@ -236,6 +238,11 @@ export class SrsSettingTab extends PluginSettingTab {
       this.heading(box, 'Canvases only');
       this.logged(box, 'scheduler.newPerDay', 'New canvases a day', 'At most this many New canvases start in Learn each day; the rest wait, in the order you signed them off. 0: no limit. Default 0.', 0);
       this.logged(box, 'scheduler.sizeWeight', 'Big-canvas handicap', `At its first rating a canvas's difficulty rises by this per doubling of cards above ${s.sizeRef}, so large canvases come back sooner. 0 turns it off. Default 1.5 (a heuristic, not fitted to data).`, 0, 5);
+      return;
+    }
+    if (this.fsrsTab === 'fact') {
+      this.intro(box, 'Flashcards in notes: kept in the log, so every device uses the same.');
+      this.fsrsFields(box, fsrsParamsOf(p.factSettings().fsrs), async (patch) => { await eng.setSetting('fsrs.fact', fsrsParamsOf({ ...p.factSettings().fsrs, ...patch })); p.refresh(); }, { learning: '1m 10m', relearning: '10m' });
       return;
     }
     if (!hasLang) { this.intro(box, 'Add a language under Languages first.'); return; }
@@ -329,10 +336,9 @@ export class SrsSettingTab extends PluginSettingTab {
       row.addText((t) => {
         t.setValue(p.data.flagNames?.[c] ?? '').setPlaceholder(c[0].toUpperCase() + c.slice(1));
         t.inputEl.addClass('csrs-input-word');
-        t.inputEl.addEventListener('change', async () => {
+        t.inputEl.addEventListener('change', () => {
           p.data.flagNames = { ...p.data.flagNames, [c]: t.getValue().trim() };
-          await p.saveSettings();
-          p.refresh();
+          void p.saveSettings().then(() => p.refresh()).catch((e: Error) => console.error(e));
         });
       });
       this.colorPick(row, p.data.flagColors?.[c], `--csrs-flag`, `csrs-flag-${c}`, async (x) => {
@@ -349,6 +355,22 @@ export class SrsSettingTab extends PluginSettingTab {
    * that review hides, and the card directions. Kept in this device's data.json. Concept notes are
    * read and counted (Scan, below); nothing is scheduled yet.
    */
+  /** Where a meaning is looked up: each source with its switch, and an arrow that lets it be asked earlier. */
+  private sources(el: HTMLElement, all: Source[], save: (all: Source[]) => void): void {
+    new Setting(el).setName('Meanings').setDesc(`${all.some((s) => s.on) ? 'Asked from the top; the first that has the word answers. If none has it, the word it is made from is looked up: subitism for subitist.' : 'All are off: no meaning is looked up, and you write it yourself.'} Only the word is sent, never its sentence. Also used by Literature Reader.`);
+    const about: Record<SourceId, [string, string]> = {
+      mac: ['The Mac’s dictionary', macHelper() ? 'Stays on this Mac.' : 'Not on this device: it needs a Mac and its small helper program. Nothing is sent.'],
+      wiktionary: ['Wiktionary', 'Online. A dictionary with many rare words.'],
+      wikipedia: ['Wikipedia', 'Online. The beginning of the article. It knows the most terms of a field.'],
+    };
+    all.forEach((s, i) => {
+      const [name, desc] = about[s.id];
+      new Setting(el).setName(name).setDesc(desc)
+        .addExtraButton((b) => b.setIcon('arrow-up').setTooltip(i ? `Ask ${name} earlier` : 'Is asked first').setDisabled(!i).onClick(() => { if (i) save(all.map((x, n) => (n === i - 1 ? s : n === i ? all[i - 1] : x))); }))
+        .addToggle((t) => t.setValue(s.on).onChange((on) => save(all.map((x) => (x === s ? { ...s, on } : x)))));
+    });
+  }
+
   private languages(el: HTMLElement): void {
     const p = this.plugin;
     const v: VocabSettings = p.vocabSettings();
@@ -429,12 +451,18 @@ export class SrsSettingTab extends PluginSettingTab {
     // The base language itself.
     box.createEl('h4', { cls: 'csrs-subhead', text: `More words in ${v.base.name}` });
     const study = (patch: Partial<VocabSettings['study']>, redraw = false) => save({ study: { ...p.vocabSettings().study, ...patch } }, redraw);
-    new Setting(box).setName(`Learn ${v.base.name} words`).setDesc(`Precise words from a word list, a few a day. Each counts once you have written a sentence of your own with it. Find a word goes the other way: from a feeling to the word. What you write stays on this computer.`)
+    new Setting(box).setName(`Learn ${v.base.name} words`).setDesc(`Precise words, a few a day. One from the word list counts once you have written a sentence of your own with it; one you kept counts from the start. Find a word goes the other way: from a feeling to the word. What you write stays on this computer.`)
       .addToggle((t) => t.setValue(v.study.on).onChange((x) => { v.study = { ...v.study, on: !x }; void study({ on: x }, true); }));
+    this.sources(box, v.sources, (sources) => void save({ sources }, true));
     if (v.study.on) {
-      const short = (name: string, desc: string, key: 'newPerDay' | 'minutes' | 'rewriteAfter' | 'spacing', lo: number, hi: number) =>
+      const short = (name: string, desc: string, key: 'newPerDay' | 'firstPerDay' | 'minutes' | 'rewriteAfter' | 'spacing', lo: number, hi: number) =>
         new Setting(box).setName(name).setDesc(desc).addText((t) => num(t, name, () => p.vocabSettings().study[key], lo, hi, (n) => void study({ [key]: n })));
       short('New words a day', 'Learn starts with them.', 'newPerDay', 0, 50);
+      new Setting(box).setName('New words from the word list').setDesc('Off: Learn asks only for words you kept while reading or added. Find a word searches the list either way.')
+        .addToggle((t) => t.setValue(v.study.list !== false).onChange((x) => void study({ list: x })));
+      new Setting(box).setName('Ask for a kept word the same day').setDesc('On: a word you keep in the morning can be learned in the evening. Off: it comes the next day.')
+        .addToggle((t) => t.setValue(v.study.sameDay !== false).onChange((x) => void study({ sameDay: x })));
+      short('New words from reading a day', 'Words you kept are asked for the oldest first, at most this many for the first time in one day.', 'firstPerDay', 0, 100);
       short('Minutes a day', 'For cards that come back. Your other languages keep their own.', 'minutes', 1, 600);
       short('New sentence after', 'Days. Once a word is known this long, its card asks for a new sentence instead of a gap.', 'rewriteAfter', 1, 3650);
       short('Keep near words apart', 'Days. Two words that are easily confused are not both new within this time.', 'spacing', 0, 365);
@@ -451,6 +479,10 @@ export class SrsSettingTab extends PluginSettingTab {
       .addText((t) => { t.setValue(v.filePrefix); onLeave(t.inputEl, (x) => void save({ filePrefix: x })); });
     new Setting(box).setName('Pictures and sounds folder').setDesc('Where pictures you pick are saved, so review works offline.')
       .addText((t) => { t.setValue(v.mediaFolder); onLeave(t.inputEl, (x) => void save({ mediaFolder: x.trim().replace(/\/+$/, '') || DEFAULT_VOCAB.mediaFolder })); });
+    new Setting(box).setName('Poems folder').setDesc('Where a poem you find or paste becomes a note. Poems anywhere else are read too.')
+      .addText((t) => { t.setValue(v.poemFolder); onLeave(t.inputEl, (x) => void save({ poemFolder: x.trim().replace(/\/+$/, '') || DEFAULT_VOCAB.poemFolder })); });
+    new Setting(box).setName('New lines of poems a day').setDesc('For the poems you learn by heart, all together. More whenever you ask for one. Default 2.')
+      .addText((t) => num(t, 'New lines of poems a day', () => p.data.poems?.newPerDay ?? 2, 0, 50, (n) => void (async () => { p.data.poems = { ...p.data.poems, newPerDay: n }; await p.saveSettings(); p.refresh(); })()));
     new Setting(box).setName('Template for new cards').setDesc('A note laid out as you like, with {{frontmatter}}, {{pictures}}, {{languages}} and {{english}} where the card\'s parts go. Its Templater commands are run on each new card. Empty: the built-in layout.')
       .addText((t) => { t.setValue(v.template).setPlaceholder('built-in'); onLeave(t.inputEl, (x) => void save({ template: x.trim() })); })
       .addButton((b) => b.setButtonText(v.template ? 'Open it' : 'Make one').onClick(async () => {
@@ -484,7 +516,7 @@ export class SrsSettingTab extends PluginSettingTab {
     const lc = p.languages;
     const usage = createSpan({ cls: 'csrs-muted' });
     new Setting(box).setName('DeepL key').setDesc(createFragment((f) => {
-      f.appendText('Translation is DeepL first, the local model if DeepL is off, fails or nears its limit. The key stays on this device (not in data.json, not synced). Only the sentence or word is sent. ');
+      f.appendText('Translation is DeepL first, the local model if DeepL is off, fails or nears its limit. The key stays on this device (not in data.json, not synced), and each vault has its own. Only the sentence or word is sent, a word with its dictionary meaning. ');
       f.appendChild(usage);
     }))
       .addText((t) => { t.inputEl.type = 'password'; t.setPlaceholder(lc?.deeplKey ? 'saved' : 'key:fx'); onLeave(t.inputEl, (x) => { if (lc) { lc.deeplKey = x; t.setValue(''); t.setPlaceholder(x.trim() ? 'saved' : 'key:fx'); } }); })
@@ -505,8 +537,8 @@ export class SrsSettingTab extends PluginSettingTab {
   }
 
   /**
-   * Flashcards in notes: a preview. Cards are found and counted with these templates
-   * but not yet scheduled; the scan never writes a note. Kept in this device's data.json.
+   * Flashcards in notes, asked as Facts: the templates they follow, where to look, how many a day.
+   * Reading them never writes a note. Kept in data.json; the FSRS settings are in the log.
    */
   private noteCards(el: HTMLElement): void {
     const p = this.plugin;
@@ -514,11 +546,25 @@ export class SrsSettingTab extends PluginSettingTab {
     const save = async (patch: Partial<NoteCardSettings>, redraw = false) => {
       p.data.notecards = { ...p.data.notecards, ...patch };
       await p.saveSettings();
+      p.facts?.readAgainSoon();
       if (redraw) this.display();
     };
     const onLeave = (input: HTMLInputElement | HTMLTextAreaElement, f: (v: string) => void) => input.addEventListener('change', () => f(input.value));
-    this.intro(el, 'Preview: cards written in your notes are found and counted with the templates below, not yet scheduled. Scanning only reads notes; it never changes one.');
+    this.intro(el, 'Cards written in your notes. They are asked once you add them, on the Facts page of the panel. Your notes are only read, never changed.');
     const box = el.createDiv({ cls: 'csrs-subject-settings csrs-notecards' });
+    const f = p.factSettings();
+    const saveFact = async (patch: Partial<typeof f>) => { p.data.facts = { ...p.data.facts, ...patch }; await p.saveSettings(); p.refresh(); };
+    const count = (t: TextComponent, what: string, key: 'newPerDay' | 'dailyMinutes' | 'secondsPerCard', lo: number, hi: number) => {
+      t.setValue(String(f[key])); t.inputEl.addClass('csrs-num-field'); t.inputEl.setAttr('aria-label', what);
+      onLeave(t.inputEl, (v) => {
+        const n = Math.round(Number(v));
+        if (!v.trim() || !Number.isFinite(n) || n < lo || n > hi) { new Notice(`${what}: a whole number from ${lo} to ${hi}.`); t.setValue(String(p.factSettings()[key])); return; }
+        t.setValue(String(n)); void saveFact({ [key]: n });
+      });
+    };
+    new Setting(box).setName('New facts a day').setDesc('Taken from your decks in turn. Default 10.').addText((t) => count(t, 'New facts a day', 'newPerDay', 0, 200));
+    new Setting(box).setName('Minutes a day').setDesc(`Due facts beyond it wait for the next day, most overdue first, costed at ${f.secondsPerCard} s a card. Keep going gives you more. Default 15.`)
+      .addText((t) => count(t, 'Minutes a day', 'dailyMinutes', 1, 600)).addText((t) => count(t, 'Seconds per card', 'secondsPerCard', 1, 120));
     new Setting(box).setName('Card tag').setDesc('A line carrying this tag is a card; a note with it in its frontmatter tags makes every separator line a card. Empty: any line with the separator is a card (Dataview\'s key:: value excepted).')
       .addText((t) => { t.setValue(s.tag ? `#${s.tag}` : '').setPlaceholder('#flashcard'); t.inputEl.addClass('csrs-input-word'); onLeave(t.inputEl, (v) => void save({ tag: v.trim().replace(/^#/, '') })); });
     new Setting(box).setName('Question and answer on one line').setDesc(`Question ${s.separator} Answer makes one card; Question ${s.reverseSeparator} Answer makes one each way (useful for words).`)

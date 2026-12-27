@@ -10,6 +10,8 @@ import type CanvasSrsPlugin from './main.ts';
 import type { BrowseCanvas, Engine } from '../core/engine.ts';
 import type { BrowseSentence, BrowseWord } from '../core/language.ts';
 import type { NoteCard } from '../core/notecards.ts';
+import { oneLine, type FactRecord, type Standing } from '../core/facts.ts';
+import type { CardSchedule } from '../core/language.ts';
 import { matches, parseQuery, QUERY_HELP, type Searchable } from '../core/browse-query.ts';
 import { tagList } from '../core/meta.ts';
 import { FLAGS } from '../core/replay.ts';
@@ -24,6 +26,8 @@ export const BROWSER_VIEW = 'csrs-browser';
 const TYPED = ['csrs-b-note', 'csrs-b-tag', 'csrs-b-search'];
 
 type Tab = 'canvases' | 'words' | 'sentences' | 'facts';
+interface FactRow { c: NoteCard; s: { is: Standing; fact: FactRecord | null; schedule: CardSchedule | null }; flag: string | null }
+const STANDING: Record<Standing, string> = { found: 'not added', aside: 'left out', new: 'New', learning: 'Learning', due: 'Due', later: 'waiting' };
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'canvases', label: 'Canvases', icon: 'layout-dashboard' },
   { id: 'words', label: 'Vocabulary', icon: 'languages' },
@@ -72,8 +76,6 @@ export class BrowserView extends ItemView {
   private focus: Record<Tab, string | null> = { canvases: null, words: null, sentences: null, facts: null };
   private anchor: string | null = null;
   private showAll = false;
-  private facts: NoteCard[] | null = null;
-  private factsLoading = false;
   private busy = false;
   /** Rows as filtered and sorted at the last draw, for shift-click ranges and select all. */
   private visible: string[] = [];
@@ -175,16 +177,15 @@ export class BrowserView extends ItemView {
     }));
   }
 
-  private factRows(): Row<NoteCard>[] {
-    if (!this.facts) {
-      if (!this.factsLoading) {
-        this.factsLoading = true;
-        void this.plugin.listNoteCards().then((c) => { this.facts = c; this.factsLoading = false; if (this.tab === 'facts') this.draw(); },
-          (e: Error) => { this.factsLoading = false; new Notice(`Facts: ${e.message}`); });
-      }
-      return [];
-    }
-    return this.facts.map((c) => ({ id: `${c.path}#${c.line}#${c.id}`, r: c, s: { text: `${c.front} ${c.back} ${c.path}`, fields: { template: [c.template], tag: c.tags } } }));
+  /** One row for each card, wherever and however often it stands. */
+  private factRows(): Row<FactRow>[] {
+    const fc = this.plugin.facts;
+    if (!fc?.ready) return [];
+    return [...fc.cards().byId.values()].map((c) => {
+      const s = fc.standingOf(c), flag = s.fact ? fc.flagOf(s.fact.id) : null, reviews = s.schedule?.reviews ?? 0, lapses = s.schedule?.lapses ?? 0;
+      const is = [s.is, ...(s.fact?.aside ? [s.fact.aside.reason] : [])];
+      return { id: c.id, r: { c, s, flag }, s: { text: `${c.front} ${c.back} ${c.path}`, fields: { is, template: [c.template], tag: c.tags, flag: flag ? [flag, 'any'] : ['none'], reviews: [String(reviews)], lapses: [String(lapses)] } } };
+    });
   }
 
   // ---- columns ------------------------------------------------------------------------------------
@@ -234,13 +235,17 @@ export class BrowserView extends ItemView {
     ];
   }
 
-  private factCols(): Col<NoteCard>[] {
+  private factCols(): Col<FactRow>[] {
     return [
-      { key: 'front', label: 'Front', get: (c) => c.front.replace(/\s+/g, ' ').slice(0, 160), cls: 'is-main' },
-      { key: 'back', label: 'Back', get: (c) => c.back.replace(/\s+/g, ' ').slice(0, 120), optional: true },
-      { key: 'template', label: 'Template', get: (c) => c.template, optional: true },
-      { key: 'path', label: 'Note', get: (c) => c.path.split('/').pop()!.replace(/\.md$/, ''), sort: (c) => `${c.path}#${String(c.line).padStart(6, '0')}` },
-      { key: 'tags', label: 'Tags', get: (c) => c.tags.map((t) => `#${t}`).join(' '), optional: true },
+      { key: 'front', label: 'Question', get: ({ c }) => oneLine(c.front).slice(0, 160), cls: 'is-main' },
+      { key: 'back', label: 'Answer', get: ({ c }) => oneLine(c.back).slice(0, 120), optional: true },
+      { key: 'state', label: 'State', get: ({ s }) => STANDING[s.is] },
+      { key: 'due', label: 'Due', get: ({ s }) => (s.schedule && s.is !== 'new' ? s.schedule.due : ''), sort: ({ s }) => (s.schedule && s.is !== 'new' ? s.schedule.due : '9999') },
+      { key: 'flag', label: 'Flag', get: ({ flag }) => (flag ? this.plugin.flagName(flag) : ''), optional: true },
+      { key: 'reviews', label: 'Reviews', get: ({ s }) => String(s.schedule?.reviews || ''), sort: ({ s }) => s.schedule?.reviews ?? 0, optional: true, cls: 'is-num' },
+      { key: 'lapses', label: 'Lapses', get: ({ s }) => String(s.schedule?.lapses || ''), sort: ({ s }) => s.schedule?.lapses ?? 0, optional: true, cls: 'is-num' },
+      { key: 'path', label: 'Note', get: ({ c }) => c.path.split('/').pop()!.replace(/\.md$/, ''), sort: ({ c }) => `${c.path}#${String(c.line).padStart(6, '0')}` },
+      { key: 'tags', label: 'Tags', get: ({ c }) => c.tags.map((t) => `#${t}`).join(' '), optional: true },
     ];
   }
 
@@ -272,7 +277,7 @@ export class BrowserView extends ItemView {
       canvases: this.plugin.engine.browseCanvases().length,
       words: this.plugin.languages ? this.lang().words.length : 0,
       sentences: this.wordData?.sentences.length ?? 0,
-      facts: this.facts?.length ?? null,
+      facts: this.plugin.facts?.ready ? this.plugin.facts.cards().byId.size : null,
     };
     for (const t of TABS) {
       const b = rail.createEl('button', { cls: `csrs-b-tab${t.id === this.tab ? ' is-active' : ''}` });
@@ -285,7 +290,7 @@ export class BrowserView extends ItemView {
     if (this.tab === 'canvases') this.drawTab(main, this.canvasRows(), this.canvasCols(), (d, r) => this.canvasDetail(d, r), (bar, rows) => this.canvasBulk(bar, rows));
     else if (this.tab === 'words') this.drawTab(main, this.wordRows(), this.wordCols(), (d, r) => this.wordDetail(d, r), (bar, rows) => this.wordBulk(bar, rows));
     else if (this.tab === 'sentences') this.drawTab(main, this.sentenceRows(), this.sentenceCols(), (d, r) => this.sentenceDetail(d, r), null);
-    else this.drawTab(main, this.factRows(), this.factCols(), (d, r) => this.factDetail(d, r), null);
+    else this.drawTab(main, this.factRows(), this.factCols(), (d, r) => this.factDetail(d, r), (bar, rows) => this.factActs(bar, rows.map((x) => x.r)));
   }
 
   private drawTab<R>(main: HTMLElement, rows: Row<R>[], cols: Col<R>[], detail: (el: HTMLElement, r: R) => void, bulk: ((bar: HTMLElement, rows: Row<R>[]) => void) | null): void {
@@ -298,7 +303,7 @@ export class BrowserView extends ItemView {
     let timer = 0;
     input.oninput = () => { this.query[tab] = input.value; window.clearTimeout(timer); timer = window.setTimeout(() => { if (this.tab !== tab) return; this.showAll = false; this.keepScroll = false; this.draw(); this.focusSearch(); }, 180); };
     input.onkeydown = (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); this.moveFocus(1); this.contentEl.focus(); } };
-    if (tab === 'facts') top.createEl('button', { cls: 'csrs-b-ghost', text: this.factsLoading ? 'Reading…' : 'Read again' }).onclick = () => { this.facts = null; this.draw(); };
+    if (tab === 'facts') top.createEl('button', { cls: 'csrs-b-ghost', text: 'Read again' }).onclick = () => this.plugin.facts?.readAgainSoon();
     const now = this.query[tab].split(/\s+/);
     const help = main.createDiv({ cls: 'csrs-b-help', attr: { title: 'Put - in front of a filter to leave those out' } });
     for (const t of tokens(QUERY_HELP[tab])) {
@@ -367,7 +372,7 @@ export class BrowserView extends ItemView {
       tr.onmousedown = (e) => { if (e.shiftKey) e.preventDefault(); }; // no text selection across the rows
       tr.ondblclick = () => this.openRow(x.id);
     }
-    if (!found.length) wrap.createDiv({ cls: 'csrs-b-empty', text: tab === 'facts' && !this.facts ? 'Reading your notes…' : rows.length ? 'Nothing matches.' : 'Nothing here yet.' });
+    if (!found.length) wrap.createDiv({ cls: 'csrs-b-empty', text: tab === 'facts' && !this.plugin.facts?.ready ? 'Reading your notes…' : rows.length ? 'Nothing matches.' : 'Nothing here yet.' });
     if (shown.length < found.length) wrap.createEl('button', { cls: 'csrs-b-ghost csrs-b-more', text: `Show all ${found.length}` }).onclick = () => { this.showAll = true; this.draw(); };
     // Pinned to the bottom of the scrolling table: when it appears or wraps onto more lines it covers the last
     // rows instead of pushing every row down under the pointer.
@@ -443,7 +448,7 @@ export class BrowserView extends ItemView {
   }
 
   private openRow(id: string): void {
-    if (this.tab === 'facts') { const [path, line] = id.split('#'); void this.plugin.openNoteAt(path, Number(line)); return; }
+    if (this.tab === 'facts') { const c = this.plugin.facts?.cards().byId.get(id); if (c) void this.plugin.openNoteAt(c.path, c.line); return; }
     if (this.tab === 'sentences') {
       const x = this.wordData?.sentences.find((s) => s.card === id);
       if (x?.source === 'course') return; // it stands in no note
@@ -624,11 +629,26 @@ export class BrowserView extends ItemView {
     this.fields(el, [['Language', x.lang], ['Source', x.source], ['Saved', x.saved], ['Due', x.due], ['Reviews', `${x.reviews}, ${x.lapses} lapses`], ['Card id', x.card]]);
   }
 
-  private factDetail(el: HTMLElement, c: NoteCard): void {
+  private factDetail(el: HTMLElement, { c, s, flag }: FactRow): void {
+    const fc = this.plugin.facts!, f = s.fact, sc = s.schedule;
     el.createDiv({ cls: 'csrs-b-title', text: c.front.slice(0, 200) });
     const acts = el.createDiv({ cls: 'csrs-b-actions' });
     acts.createEl('button', { text: 'Open at the card' }).onclick = () => void this.plugin.openNoteAt(c.path, c.line);
-    this.fields(el, [['Back', c.back.slice(0, 600)], ['Template', c.template], ['Note', `${c.path}, line ${c.line}`], ['Tags', c.tags.map((t) => `#${t}`).join(' ') || 'none'], ['Card id', c.id]]);
-    el.createDiv({ cls: 'csrs-b-faint', text: 'Facts are found and listed here; they are not scheduled yet (markdown flashcard reviews are not built).' });
+    this.factActs(acts, [{ c, s, flag }]);
+    const why = f?.aside ? { basic: 'Too basic for you now', check: 'The answer may be wrong', mine: 'Set aside by you' }[f.aside.reason] : null;
+    this.fields(el, [['Answer', c.back.slice(0, 600)], ['State', STANDING[s.is]], ['Left out because', why && f?.aside?.note ? `${why}: ${f.aside.note}` : why],
+      ['Due', sc && s.is !== 'new' ? sc.due : null], ['Reviews', sc?.reviews ? `${sc.reviews}, ${sc.lapses} lapse${sc.lapses === 1 ? '' : 's'}` : null], ['Added', f?.added?.slice(0, 10)], ['Flag', flag ? this.plugin.flagName(flag) : null],
+      ['Written as', c.template], ['Note', (fc.cards().places.get(c.id) ?? []).map((p) => `${p.path}, line ${p.line}`).join('; ')], ['Tags', c.tags.map((t) => `#${t}`).join(' ') || 'none']]);
+  }
+
+  /** What can be done with these facts: add, set aside, ask again, flag. */
+  private factActs(bar: HTMLElement, rows: FactRow[]): void {
+    const fc = this.plugin.facts!, found = rows.filter((x) => x.s.is === 'found').map((x) => x.c), aside = rows.flatMap((x) => (x.s.is === 'aside' ? [x.s.fact!.id] : [])), on = rows.filter((x) => x.s.is !== 'aside').map((x) => x.c);
+    const many = rows.length > 1, n = (k: number) => (many ? ` ${k}` : '');
+    if (found.length) bar.createEl('button', { cls: many ? 'mod-cta' : '', text: `Add${n(found.length)}` }).onclick = () => this.act(async () => { await fc.takeNow(found, []); return found.length; }, (k) => `${k} added`);
+    if (aside.length) bar.createEl('button', { text: `Ask again${n(aside.length)}` }).onclick = () => void fc.askAgain(aside);
+    if (on.length) bar.createEl('button', { cls: 'csrs-b-ghost', text: `Set aside${n(on.length)}` }).onclick = () => void fc.setAside(on);
+    const facts = rows.flatMap((x) => (x.s.fact ? [x.s.fact.id] : []));
+    if (facts.length) bar.createEl('button', { cls: 'csrs-b-ghost', text: 'Flag…' }).onclick = (e) => this.plugin.flagMenu(e, many ? null : rows[0].flag, (c) => void fc.setFlag(facts, c));
   }
 }

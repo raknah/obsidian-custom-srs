@@ -1,10 +1,10 @@
-[Custom SRS](../README.md) › [Learning](learning.md) · [Choosing](choosing.md) · [Languages](languages.md) · **Browser** · [Settings](settings.md) · [Your data](data.md)
+[Custom SRS](../README.md) › [Learning](learning.md) | [Facts](facts.md) | [Poems](poems.md) | [Choosing](choosing.md) | [Languages](languages.md) | **Browser** | [Settings](settings.md) | [Your data](data.md)
 
 # Browser and search
 
-Open it with *Browse ↗* in the panel, or the command *Browse canvases and cards*. It has a tab each for canvases, vocabulary, sentences and flashcards found in notes.
+Open it with *Browse ↗* in the panel, or the command *Browse canvases and cards*. It has a tab each for canvases, vocabulary, sentences and [facts](facts.md).
 
-![The browser: a search for reviewed pharmacology canvases, one selected, with its details](../images/browser.jpg)
+![The browser is searched, a row is selected and its details are shown](../images/browse.gif)
 
 ## Search
 
@@ -23,6 +23,7 @@ Words match anywhere. Put `-` before a term to exclude it, and quotes around a p
 | `subject:` `curriculum:` `path:` | part of the name |
 | `lang:el` `kind:noun` | words of one language or kind |
 | `is:nopicture` `is:noaudio` | words that lack one |
+| `is:basic` | words in your basic words list |
 
 For example, `subject:pharmacology is:missed -flag:any`.
 

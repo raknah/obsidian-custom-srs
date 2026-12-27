@@ -27,11 +27,12 @@ const SOURCE_RX = new RegExp(
   `^\\*[^*][^\\n]*(MED-40${DIGIT}|Hoffbrand|Rang and Dale|OHCS|Hammer|Not in the|Lash|Modern Epidemiology)[^\\n]*\\*$`, 'u');
 const WIKI_SRC = '\\[\\[([^\\]|#]+?)(?:\\.canvas)?(?:[|#]([^\\]]*))?\\]\\]';
 const ENTITY_SRC = '\\*\\*\\*([^\\n]+?)\\*\\*\\*';
-const BOLD_SRC = '(?<!\\*)\\*\\*(?!\\*)([^\\n]+?)(?<!\\*)\\*\\*(?!\\*)';
+/** Not after another asterisk: see `unled`. */
+export const BOLD_SRC = '\\*\\*(?!\\*)([^\\n]*?[^\\n*])\\*\\*(?!\\*)', NO_STAR = /^\*$/;
 const LAB_SRC = '`([^`]+)`';
 const LABEL_SRC = '==([^\\n]+?)==';
 // Python \b is Unicode-aware; JS \b is ASCII-only even with /u. Spell the boundary out.
-const CAPS_SRC = `(?<!${WORD})[A-Z][A-Z0-9]{3,}(?!${WORD})`;
+export const CAPS_SRC = `[A-Z][A-Z0-9]{3,}(?!${WORD})`, NO_WORD = new RegExp(`^${WORD}$`, 'u');
 const NUM_SRC =
   `[<>≥≤~]?${DIGIT}+(?:[.,]${DIGIT}+)?${WS}?(?:%|×${WS}?10[⁰-⁹]+/L|g/dL|g/L|fL|pg|mmol/L|µmol/L|mg|mL|IU|weeks?|days?|hours?|years?)`;
 const REVIEW_RX = new RegExp(`^${WS}*(REVIEW|add(?!${WORD}))`, 'iu');
@@ -40,6 +41,15 @@ const ARROW = '→';
 const rx = (src: string) => new RegExp(src, 'gud');
 const WIKI_G = rx(WIKI_SRC);
 const DOLLAR_RX = /\$[^$]*\$/gu;
+/** The matches that do not follow a character that is `not`: a lookbehind, which an iPhone before iOS 16.4 cannot read. */
+export function unled(raw: string, src: string, not: RegExp): RegExpExecArray[] {
+  const out: RegExpExecArray[] = [], g = rx(src);
+  for (let m = g.exec(raw); m; m = g.exec(raw)) {
+    // The whole character before it, which may be two units long.
+    if (not.test([...raw.slice(Math.max(0, m.index - 2), m.index)].pop() ?? '')) g.lastIndex = m.index + 1; else out.push(m);
+  }
+  return out;
+}
 const STARS_RX = /\*+/gu;
 const WS_RUN = new RegExp(`${WS}+`, 'gu');
 
@@ -120,7 +130,7 @@ export function clozes(raw: string): Cloze[] {
   };
   for (const m of raw.matchAll(rx(ENTITY_SRC))) add('entity', m, 1);
   for (const m of raw.matchAll(rx(LAB_SRC))) add('lab', m, 1);
-  for (const m of raw.matchAll(rx(BOLD_SRC))) {
+  for (const m of unled(raw, BOLD_SRC, NO_STAR)) {
     const inner = pyStrip(m[1]!);
     const t = stripMarkup(inner);
     if (!t || [...t].every((c) => BOLD_ONLY_SYMBOLS.has(c)) || t === '//' || t === '+' || t === '→') continue;
@@ -131,7 +141,7 @@ export function clozes(raw: string): Cloze[] {
   }
   for (const m of raw.matchAll(rx(LABEL_SRC))) add('label', m, 1);
   const wiki = [...raw.matchAll(rx(WIKI_SRC))].map((m) => m.indices![0]!);
-  for (const m of raw.matchAll(rx(CAPS_SRC))) {
+  for (const m of unled(raw, CAPS_SRC, NO_WORD)) {
     const st = m.index!;
     if (OPERATORS.has(m[0]) || wiki.some(([a, b]) => a <= st && st < b)) continue;
     add('caps', m, 0);

@@ -35,6 +35,13 @@ export const within = <T>(p: Promise<T>, s: number): Promise<T> => {
   return Promise.race([p, late]).finally(() => window.clearTimeout(timer));
 };
 
+/** The model for words: your choice, else the first the server lists that is not made for translating. '' when none answers. */
+export async function wordModel(llm: { endpoint: string; model: string; wordModel: string }): Promise<string> {
+  if (llm.wordModel || llm.model) return llm.wordModel || llm.model;
+  const all = await within(listModels(obsidianHttp, llm.endpoint), 3).catch(() => []);
+  return all.find((m) => !/translat/i.test(m)) ?? all[0] ?? '';
+}
+
 /** This device's local storage: never synced, so it says what this device has seen. */
 const SENTENCES_SEEN = 'canvas-srs-sentences-seen';
 
@@ -280,7 +287,7 @@ export class LanguageCards {
   private stirred = 0;
   mergeAfter = 10_000;
   private merging: number | null = null;
-  private settleSoon(): void {
+  settleSoon(): void {
     if (this.closed) return;
     this.stirred = Date.now();
     if (this.settling !== null) window.clearTimeout(this.settling);
@@ -635,7 +642,9 @@ export class LanguageCards {
   }
 
   /** Read a note that was just written, without waiting for Obsidian to index it. */
-  private async take(f: TFile): Promise<void> {
+  async take(note: TFile | string): Promise<void> {
+    const f = typeof note === 'string' ? this.app.vault.getAbstractFileByPath(note) : note;
+    if (!(f instanceof TFile)) throw new Error(`${String(note)} is no longer in the vault`);
     const text = await this.app.vault.read(f);
     const info = getFrontMatterInfo(text);
     const fm = info.exists ? parseYaml(info.frontmatter) as Record<string, unknown> | null : null;
@@ -646,18 +655,19 @@ export class LanguageCards {
 
   /**
    * A note for a word of the base language: a new one, or its parts added to the vocabulary note another language has
-   * under that name. A note that is something else is left alone and the new one gets a number.
+   * under that name. A note that is something else is left alone and the new one gets a number. `was` is told the text
+   * of the note that was there, null for a new one.
    */
-  async makeOwnNote(d: OwnDraft): Promise<string> {
+  async makeOwnNote(d: OwnDraft, was: (text: string | null) => void = () => {}): Promise<string> {
     const s = this.settings, code = s.base.code, prop = this.plugin.noteCardSettings().property;
     await this.ensureFolder(s.conceptFolder);
     for (let k = 1; ; k++) {
       const path = normalizePath(`${s.conceptFolder}/${conceptFileName(k > 1 ? `${d.word} (${k})` : d.word, s.filePrefix)}`);
       const f = this.app.vault.getAbstractFileByPath(path);
-      if (!f && !(await this.app.vault.adapter.exists(path))) { this.mine.add(path); await this.take(await this.app.vault.create(path, ownNote(d, code, prop))); return path; }
+      if (!f && !(await this.app.vault.adapter.exists(path))) { this.mine.add(path); const made = await this.app.vault.create(path, ownNote(d, code, prop)); was(null); await this.take(made); return path; }
       const fm = f instanceof TFile ? this.app.metadataCache.getFileCache(f)?.frontmatter : null;
       if (!(f instanceof TFile) || String(fm?.[prop] ?? '').trim().toLowerCase() !== 'vocab' || fm?.[code]) continue;
-      await this.app.vault.process(f, (t) => mergeOwn(t, d, code, s.base.name));
+      await this.app.vault.process(f, (t) => { was(t); return mergeOwn(t, d, code, s.base.name); });
       await this.app.fileManager.processFrontMatter(f, (m: Record<string, unknown>) => { m[code] = d.word; if (d.set) m[`${code}-set`] = d.set; if (d.pos && !m.pos) m.pos = d.pos; });
       await this.take(f);
       return path;
@@ -687,18 +697,36 @@ export class LanguageCards {
       });
       await this.take(f);
     }
+    return this.logOwn(path, () => [...(meet ? [{ type: 'vocab.exposed', data: { lang: code } }] : []), { type: 'vocab.wrote', data: { lang: code, chars: flat.length } }]);
+  }
+
+  /** Log about the word at `path`, with its identity first if it has none yet. The events returned are without that one: undo takes back the meeting, not the note's identity. */
+  private async logOwn(path: string, items: (id: string) => { type: string; data: Record<string, unknown> }[]): Promise<{ id: string; events: SrsEvent[] }> {
+    const eng = this.plugin.engine!;
     const out = await this.plugin.serial(async () => {
       const there = this.state().paths[path], id = there ?? eng.newId(), unit = { kind: 'concept', id };
       const events = await eng.logOther([
         ...(there ? [] : [{ type: 'concept.seen', unit, data: { path, headwords: this.concepts.get(path)!.concept.headwords } }]),
-        ...(meet ? [{ type: 'vocab.exposed', unit, data: { lang: code } }] : []),
-        { type: 'vocab.wrote', unit, data: { lang: code, chars: flat.length } },
+        ...items(id).map((x) => ({ ...x, unit })),
       ]);
-      return { id, events: events.filter((e) => e.type !== 'concept.seen') }; // undo takes back the meeting, not the note's identity
+      return { id, events: events.filter((e) => e.type !== 'concept.seen') };
     });
     this.plugin.refresh();
     return out;
   }
+
+  /**
+   * You kept a word while reading: it is met today, and asked for by `readRule`. Its note is there already (`makeOwnNote`).
+   * A word you have met before goes on as it was: then no event, and nothing to undo.
+   */
+  async readWord(path: string): Promise<{ id: string; events: SrsEvent[] }> {
+    const code = this.settings.base.code;
+    if (!this.plugin.engine) throw new Error('Custom SRS has not started');
+    if (!this.concepts.get(path)?.concept.own) throw new Error(`${path} is not a word of ${this.settings.base.name}`);
+    return this.logOwn(path, (id) => (this.state().exposed[id]?.[code] ? [] : [{ type: 'vocab.exposed', data: { lang: code, how: 'read' } }]));
+  }
+  /** Whether you met this word by keeping it while reading. */
+  wasRead(concept: string): boolean { return !!this.state().read[concept]; }
 
   /** From Find a word: the word becomes the first of the next new ones, with your description kept. */
   async learnFound(word: string, meant: string): Promise<'new' | 'added'> {
@@ -796,6 +824,9 @@ export class LanguageCards {
     const want = plainSentence(text);
     return parseSentenceNote(await this.app.vault.cachedRead(f)).find((s) => plainSentence(s.text) === want)?.english ?? null;
   }
+
+  /** Follow a link of a note, in a tab of its own: the session stays where it is. */
+  openLink(link: string, from: string): void { void this.app.workspace.openLinkText(link, from, 'tab'); }
 
   /** A vault file for an embed name, as seen from a note (`![[apple.jpg]]`). */
   resolve(link: string, from: string): TFile | null {

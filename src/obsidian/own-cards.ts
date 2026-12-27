@@ -8,10 +8,10 @@ import type { LanguageCards } from './language.ts';
 import type { QueueCard } from '../core/language.ts';
 import { asksForSentence, checkExample, examplePrompt, judgePrompt, parseJudge, type ListEntry } from '../core/own-words.ts';
 import { kbd } from './parts.ts';
-import { gapOwn, type Concept, type NearWord } from '../core/vocab.ts';
+import { gapOwn, type Concept, type NearWord, type OwnWord } from '../core/vocab.ts';
 
 /** What a word's screen shows, from its note or, before there is one, from the list. */
-interface WordInfo { word: string; pos: string; ipa: string; meaning: string; meant: string; clinical: boolean; goesWith: string[]; near: NearWord[]; sentences: { text: string; mine: boolean }[]; group: string; path: string }
+interface WordInfo { word: string; pos: string; ipa: string; meaning: string; meant: string; reading: string; clinical: boolean; goesWith: string[]; near: NearWord[]; sentences: OwnWord['sentences']; group: string; path: string }
 interface Comment { of: string; state: 'asking' | 'done' | 'off'; fits: boolean | null; why: string }
 
 export interface OwnHost {
@@ -26,6 +26,10 @@ export interface OwnHost {
 
 /** Seconds you wait at most for a comment. The first one loads the model. */
 const COMMENT_S = 90;
+
+const READING = 'My reading: ';
+/** The sentences you read somewhere. */
+const book = (w: WordInfo) => w.sentences.filter((s) => s.at !== undefined);
 
 export class OwnCards {
   private readonly h: OwnHost;
@@ -50,7 +54,7 @@ export class OwnCards {
     const o = c?.own, code = this.h.lc.settings.base.code, word = o ? c!.headwords[code][0] : e?.word ?? '';
     const l = e ?? this.h.lc.entryOf(word);
     return {
-      word, pos: c?.pos ?? l?.pos ?? '', ipa: (o ? c!.sections[code]?.ipa : null) ?? l?.ipa ?? '', meaning: o?.meaning || l?.meaning || '', meant: o?.meant ?? '',
+      word, pos: c?.pos ?? l?.pos ?? '', ipa: (o ? c!.sections[code]?.ipa : null) ?? l?.ipa ?? '', meaning: o?.meaning || l?.meaning || '', meant: o?.meant ?? '', reading: o?.reading ?? '',
       clinical: l?.clinical ?? false, goesWith: l?.goesWith ?? [], near: o?.near.length ? o.near : l?.near ?? [],
       sentences: o ? o.sentences : l?.sentence ? [{ text: l.sentence, mine: false }] : [], group: o?.set ?? l?.group ?? '', path: c?.path ?? '',
     };
@@ -62,7 +66,7 @@ export class OwnCards {
     const lc = this.h.lc, e = c ? null : lc.entryOf(listed), w = this.info(c, e);
     body.addClass('is-left', 'csrs-own');
     this.headline(body, w);
-    if (w.meant) this.meant(body, w.meant);
+    this.words(body, w);
     if (w.goesWith.length) body.createDiv({ cls: 'csrs-own-with', text: w.goesWith.join(', ') });
     const ex = w.sentences.filter((s) => !s.mine)[0]?.text ?? this.exampleFor(w.word);
     if (ex) this.sentence(body, ex, w.word);
@@ -167,14 +171,18 @@ export class OwnCards {
     if (q.plan!.front === 'cue') {
       body.createDiv({ cls: 'csrs-own-small', text: w.meant ? 'You described this as' : 'The word for' });
       body.createDiv({ cls: 'csrs-own-cue', text: q.plan!.cue ?? '' });
-      if (asksForSentence(q, lc.settings.study.rewriteAfter)) {
+      if (q.plan!.reading) this.said(body, READING, q.plan!.reading);
+      // Only a word you read begins without a sentence of your; every other is asked for one as it always was.
+      const his = w.sentences.some((s) => s.mine) || !q.concept || !lc.wasRead(q.concept);
+      if (asksForSentence(q, lc.settings.study.rewriteAfter, his)) {
         if (this.textOf !== q.card) { this.textOf = q.card; this.text = ''; this.comment = null; }
-        this.box(body, 'You know this one. Use the word in a new sentence.', show);
+        this.box(body, his ? 'You know this one. Use the word in a new sentence.' : 'Use the word in a sentence of your own, or go on without one.', show);
       } else if (q.plan!.gap) this.gap(body, q.plan!.gap);
       return;
     }
     if (q.plan!.front === 'word') { body.createDiv({ cls: 'csrs-head', text: w.word }); return; }
-    if (!w.sentences.some((s) => s.text === this.shown)) this.shown = w.sentences[Math.floor(Math.random() * w.sentences.length)]?.text ?? '';
+    const from = book(w).length ? book(w) : w.sentences; // where you met it, before any other
+    if (!from.some((s) => s.text === this.shown)) this.shown = from[Math.floor(Math.random() * from.length)]?.text ?? '';
     body.createDiv({ cls: 'csrs-own-small', text: `What does ${w.word} say here?` });
     this.sentence(body, this.shown, w.word, 'csrs-own-context');
   }
@@ -183,7 +191,7 @@ export class OwnCards {
     const lc = this.h.lc, w = this.info(c, null);
     body.addClass('is-left', 'csrs-own');
     this.headline(body, w);
-    if (w.meant) this.meant(body, w.meant);
+    this.words(body, w);
     const t = this.textOf === q.card ? this.text.trim() : '';
     if (t) {
       const box = body.createDiv({ cls: 'csrs-own-yours' });
@@ -193,7 +201,10 @@ export class OwnCards {
       else { this.update = () => this.say(line, this.comment, w); if (this.comment?.of !== t) this.judge(w, t); else this.update(); }
     }
     const rest = w.sentences.filter((s) => s.text !== t);
-    if (rest.length) { const box = body.createDiv({ cls: 'csrs-sentences' }); for (const s of [...rest.filter((x) => x.mine).reverse(), ...rest.filter((x) => !x.mine)].slice(0, 3)) this.sentence(box, s.text, w.word); }
+    // The one of the book first, so that the way back to its page is always there.
+    const page = book(w).find((s) => s.text === this.shown) ?? book(w)[0], others = rest.filter((s) => s !== page);
+    const list = [...(page && rest.includes(page) ? [page] : []), ...others.filter((x) => x.mine).reverse(), ...others.filter((x) => !x.mine)].slice(0, 3);
+    if (list.length) { const box = body.createDiv({ cls: 'csrs-sentences' }); for (const s of list) this.sentence(box, s.text, w.word, '', s.at ? { link: s.at, from: w.path } : null); }
     this.near(body, w.near);
   }
 
@@ -213,20 +224,28 @@ export class OwnCards {
     for (const t of [w.ipa ? `/${w.ipa}/` : '', w.pos, w.clinical ? 'clinical' : '']) if (t) l.createSpan({ cls: 'csrs-muted', text: t });
     if (w.meaning) h.createDiv({ cls: 'csrs-own-meaning', text: w.meaning.charAt(0).toLocaleUpperCase() + w.meaning.slice(1) });
   }
-  private meant(body: HTMLElement, text: string): void { const m = body.createDiv({ cls: 'csrs-own-meant' }); m.createSpan({ cls: 'csrs-muted', text: 'You described this as ' }); m.appendText(text); }
+  /** What you said of the word yourself: how you understand it, and what you were looking for when you found it. */
+  private words(body: HTMLElement, w: WordInfo): void { if (w.reading) this.said(body, READING, w.reading); if (w.meant) this.said(body, 'You described this as ', w.meant); }
+  private said(body: HTMLElement, label: string, text: string): void { const m = body.createDiv({ cls: 'csrs-own-meant' }); m.createSpan({ cls: 'csrs-muted', text: label }); m.appendText(text); }
   private near(body: HTMLElement, near: readonly NearWord[]): void {
     if (!near.length) return;
     const box = body.createDiv({ cls: 'csrs-own-near' });
     for (const n of near) { const r = box.createDiv(); r.createEl('b', { text: n.word }); if (n.note) r.createSpan({ cls: 'csrs-muted', text: ` ${n.note}` }); }
   }
-  /** A sentence with the word in it, as you would read it, the word marked. */
-  private sentence(el: HTMLElement, text: string, word: string, cls = ''): void {
+  /** A sentence with the word in it, as you would read it, the word marked, and the page it stands on after it. */
+  private sentence(el: HTMLElement, text: string, word: string, cls = '', page: { link: string; from: string } | null = null): void {
     const p = el.createEl('p', { cls: `csrs-own-sentence ${cls}`.trim() });
     const g = gapOwn(text, [word], [], this.h.lc.settings.base.code), t = text.normalize('NFC'), i = g?.indexOf('[…]') ?? -1;
-    if (!g || i < 0) { p.setText(text); return; }
-    p.appendText(t.slice(0, i));
-    p.createEl('b', { text: t.slice(i, t.length - (g.length - i - 3)) });
-    p.appendText(g.slice(i + 3));
+    if (!g || i < 0) p.setText(text);
+    else {
+      p.appendText(t.slice(0, i));
+      p.createEl('b', { text: t.slice(i, t.length - (g.length - i - 3)) });
+      p.appendText(g.slice(i + 3));
+    }
+    if (!page) return;
+    const [to, label] = page.link.replace(/^\[\[|\]\]$/g, '').split('|');
+    p.appendText(' ');
+    p.createEl('a', { cls: 'internal-link', text: label?.trim() || to, attr: { href: to } }).onclick = (e) => { e.preventDefault(); this.h.lc.openLink(to, page.from); };
   }
   private gap(el: HTMLElement, gap: string): void {
     const [a, ...b] = gap.split('[…]'), p = el.createDiv({ cls: 'csrs-own-sentence csrs-own-context' });

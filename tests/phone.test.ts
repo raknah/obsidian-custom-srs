@@ -260,3 +260,15 @@ test('on a phone a word card has Undo as a button, once there is something to un
   assert.deepEqual(buttons(true, []), ['Flag']);
   assert.deepEqual(buttons(false, [{}]), ['Flag (Cmd+1 to 7)']);
 });
+
+test('an answer to a fact or to a poem is a last answer too, undone or not, as for words', async () => {
+  for (const kind of ['fact', 'poem']) {
+    const w = devices(), mac = new MemStore(), phone = new MemStore();
+    const m = w.mk(mac, 'mac'); await m.open([A]);
+    const p = w.mk(phone, 'iphone-12ab', true); await p.open([A]);
+    const [r] = await p.logOther([{ type: `${kind}.review`, unit: null, data: { card: 'x', rating: 3, ms: 1, predicted: null } }]);
+    await p.logOther([{ type: `${kind}.undone`, unit: null, data: { events: [r.id] } }]);
+    w.sync(phone, mac, /iphone/); await m.pull();
+    assert.deepEqual(m.others(), [{ name: 'iPhone', at: r.ts }], kind);
+  }
+});

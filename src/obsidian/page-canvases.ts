@@ -104,7 +104,7 @@ export function canvasesPage(v: SrsView, el: HTMLElement): void {
   const tools = group(el);
   const d = p.currentDrill();
   if (d && !p.session?.drill) {
-    const r = row(tools, { title: 'Continue drill', sub: d.label, trail: `${d.cids.length} left`, lead: 'zap', end: 'out', on: () => p.startDrill(d.cids, d.label, d.query) });
+    const r = row(tools, { title: 'Continue drill', sub: d.label, trail: `${d.cids.length} left`, lead: 'zap', end: 'out', on: () => void p.startDrill(d.cids, d.label, d.query).catch((e: Error) => console.error(e)) });
     rowAction(r, 'Discard this drill', 'x', () => p.discardDrill());
   } else row(tools, { title: 'New drill', lead: 'zap', on: () => v.openSheet('drill') });
   const asked = p.languages?.check();

@@ -1,7 +1,7 @@
 // What you said against the sentence, by sound. The rules of a language are data, as in its course file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compareHeard } from '../src/core/heard.ts';
+import { compareHeard, saidWhole } from '../src/core/heard.ts';
 import type { SoundRules } from '../src/core/course.ts';
 import { existsSync, readFileSync } from 'node:fs';
 
@@ -79,4 +79,10 @@ test('heard: a name of the course is never marked, the words around it are', () 
   assert.deepEqual(m('Ο Γιώργος είναι εδώ.', 'ο Γεώργιος είναι εδώ'), []);
   assert.deepEqual(m('Η Μαρία ξέρει τι κάνει.', 'η Μαρί ξέρει τι κάνει'), []);
   assert.deepEqual(m('Θέλουμε τον Γιώργο.', 'θέλω τον Γεώργιο'), ['Θέλουμε']);
+});
+
+test('heard: said whole: every word, at most a one-letter word missing; nothing, a part or another word is not', () => {
+  const whole = (a: string, b: string) => saidWhole(a, b, 'el', EL);
+  assert.deepEqual(['θέλω ένα μήλο', 'θελω ενα μιλο', 'θέλω ένα', 'θέλω ένα γάλα', '', ' … '].map((h) => whole('Θέλω ένα μήλο.', h)), [true, true, false, false, false, false]);
+  assert.equal(whole('Η Μαρία ξέρει.', 'Μαρία ξέρει'), true); assert.equal(whole('Ο Γιώργος;', 'ο'), false);
 });

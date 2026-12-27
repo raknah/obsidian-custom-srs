@@ -8,11 +8,10 @@ import type CanvasSrsPlugin from './main.ts';
 import { addEnglish, conceptFileName, conceptNote, headwordList, headwordValue, mergeIntoNote, templateLacks, BUILT_IN_TEMPLATE, type ConceptDraft } from '../core/note-text.ts';
 import { lookUp, nameWord, plainEnglish, proposeWord, translationsPage, KINDS, type HeadwordProposal, type Kind, type LookUpConfig } from '../core/new-word.ts';
 import { lookupWord } from '../core/media.ts';
-import { listModels } from '../core/sentences.ts';
 import type { Concept, Language } from '../core/vocab.ts';
 import { hasGreek } from '../core/greek-search.ts';
 import type { WordHit } from '../core/word-search.ts';
-import { obsidianHttp, within } from './language.ts';
+import { obsidianHttp, wordModel, within } from './language.ts';
 import { PicturePicker } from './picture-picker.ts';
 
 const LAST_LANG = 'csrs-new-word-language';
@@ -55,15 +54,18 @@ export class NewWordModal extends Modal {
   private box!: HTMLInputElement;
   private lang!: HTMLSelectElement;
   private says!: HTMLElement;
+  private learn!: HTMLElement;
   private body!: HTMLElement;
   private recent!: HTMLElement;
   private foot: HTMLElement | null = null;
   /** The IPA fields of the card, by language. */
   private ipaBoxes = new Map<string, HTMLInputElement>();
 
-  constructor(app: App, plugin: CanvasSrsPlugin, word = '') {
+  /** `code`: the language of the word, when it comes from a text in that language. */
+  constructor(app: App, plugin: CanvasSrsPlugin, word = '', code = '') {
     super(app);
     this.plugin = plugin;
+    this.code = code;
     this.typed = word.replace(/\s+/g, ' ').trim().slice(0, 80);
     this.pictures = new PicturePicker(app, () => this.drawFoot());
     // A scope of its own, because Obsidian's closes the window on every Escape.
@@ -80,7 +82,8 @@ export class NewWordModal extends Modal {
     const mine = s.languages.filter((l) => l.code);
     if (!mine.length || !this.plugin.languages) { el.createEl('p', { text: mine.length ? 'Custom SRS is still starting. Try again in a moment.' : 'Add a language you are learning first: Settings > Custom SRS > Languages.' }); return; }
     const last = this.app.loadLocalStorage(LAST_LANG) as string | null;
-    this.code = last && [...mine.map((l) => l.code), s.base.code].includes(last) ? last : (mine.find((l) => l.now) ?? mine[0]).code;
+    const all = [...mine.map((l) => l.code), s.base.code];
+    this.code = all.includes(this.code) ? this.code : last && all.includes(last) ? last : (mine.find((l) => l.now) ?? mine[0]).code;
 
     const bar = el.createDiv({ cls: 'csrs-add-bar' });
     this.box = bar.createEl('input', { type: 'text', cls: 'csrs-add-box', attr: { 'aria-label': 'Word', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', enterkeyhint: 'search' } });
@@ -90,6 +93,7 @@ export class NewWordModal extends Modal {
     this.lang = bar.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Language of the word' } });
     for (const l of [...mine, s.base]) this.lang.createEl('option', { value: l.code, text: l.name });
     this.lang.onchange = () => { this.setLanguage(this.lang.value); this.box.focus(); if (this.box.value.trim()) this.onType(); };
+    this.learn = el.createDiv({ cls: 'csrs-chips' });
     const mod = Platform.isMacOS ? '\u2318' : 'Ctrl+';
     const keys = el.createDiv({ cls: 'csrs-add-keys' });
     for (const [k, t] of [['\u21a9', 'look up'], [`${mod}\u21a9`, 'add'], ['esc', 'clear']]) { const x = keys.createSpan(); x.createEl('kbd', { text: k }); x.appendText(` ${t}`); }
@@ -111,11 +115,21 @@ export class NewWordModal extends Modal {
     this.app.saveLocalStorage(LAST_LANG, code);
     this.box.placeholder = code === 'el' ? 'A Greek word, in Greek or Latin letters' : `A word in ${this.name(code)}`;
     void this.plugin.wordSearch(code); // the word list is read now, not at the first letter
+    this.offerLearn();
   }
   private name(code: string): string { const s = this.plugin.vocabSettings(); return s.languages.find((l) => l.code === code)?.name ?? s.base.name; }
 
+  /** A word of your own language typed here asks how to say it in another; you may want to learn the word itself. */
+  private offerLearn(): void {
+    this.learn.empty();
+    const s = this.plugin.vocabSettings(), word = this.box.value.replace(/\s+/g, ' ').trim();
+    if (!word || this.code !== s.base.code) return;
+    this.learn.createEl('button', { cls: 'csrs-chip', text: `Learn this ${s.base.name} word` }).onclick = () => { this.plugin.ownWord(word); this.close(); };
+  }
+
   private onType(): void {
     window.clearTimeout(this.timer);
+    this.offerLearn();
     this.asked = '';
     if (this.box.value.trim().length < 2) { this.says.empty(); return; }
     this.timer = window.setTimeout(() => {
@@ -135,7 +149,7 @@ export class NewWordModal extends Modal {
       if (h.path) setIcon(b.createSpan({ cls: 'csrs-add-tick', attr: { 'aria-label': 'You have it' } }), 'check');
       b.createSpan({ text: h.word, attr: { lang: this.code } });
       if (h.note) b.createSpan({ cls: 'csrs-add-note', text: plainEnglish(h.note) });
-      b.onclick = () => { this.box.value = h.word; if (h.path) this.showOwn(h.path); else void this.look(h.word); };
+      b.onclick = () => { this.box.value = h.word; this.offerLearn(); if (h.path) this.showOwn(h.path); else void this.look(h.word); };
     }
     return this.says;
   }
@@ -145,6 +159,7 @@ export class NewWordModal extends Modal {
     this.turn++; this.looking = false; this.card = null; this.asked = ''; this.typed = '';
     window.clearTimeout(this.timer);
     if (this.box.value !== next) this.box.value = next;
+    this.offerLearn();
     this.says.empty(); this.body.empty(); this.foot = null;
     this.drawRecent();
     this.box.focus();
@@ -230,12 +245,7 @@ export class NewWordModal extends Modal {
     return { base: s.base, translate: { deeplKey: this.plugin.languages!.deeplKey, stopAt: s.deeplStopAt, llm: { endpoint: s.llm.endpoint, model: s.llm.translateModel || model } } };
   }
   /** The model that names words: your choice, else the sentence model, else the first chat model the server has. */
-  private async model(): Promise<string> {
-    const { llm } = this.plugin.vocabSettings();
-    if (llm.wordModel || llm.model) return llm.wordModel || llm.model;
-    const all = await within(listModels(obsidianHttp, llm.endpoint), 3).catch(() => []);
-    return all.find((m) => !/translat/i.test(m)) ?? all[0] ?? '';
-  }
+  private model(): Promise<string> { return wordModel(this.plugin.vocabSettings().llm); }
 
   private freshPictures(english: string, ideas: string[]): void {
     this.pictures.close();

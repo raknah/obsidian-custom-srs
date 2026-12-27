@@ -443,7 +443,7 @@ export class ReviewSession {
     top.createSpan({ text: `${this.i + 1} of ${this.cids.length}` });
     if (this.mode === 'learn' || this.drill) top.createSpan({ text: `${this.mode === 'learn' ? 'Read' : 'Drill'} ${this.label}` });
     const cur = c ? eng.schedule.items.get(c.cid) : undefined;
-    if (this.mode === 'review' && cur) top.createSpan({ cls: `csrs-state is-${cur.state ?? 'review'}`, text: STATE_WORD[cur.state ?? 'review'] });
+    if (this.mode === 'review' && cur) top.createSpan({ cls: `csrs-state is-${cur.state ?? 'review'}`, text: this.drill && !eng.countsNow(path) ? 'Practice' : STATE_WORD[cur.state ?? 'review'] });
     const it = eng.itemOf(path);
     if (it?.reviews && (cur?.state ?? 'review') === 'review') top.createSpan({ text: `last gap ${days(it.interval ?? 0)}` });
     who.createDiv({ cls: 'csrs-rbar-title', text: name(path), attr: { title: path } });

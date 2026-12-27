@@ -7,6 +7,7 @@ The plugin itself contains none of this material.
 **Photographs on the word cards**
 
 - Hedgehog: [Gibe](https://commons.wikimedia.org/wiki/File:Igel.JPG), CC BY-SA 3.0; [Jörg Hempel](https://commons.wikimedia.org/wiki/File:Erinaceus_europaeus_LC0119.jpg), CC BY-SA 2.0 DE.
+- Hedgehogs in the film of adding a word: [Hrald](<https://commons.wikimedia.org/wiki/File:West_European_Hedgehog_(Erinaceus_europaeus)1.jpg>); [Brinsley Animal Rescue](<https://commons.wikimedia.org/wiki/File:Hedgehog_suffering_from_balloon_syndrome_before_deflating_2.jpg>); [Zde](<https://commons.wikimedia.org/wiki/File:Rhyton_hedgehog_Mycenaean,_Staatliche_Antikensammlungen_Munich_120521.jpg>); all CC BY-SA 3.0.
 - Lighthouse: [Walter Rademacher, derivative work Lämpel](https://commons.wikimedia.org/wiki/File:Aerial_photograph_60D_2012_05_13_8760_DxO_retusche.jpg), CC BY-SA 3.0.
 
 The plugin crops them on the card. `images/word.jpg` and `images/word-more.jpg` are therefore available under CC BY-SA 3.0, not MIT.

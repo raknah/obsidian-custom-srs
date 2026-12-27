@@ -1515,7 +1515,7 @@ export class Engine {
 }
 
 /** What you do with a card. */
-const ANSWERS = new Set(['review', 'drill', 'signoff', 'vocab.review', 'vocab.wrote', 'vocab.exposed']);
+const ANSWERS = new Set(['review', 'drill', 'signoff', 'vocab.review', 'vocab.wrote', 'vocab.exposed', 'fact.review', 'poem.review']);
 
 const BLANK = (): Record<string, unknown> => ({ nodes: [], edges: [] });
 

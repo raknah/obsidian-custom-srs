@@ -10,7 +10,8 @@
  *   concept.merged  {into}                 two ids were one word: this one's history counts for the other
  *   concept.released {path}                your answer: the note at this path is another word now; this one keeps its history
  *   concept.distinct {from: [id]}          your answer: these notes are not this word
- *   vocab.exposed   {lang}                 first meeting in Learn: from here the concept's cards exist
+ *   vocab.exposed   {lang, how}            first meeting in Learn: from here the concept's cards exist; how 'read': you kept
+ *                                          the word while reading (`readRule` says when it is asked)
  *   vocab.review    {card, rating, ms, predicted}
  *   vocab.english   {card | null, lang, where}   you pressed Show English
  *   vocab.memory    {chars}                you saved a memory into the note
@@ -31,7 +32,7 @@ import { sha1Hex } from './sha1.ts';
 import { lookupWord } from './media.ts';
 import { levSimilarity } from './similarity.ts';
 import { nextOwn, wordKey, type OwnSource } from './own-words.ts';
-import { inWordSets, studied, wordSetsOf, words, type Concept, type Direction, type PlannedCard, type VocabSettings } from './vocab.ts';
+import { DEFAULT_STUDY, inWordSets, studied, wordSetsOf, words, type Concept, type Direction, type PlannedCard, type VocabSettings } from './vocab.ts';
 
 const LANGUAGE_TYPES = new Set([
   'concept.seen', 'concept.moved', 'concept.merged', 'vocab.exposed', 'vocab.review', 'vocab.english', 'vocab.memory', 'sentence.saved', 'vocab.undone', 'flag',
@@ -74,6 +75,8 @@ export interface LanguageState {
   looking: Record<string, { text: string; at: string; /** How many words could be picked from then. */ words: number }[]>;
   /** Concept id -> how many sentences you wrote with it. */
   wrote: Record<string, number>;
+  /** Concepts you first met by keeping the word while reading, in the order you kept them. */
+  read: Record<string, true>;
   /** Concept id -> ids of notes you said are not this word. */
   distinct: Record<string, string[]>;
 }
@@ -94,7 +97,7 @@ export function sentenceCardId(lang: string, text: string): string {
 }
 
 export function emptyLanguage(): LanguageState {
-  return { concepts: {}, paths: {}, aliases: {}, exposed: {}, reviews: {}, english: {}, sentences: {}, flags: {}, known: {}, looking: {}, wrote: {}, distinct: {} };
+  return { concepts: {}, paths: {}, aliases: {}, exposed: {}, reviews: {}, english: {}, sentences: {}, flags: {}, known: {}, looking: {}, wrote: {}, read: {}, distinct: {} };
 }
 
 /** The whole fold: every language event, undone ones left out. */
@@ -143,6 +146,11 @@ function absorb(st: LanguageState, dup: string, id: string): void {
   cards(st.reviews, (mine = [], its) => [...mine, ...its].sort((a, b) => (a.event < b.event ? -1 : a.event > b.event ? 1 : 0)));
   cards(st.english, (mine = 0, its) => mine + its);
   cards(st.flags, (_mine, its) => its); // the note you have now
+  // Met by reading only if neither was met by writing: that one was asked at once, and goes on so.
+  const twice = Object.keys(st.exposed[dup] ?? {}).some((lang) => st.exposed[id]?.[lang]);
+  if (twice && !st.read[dup]) delete st.read[id];
+  if (!twice && st.read[dup]) st.read[id] = true;
+  delete st.read[dup];
   for (const [lang, d] of Object.entries(st.exposed[dup] ?? {})) { const mine = (st.exposed[id] ??= {}); if (!mine[lang] || d < mine[lang]) mine[lang] = d; }
   delete st.exposed[dup];
   if (st.wrote[dup]) st.wrote[id] = (st.wrote[id] ?? 0) + st.wrote[dup];
@@ -222,7 +230,10 @@ function apply(st: LanguageState, e: SrsEvent): void {
     case 'vocab.exposed': {
       const lang = str(e.data.lang);
       if (!unit || !lang) return;
-      (st.exposed[unit] ??= {})[lang] ??= day(e.ts);
+      const met = (st.exposed[unit] ??= {});
+      if (met[lang]) return;
+      met[lang] = day(e.ts);
+      if (e.data.how === 'read') st.read[unit] = true;
       return;
     }
     case 'vocab.review': {
@@ -533,7 +544,7 @@ export interface LanguageToday {
   counts: { new: number; learning: number; due: number };
   /** Learning cards due later today, beyond the learn-ahead, with their times. */
   later: { card: string; at: string }[];
-  /** Due but beyond today's time, or held back as siblings. */
+  /** Due but beyond today's time, held back as siblings, or words you read beyond those begun in a day. */
   waiting: number;
   /** Of those, the due cards of each language held back by the daily minutes alone: what *Keep going* brings. */
   over: Record<string, number>;
@@ -560,6 +571,43 @@ function memoSchedule(memo: ScheduleMemo | undefined, card: string, start: strin
   const sc = scheduleCard(start, reviews, p);
   memo.set(card, { key, s: sc });
   return sc;
+}
+
+/**
+ * When a word you kept while reading is asked: from the day you kept it, or the day after with `sameDay` off:
+ * Understand, for at most `firstPerDay` words a day, the oldest first; Use on a later day than the first answer to
+ * Understand. Where a word has only one of the two cards, that one is the first. `held`: its New cards not asked today;
+ * `over`: words whose turn has not come; `tomorrow`: cards that become New tomorrow, once today's are answered.
+ */
+function readRule(st: LanguageState, known: readonly KnownConcept[], s: VocabSettings, today: string): { held: Set<string>; over: number; tomorrow: number } {
+  const out = { held: new Set<string>(), over: 0, tomorrow: 0 }, ids = Object.keys(st.read), code = s.base.code;
+  if (!s.study?.on || !ids.length) return out;
+  const order = new Map(ids.map((id, i) => [id, i])), first = (card: string) => st.reviews[card]?.[0]?.day;
+  const waits: { card: string; met: string; at: number; more: boolean }[] = [];
+  let begun = 0;
+  for (const k of known) {
+    const at = order.get(k.id), met = st.exposed[k.id]?.[code];
+    if (at === undefined || !met || !k.concept.headwords[code]) continue;
+    const id = (d: Direction) => cardIdOf(k.id, code, d), has = k.cards.filter((c) => c.lang === code).map((c) => id(c.direction));
+    // By any answer, also to a card the note no longer makes.
+    const began = [first(id('read')), first(id('say'))].filter((d) => d !== undefined).sort()[0];
+    const fresh = has.filter((card) => !first(card));
+    if (began === undefined) {
+      const lead = fresh.includes(id('read')) ? id('read') : fresh[0];
+      for (const card of fresh) out.held.add(card);
+      if (lead) waits.push({ card: lead, met, at, more: fresh.length > 1 });
+    } else if (began === today) {
+      begun++;
+      for (const card of fresh) { out.held.add(card); out.tomorrow++; }
+    }
+  }
+  const perDay = Math.max(0, s.study.firstPerDay ?? DEFAULT_STUDY.firstPerDay);
+  waits.sort((a, b) => (a.met < b.met ? -1 : a.met > b.met ? 1 : a.at - b.at));
+  const ripe = s.study.sameDay === false ? waits.filter((w) => w.met < today) : waits, now = ripe.slice(0, Math.max(0, perDay - begun));
+  for (const w of now) { out.held.delete(w.card); if (w.more) out.tomorrow++; }
+  out.over = ripe.length - now.length;
+  out.tomorrow += Math.min(perDay, waits.length - now.length);
+  return out;
 }
 
 /**
@@ -593,16 +641,18 @@ export function languageToday(st: LanguageState, known: readonly KnownConcept[],
       else if (sc.due <= today) later.push({ card: q.card, at: sc.dueAt! });
     } else if (daysBetween(sc.due, today) >= 0) due.push({ ...q, bucket: 'due', overdue: daysBetween(sc.due, today) });
   };
-  const metToday: Record<string, number> = {};
+  const metToday: Record<string, number> = {}, read = readRule(st, known, s, today);
   for (const k of known) {
     for (const code of Object.keys(k.concept.headwords)) {
       if (!live.has(code)) continue;
       const met = st.exposed[k.id]?.[code];
       if (!met) { perLanguage[code].unmet++; continue; }
       perLanguage[code].met++;
-      if (met === today) metToday[code] = (metToday[code] ?? 0) + 1;
+      // A word you read is asked by a number of its own: it takes no place from the words you write with.
+      if (met === today && !(st.read[k.id] && code === s.base.code)) metToday[code] = (metToday[code] ?? 0) + 1;
       for (const plan of k.cards.filter((c) => c.lang === code)) {
         const card = cardIdOf(k.id, code, plan.direction);
+        if (read.held.has(card)) continue;
         const sched = memoSchedule(memo, card, met, st.reviews[card] ?? [], P.vocab, K.vocab);
         place({ card, kind: 'vocab', lang: code, concept: k.id, path: k.concept.path, plan, schedule: sched });
       }
@@ -621,7 +671,7 @@ export function languageToday(st: LanguageState, known: readonly KnownConcept[],
   const over: Record<string, number> = {};
   const queue: QueueCard[] = [...learning];
   const taken = new Set<string>(learning.map((c) => c.concept).filter((c): c is string => c !== null));
-  let waiting = 0;
+  let waiting = read.over;
   const held = new Map<string, string>(); // concept -> language: new cards held back today, one of which comes tomorrow
   for (const c of [...due, ...fresh]) {
     const sib = s.siblings && c.concept !== null && (taken.has(c.concept) || ratedToday.has(c.concept));
@@ -639,7 +689,7 @@ export function languageToday(st: LanguageState, known: readonly KnownConcept[],
       next[l.code] = n.items;
       perLanguage[l.code].newLeft = n.left;
       perLanguage[l.code].unmet += n.unmetListed;
-      perLanguage[l.code].newTomorrow = n.tomorrow + [...held.values()].filter((x) => x === l.code).length;
+      perLanguage[l.code].newTomorrow = n.tomorrow + read.tomorrow + [...held.values()].filter((x) => x === l.code).length;
       continue;
     }
     perLanguage[l.code].newLeft = Math.max(0, s.newPerDay - (metToday[l.code] ?? 0));
@@ -693,8 +743,8 @@ export const dueOrder = (a: { card: string; schedule: CardSchedule }, b: { card:
 /**
  * Word and sentence cards that reach you on each of the next days, once today's queue is done: those falling due, and
  * those waiting behind the daily limit, dealt out by the rules of `languageToday`. Day 0 is left at 0: the caller uses
- * the queue itself, so the chart and the number above it cannot disagree. New words, and cards that come back after an
- * answer still to be given, are not guessed at.
+ * the queue itself, so the chart and the number above it cannot disagree. New words, those you read among them, and cards
+ * that come back after an answer still to be given, are not guessed at: `newTomorrow` counts what is New.
  */
 export function languageForecast(st: LanguageState, known: readonly KnownConcept[], s: VocabSettings, today: string, days = 7, memo?: ScheduleMemo, since: LimitSince = {}): number[] {
   const out = Array.from({ length: days }, () => 0);

@@ -3,8 +3,11 @@
  * the new text, so the plugin can apply it atomically (vault.process) and only when you press a button.
  * Nothing here touches frontmatter: the plugin uses Obsidian's processFrontMatter for that.
  */
+import { inert } from './inert.ts';
 import { HEADING_RE } from './notecards.ts';
 import type { Language } from './vocab.ts';
+
+export { inert };
 
 /**
  * A file name from the English word, what you search for: `vocabulary-apple.md`.
@@ -42,8 +45,6 @@ export interface ConceptDraft {
   extra?: string;
 }
 
-/** One line, and never a Templater command: words come from dictionaries and models, and a template is run as code. */
-export const inert = (s: string) => s.replace(/<%/g, '<\u200b%').replace(/%>/g, '%\u200b>');
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** A value starting with an apostrophe or a dash means something else to YAML ('s avonds), so only a letter or digit may start a plain one. */
 const yamlString = (s: string) => (/^[\p{L}\p{N}][\p{L}\p{M}\p{N}\s.,'()-]*$/u.test(s) && !/\s$/.test(s) && !/^(true|false|null|yes|no|\d+)$/i.test(s) ? s : JSON.stringify(s));
@@ -298,4 +299,13 @@ export function parseSentenceNote(text: string): NoteSentence[] {
 /** The path of a language's sentence note from the setting: `{language}` is the name in lower case, `{name}` as it is, `{code}` the code. */
 export function sentenceNotePath(template: string, lang: Pick<Language, 'name' | 'code'>): string {
   return template.replace(/\{language\}/g, (lang.name || lang.code).trim().toLowerCase().replace(/\s+/g, '-')).replace(/\{name\}/g, lang.name || lang.code).replace(/\{code\}/g, lang.code);
+}
+
+/** A text cut after each . ! or ? that a capital follows. No lookbehind: iOS before 16.4 cannot read one. */
+export function sentences(text: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (const m of text.matchAll(/[.!?]\s+(?=\p{Lu})/gu)) { out.push(text.slice(from, m.index + 1)); from = m.index + m[0].length; }
+  out.push(text.slice(from));
+  return out;
 }

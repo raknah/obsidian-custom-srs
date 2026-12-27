@@ -18,6 +18,13 @@ const TOGETHER = 3;
 
 export interface HeardWord { word: string; index: number; marked: boolean }
 
+/** Said well enough to go on by itself: every word is there. One of a single letter (ο, η) may be missing, since a recogniser often drops it; it is still marked. */
+export function saidWhole(sentence: string, heard: string, code: string, rules: SoundRules): boolean {
+  if (!words(heard, code).length) return false;
+  const all = compareHeard(sentence, heard, code, rules), not = all.filter((w) => w.marked);
+  return not.length < all.length && not.every((w) => [...w.word].length === 1);
+}
+
 /**
  * The words of the sentence, those not heard marked: the ones outside the longest run of words the two share in order,
  * by sound.

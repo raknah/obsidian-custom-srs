@@ -1,13 +1,13 @@
 # Custom SRS
 
-Spaced repetition for [Obsidian](https://obsidian.md) canvases and languages. You review a canvas on the canvas itself, card by card, and learn words from notes with pictures, sound and example sentences. FSRS-6, the scheduler Anki offers, decides when each one comes back.
+Spaced repetition for [Obsidian](https://obsidian.md) canvases, languages and flashcards in your notes. You review a canvas on the canvas itself, card by card, and learn words from notes with pictures, sound and example sentences. FSRS-6, the scheduler Anki offers, decides when each one comes back.
 
-![A canvas before Show: headings and layout stay, the text is hidden](images/review-before.jpg)
-
-![The same canvas after Show: two missed cards are ringed in red, and the four ratings show the next interval](images/review-after.jpg)
+![A canvas is recalled in place: cards are covered, one is peeked at, Show uncovers the rest, a missed card is marked and the canvas is rated](images/review.gif)
 
 - **Canvases**: hide the text, recall it, show it, click the cards you missed. Missed cards bring the canvas back sooner.
 - **Languages**: one note per word, for any number of languages at once, and sentences in an order that adds one new thing at a time.
+- **Facts**: flashcards written in ordinary notes. You choose which to add, and the card stays in your note.
+- **Poems**: one at a time, for their own sake, and learnt by heart if you wish. They stay apart from *Learn*.
 - **Your files stay yours**: the plugin never writes inside a canvas. Your history is a plain text log in your vault.
 
 ## Contents
@@ -17,8 +17,10 @@ Spaced repetition for [Obsidian](https://obsidian.md) canvases and languages. Yo
 | [Install](#install) | Two ways to install |
 | [First ten minutes](#first-ten-minutes) | From an empty plugin to your first review |
 | [Learning](docs/learning.md) | Reading, signing off, reviewing, keys, what happens when a canvas changes |
+| [Facts](docs/facts.md) | Writing flashcards in notes, adding them, decks, what happens when a note changes |
+| [Poems](docs/poems.md) | Reading, finding, learning by heart |
 | [Choosing what you study](docs/choosing.md) | Subjects, curricula, plans, drills, flags, hiding |
-| [Languages](docs/languages.md) | Word notes, new words, sentences in order, importing, English vocabulary |
+| [Languages](docs/languages.md) | Word notes, new words, sentences in order, importing, English vocabulary, words kept from reading |
 | [Browser and search](docs/browser.md) | Every search term, bulk actions |
 | [Settings and scheduling](docs/settings.md) | Where each setting is, how FSRS is used |
 | [Your data](docs/data.md) | Files, sync, backups, what goes online |
@@ -43,22 +45,23 @@ Needs Obsidian 1.8.7 or later. It is made for a computer. Since 0.4.0 it can als
 4. **Press Learn.** Recall what each card says, press **Space** to show it, click the cards you missed, then rate with **1** to **4**.
 5. **Come back tomorrow** and press **Learn** again.
 
-To learn a language as well, add it in *Settings > Custom SRS > Languages*, then press the **Add a word** icon in the left ribbon. See [Languages](docs/languages.md).
+To learn a language as well, add it in *Settings > Custom SRS > Languages*, then press the **Add a word** icon in the left ribbon. See [Languages](docs/languages.md). The panel also has a page for [Facts](docs/facts.md).
 
 ![The three pages of the panel: Today, Canvases and Languages](images/panel.jpg)
 
 ## Limits
 
-- **Flashcards written in ordinary notes** (`Question :: Answer`) are found and counted, but not scheduled yet.
+- **Flashcards written in ordinary notes** (`Question :: Answer`) are asked only once you have added them, on the Facts page.
 - **Groups of canvases**, mentioned in a few settings, are built around the author's own folders and do nothing in other vaults yet.
 - **One developer, one vault.** It is used daily with about 450 canvases and 3000 words, but few other setups have been tried. Please [report what breaks](../../issues).
 
 ## Related
 
+- [Literature Reader](https://github.com/raknah/obsidian-literature-reader): a PDF beside its note. A word you keep there is asked here the same day.
 - [Canvas Tools](https://github.com/raknah/obsidian-canvas-tools): open portals like links, cards that fit their text, a ruler and an eraser for a whole canvas.
 - [Theme Settings](https://github.com/raknah/obsidian-theme-settings): a settings page for your theme.
 
-The three work alone or together. The pictures show the author's own theme; the plugin takes its colours from yours.
+Each works alone or together with the others. The pictures show the author's own theme; the plugin takes its colours from yours.
 
 ## Development
 

@@ -417,3 +417,31 @@ test('a rename seen as a new note is repaired: the new identity folds into the o
   // Nothing more to do afterwards; and a new note with history of its own is never merged.
   assert.deepEqual(identify(replayLanguage(evs), [{ path: 'L/vocabulary-apple.md', headwords: { el: ['το μήλο'] } }]), []);
 });
+
+test('an older reader of the log takes the event for an ordinary meeting', () => {
+  const seen = ev('concept.seen', '2026-12-26', 'C1', { path: 'L/w.md', headwords: { en: ['wistful'] } }), kept = ev('vocab.exposed', '2026-12-26', 'C1', { lang: 'en', how: 'read' });
+  const plainOne = { ...kept, data: { lang: 'en' } }, st = replayLanguage([seen, kept]);
+  assert.deepEqual(st.read, { C1: true });
+  // `read` is all that `how` changes: without it the state is that of a meeting as it was always logged.
+  assert.deepEqual({ ...st, read: {} }, replayLanguage([seen, plainOne]));
+  assert.deepEqual(replayLanguage([seen, { ...kept, data: { lang: 'en', how: 'some later way' } }]), replayLanguage([seen, plainOne]));
+  const fast = replayLanguage([seen]);
+  assert.equal(extendLanguage(fast, [kept]), true);
+  assert.deepEqual(fast, st);
+});
+
+test('words of other languages, and notes that were two: who was read is read, who was not is not', () => {
+  const w = { ...concept('L/apple.md', 'το μήλο'), id: 'C1' };
+  const greek = ev('vocab.exposed', '2026-12-21', 'C1', { lang: 'el' }), kept = ev('vocab.exposed', '2026-12-21', 'C1', { lang: 'en', how: 'read' });
+  const s = { ...S, study: { ...S.study, on: true } };
+  const el = (evs: SrsEvent[]) => languageToday(replayLanguage(evs), [w], s, '2026-12-21').queue.map((q) => q.card);
+  assert.equal(el([greek]).length, 1);
+  assert.deepEqual(el([greek, kept]), el([greek]), 'its Greek cards are asked as before');
+  // Two identities of one word.
+  const both = [ev('concept.seen', '2026-12-20', 'A', { path: 'a.md', headwords: { en: ['x'] } }), ev('concept.seen', '2026-12-20', 'B', { path: 'b.md', headwords: { en: ['x'] } })];
+  const met = (id: string, how?: string) => ev('vocab.exposed', '2026-12-21', id, { lang: 'en', ...(how ? { how } : {}) }), join = () => ev('concept.merged', '2026-12-22', 'B', { into: 'A' });
+  assert.deepEqual(replayLanguage([...both, met('B', 'read'), join()]).read, { A: true });
+  assert.deepEqual(replayLanguage([...both, met('A', 'read'), met('B', 'read'), join()]).read, { A: true });
+  assert.deepEqual(replayLanguage([...both, met('A'), met('B', 'read'), join()]).read, {}, 'met by writing: it goes on as it was');
+  assert.deepEqual(replayLanguage([...both, met('A', 'read'), met('B'), join()]).read, {});
+});

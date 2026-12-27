@@ -127,10 +127,23 @@ export function visibleLines(text: string): string[] {
 /** Split a markdown table row into cells; `\|` (an escaped pipe, as in `![[a.png\|100]]`) stays inside its cell. */
 export function tableCells(row: string): string[] {
   const t = row.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return t.split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim());
+  // A bar with no backslash before it ends a cell. No lookbehind: iOS before 16.4 cannot read one.
+  const cells: string[] = [];
+  let from = 0;
+  for (let i = 0; i < t.length; i++) if (t[i] === '|' && t[i - 1] !== '\\') { cells.push(t.slice(from, i)); from = i + 1; }
+  cells.push(t.slice(from));
+  return cells.map((c) => c.replace(/\\\|/g, '|').trim());
 }
 const isTableRow = (l: string) => /^\s*\|.*\|\s*$/.test(l);
 const isDivider = (l: string) => /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l) && l.includes('-');
+
+/** Lines of a quotation kept from a book, the callout `[!hl]` (docs/modules.md: a form of note, whichever tool wrote it). */
+function quotedLines(lines: string[]): Set<number> {
+  const out = new Set<number>();
+  let on = false;
+  lines.forEach((l, i) => { on = /^\s*>[>\s]*\[!hl[\]|]/i.test(l) || (on && /^\s*>/.test(l)); if (on) out.add(i); });
+  return out;
+}
 
 // ---- the parser ---------------------------------------------------------------------------------------
 
@@ -142,6 +155,7 @@ export function parseNote(path: string, text: string, fm: Frontmatter, s: NoteCa
   const cards: NoteCard[] = [];
   const problems: CardProblem[] = [];
   const lines = visibleLines(text);
+  const quoted = quotedLines(lines);
   const tag = s.tag.replace(/^#/, '').toLowerCase();
   const noteTags = fmTags(fm);
   const noteTagged = !!tag && hasTag(noteTags, tag);
@@ -161,7 +175,8 @@ export function parseNote(path: string, text: string, fm: Frontmatter, s: NoteCa
     if (!raw.trim() || isTableRow(raw)) continue;
     const plain = withoutCode(raw);
     const lineTags = tagsIn(raw);
-    const tagged = !tag || noteTagged || hasTag(lineTags, tag);
+    // What an author wrote is a card only if you say so on the line: a tag on the whole note means your own lines.
+    const tagged = (!!tag && hasTag(lineTags, tag)) || (!quoted.has(i) && (!tag || noteTagged));
     const tags = otherTags(lineTags);
     const body = stripTags(raw).replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/^\s*>\s?/, '').trim(); // list bullets and quotes are not part of the card
     const sepAt = (sep: string) => {
@@ -213,7 +228,7 @@ export function parseNote(path: string, text: string, fm: Frontmatter, s: NoteCa
   // Note templates, switched on by the frontmatter property.
   if (mode === 'headings') headingCards(path, lines, fm, otherTags([]), add);
   else if (mode === 'table') tableCardsOf(path, lines, fm, otherTags([]), add, problems);
-  else if (mode && mode !== 'none' && mode !== 'vocab' && mode !== 'word-list' && mode !== 'basic-words') problems.push({ path, line: 1, reason: `${s.property}: ${mode} is not a template (headings, table or vocab)` });
+  else if (mode && mode !== 'none' && mode !== 'vocab' && mode !== 'poem' && mode !== 'word-list' && mode !== 'basic-words') problems.push({ path, line: 1, reason: `${s.property}: ${mode} is not a template (headings, table or vocab)` });
   return { cards, problems };
 }
 

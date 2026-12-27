@@ -1,4 +1,4 @@
-[Custom SRS](../README.md) › **Learning** · [Choosing](choosing.md) · [Languages](languages.md) · [Browser](browser.md) · [Settings](settings.md) · [Your data](data.md)
+[Custom SRS](../README.md) › **Learning** | [Facts](facts.md) | [Poems](poems.md) | [Choosing](choosing.md) | [Languages](languages.md) | [Browser](browser.md) | [Settings](settings.md) | [Your data](data.md)
 
 # Learning
 
@@ -6,7 +6,7 @@
 - [Read and sign off](#read-and-sign-off)
 - [Review a canvas](#review-a-canvas)
 - [Learning steps](#learning-steps)
-- [Daily minutes](#daily-minutes)
+- [Daily limits](#daily-limits)
 - [When a canvas changes](#when-a-canvas-changes)
 - [Keys](#keys)
 
@@ -21,11 +21,13 @@
 
 Three ways to sign off: the **tick** in the canvas's title bar, the right-click menu, or the command *Sign off (this canvas)*. Click the tick again to undo.
 
+![A canvas is read and signed off with the tick in its title bar, and the number of new canvases goes up by one](../images/signoff.gif)
+
 To read many in a row, press *Read …* on Today or Canvases. **Enter** signs off and opens the next.
 
 ## Review a canvas
 
-**Learn** on Today takes everything waiting: words first, then canvases. *Learn canvases* on the Canvases page takes only those.
+**Learn** on Today takes everything waiting: words first, then [facts](facts.md), then canvases. *Learn canvases* on the Canvases page takes only those. [Poems](poems.md) learnt by heart wait apart.
 
 1. **Before Show**, cards keep their headings and layout but hide their text. Click one to peek.
 2. **Space** shows the canvas.
@@ -49,11 +51,21 @@ The same rules as Anki:
 
 A canvas has one step of 10 minutes. Words and sentences have two, 1 and 10 minutes. Change them in [Settings](settings.md#card-types-and-fsrs).
 
-## Daily minutes
+## Daily limits
 
-Due canvases stop at 60 minutes a day and due words at 20. The rest move to the next days, most overdue first. New and learning cards are not limited by this. **Keep going** gives you another stretch today.
+| What | By default | Change it in |
+| --- | --- | --- |
+| Due canvases | 60 minutes a day | *Settings > Learn*, or a plan |
+| New canvases | no limit | *Settings > Card types and FSRS* |
+| Due words and sentences | 20 minutes a day | *Settings > Languages* |
+| New words | 10 a day in each language | *Settings > Languages* |
+| Due facts | 15 minutes a day | *Settings > Flashcards in notes* |
+| New facts | 10 a day | *Settings > Flashcards in notes* |
+| New lines of poems | 2 a day | *Settings > Languages* |
 
-The plugin learns how long you take. Until you have done 20 reviews it assumes 5 seconds per card.
+What is over a limit moves to the next days, most overdue first. What you have answered today counts. **Keep going** gives you another stretch today.
+
+The plugin learns how long you take over a canvas. Until you have done 20 reviews it assumes 5 seconds per card.
 
 ## When a canvas changes
 
@@ -86,6 +98,8 @@ The plugin learns how long you take. Until you have done 20 reviews it assumes 5
 | **Enter** | Sign off and open the next |
 | **Shift + →** | Next without signing off |
 | **Z** | Undo the last sign-off |
+
+Keys for [facts](facts.md#keys) and [poems](poems.md#keys) are on their own pages.
 
 Every action is also a command: *Settings > Hotkeys*, search for "Custom SRS".
 

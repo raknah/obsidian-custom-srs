@@ -74,6 +74,8 @@ export interface TranslateConfig {
   stopAt: number;
   /** Fallback: the local model and the model to use (empty = the server's loaded model). */
   llm: LlmConfig;
+  /** What a single word means, for DeepL to choose by; it is not translated and not counted. */
+  context?: string;
 }
 
 export interface Translation { text: string; service: 'deepl' | 'local'; note?: string }
@@ -121,11 +123,11 @@ export async function translate(http: Http, cfg: TranslateConfig, text: string, 
       else {
         const r = await http({
           url: `${deeplBase(cfg.deeplKey)}/v2/translate`, method: 'POST', headers: deeplHeaders(cfg.deeplKey),
-          body: JSON.stringify({ text: [text], source_lang: deeplCode(from.code, from.deepl), target_lang: deeplCode(to.code, to.deepl, true) }),
+          body: JSON.stringify({ text: [text], source_lang: deeplCode(from.code, from.deepl), target_lang: deeplCode(to.code, to.deepl, true), ...(cfg.context ? { context: cfg.context } : {}) }),
         });
         const t = (r.json as { translations?: { text?: string }[] })?.translations?.[0]?.text;
         if (r.status < 400 && typeof t === 'string') return { text: t, service: 'deepl' };
-        note = `DeepL answered ${r.status}`;
+        note = r.status === 403 ? 'DeepL does not accept the key' : r.status === 456 ? 'DeepL: this month\u2019s characters are used up' : `DeepL answered ${r.status}`;
       }
     } catch (e) { note = `DeepL unreachable (${(e as Error).message})`; }
   } else note = 'no DeepL key';
@@ -133,7 +135,8 @@ export async function translate(http: Http, cfg: TranslateConfig, text: string, 
     { role: 'system', content: `Translate from ${from.name} to ${to.name}. Reply with the translation only.` },
     { role: 'user', content: text },
   ], 0.1, more);
-  const out = await quick(ask);
+  // Both failed: why DeepL did not answer is what you can do something about.
+  const out = await quick(ask).catch((e: Error) => { throw cfg.deeplKey.trim() && note ? new Error(`${note}; ${e.message}`) : e; });
   return { text: out.split('\n')[0].trim(), service: 'local', note };
 }
 

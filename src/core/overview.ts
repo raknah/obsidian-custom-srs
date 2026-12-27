@@ -48,8 +48,8 @@ export function summarise(views: readonly SubjectView[], include: (path: string)
 }
 
 /** Minutes each kind takes on each day, with the height each day's column gets (0 to 1 of the busiest). */
-export function weekOf(canvases: readonly number[], words: readonly number[]): { canvases: number; words: number; total: number; height: number }[] {
-  const totals = canvases.map((c, i) => c + (words[i] ?? 0));
+export function weekOf(canvases: readonly number[], words: readonly number[], facts: readonly number[] = []): { canvases: number; words: number; facts: number; total: number; height: number }[] {
+  const totals = canvases.map((c, i) => c + (words[i] ?? 0) + (facts[i] ?? 0));
   const max = Math.max(...totals, 0);
-  return totals.map((total, i) => ({ canvases: canvases[i], words: words[i] ?? 0, total, height: max > 0 ? total / max : 0 }));
+  return totals.map((total, i) => ({ canvases: canvases[i], words: words[i] ?? 0, facts: facts[i] ?? 0, total, height: max > 0 ? total / max : 0 }));
 }

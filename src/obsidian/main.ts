@@ -21,10 +21,18 @@ import { ReviewSession } from './session.ts';
 import { name, slotClass } from './ui.ts';
 import { GENERAL_SUBJECTS, AUTHOR_SUBJECTS, type SubjectConfig } from '../core/subjects.ts';
 import type { SchedulerSettings } from '../core/schedule.ts';
-import { DEFAULT_NOTECARDS, noteInScope, parseNote, summarise, type NoteCard, type NoteCardSettings, type ScanSummary } from '../core/notecards.ts';
+import { DEFAULT_NOTECARDS, noteInScope, parseNote, summarise, type NoteCardSettings, type ScanSummary } from '../core/notecards.ts';
 import { fsrsParamsOf, type FsrsParams } from '../core/steps.ts';
 import { DEFAULT_VOCAB, parseConcept, summariseVocab, type VocabSettings, type VocabSummary } from '../core/vocab.ts';
 import { LanguageCards } from './language.ts';
+import { factSettingsOf, type FactSettings, type FactsToday } from '../core/facts.ts';
+import { FactNotes } from './facts.ts';
+import { FactView, FACT_VIEW, type Then } from './fact-view.ts';
+import { Poems, PoemView, POEM_VIEW } from './poem-view.ts';
+import { PoemModal } from './poem-modal.ts';
+import { PoemLessons } from './poem-lessons.ts';
+import { PoemLearnView, POEM_LEARN_VIEW } from './poem-learn-view.ts';
+import { WordDesk } from './words-api.ts';
 import { VocabView, VOCAB_VIEW, type Mode, type VocabStart } from './vocab-view.ts';
 import { DrillModal } from './drill-modal.ts';
 import { FLAGS } from '../core/replay.ts';
@@ -32,6 +40,7 @@ import type { LanguageToday } from '../core/language.ts';
 import { AddLanguageModal, BasicWordsModal, ImportModal } from './vocab-modals.ts';
 import { MediaModal } from './media-sheet.ts';
 import { NewWordModal } from './new-word-modal.ts';
+import { sourcesOf } from '../core/look-up.ts';
 import { plainEnglish } from '../core/new-word.ts';
 import { WordSearch, readDictionary, type DictEntry, type OwnEntry } from '../core/word-search.ts';
 import { OwnWordModal } from './own-word-modal.ts';
@@ -51,8 +60,12 @@ interface PluginData {
   recallView?: 'hidden-text' | 'off';
   /** Subjects and gate rules. DEFAULT for this vault: AUTHOR_SUBJECTS. */
   subjects?: SubjectConfig;
-  /** Flashcards in notes. Defaults: DEFAULT_NOTECARDS. */
+  /** How flashcards are written in notes. Defaults: DEFAULT_NOTECARDS. */
   notecards?: Partial<NoteCardSettings>;
+  /** How they are asked. Defaults: DEFAULT_FACTS. */
+  facts?: Partial<FactSettings>;
+  /** Learning poems by heart. */
+  poems?: { newPerDay?: number };
   /** Languages and vocabulary cards. Defaults: DEFAULT_VOCAB. */
   vocab?: Partial<VocabSettings>;
   /**
@@ -70,7 +83,7 @@ interface PluginData {
    *  now) and are no longer read. */
   learn?: { off?: string[]; tags?: string[]; types?: Record<string, boolean>; open?: boolean };
   /** When *Keep going* was last pressed, for each limit. A press lasts for its day. */
-  keepGoing?: { canvases?: string; own?: string; others?: string };
+  keepGoing?: { canvases?: string; own?: string; others?: string; facts?: string };
   /** The panel on this device: the language shown, and pages switched off. */
   panel?: { lang?: string; hide?: string[] };
   /** Your own colours for flags and subjects, as hex. The rest of the UI only ever uses the theme's. */
@@ -121,6 +134,14 @@ export default class CanvasSrsPlugin extends Plugin {
   session: ReviewSession | null = null;
   /** Language cards; null until the engine has started. */
   languages: LanguageCards | null = null;
+  /** For the words you meet, here and in other plugins. */
+  readonly words: WordDesk = new WordDesk(this);
+  /** Flashcards in notes; null until the engine has started. */
+  facts: FactNotes | null = null;
+  /** SPEC 28: beside the rest, and never part of it: nothing of it is scheduled, counted or logged. */
+  readonly poems = new Poems(this);
+  /** The poems you learn by heart; null until the log is open. */
+  lessons: PoemLessons | null = null;
 
   async onload(): Promise<void> {
     const saved = await this.file.load<Partial<PluginData>>();
@@ -129,11 +150,19 @@ export default class CanvasSrsPlugin extends Plugin {
     this.paintWindow(document);
     this.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new SrsView(leaf, this));
     this.registerView(VOCAB_VIEW, (leaf: WorkspaceLeaf) => new VocabView(leaf, this));
+    this.registerView(FACT_VIEW, (leaf: WorkspaceLeaf) => new FactView(leaf, this));
+    this.registerView(POEM_VIEW, (leaf: WorkspaceLeaf) => new PoemView(leaf, this));
+    this.registerView(POEM_LEARN_VIEW, (leaf: WorkspaceLeaf) => new PoemLearnView(leaf, this));
     this.registerView(BROWSER_VIEW, (leaf: WorkspaceLeaf) => new BrowserView(leaf, this));
     this.addRibbonIcon('layers', 'Open Custom SRS', () => { void this.openView(); });
     this.addRibbonIcon('languages', 'Add a word', () => this.newWord());
+    this.addRibbonIcon('feather', 'Poems', () => { void this.openPoems(); });
+    this.addCommand({ id: 'poems-open', name: 'Poems: open', callback: () => { void this.openPoems(); } });
+    this.addCommand({ id: 'poems-learn', name: 'Poems: learn by heart', checkCallback: (c) => { const ok = !!this.lessons?.today().learning; if (ok && !c) void this.openPoemLearn(null); return ok; } });
+    this.addCommand({ id: 'poems-find', name: 'Poems: find a poem', callback: () => new PoemModal(this.app, this).open() });
     this.addCommand({ id: 'open-view', name: 'Open view', callback: () => { void this.openView(); } });
-    this.addCommand({ id: 'start-review', name: 'Learn (everything waiting: words first, then canvases)', callback: () => { void this.openView(); this.startLearn(); } });
+    this.addCommand({ id: 'start-review', name: 'Learn (everything waiting: words, facts, then canvases)', callback: () => { void this.openView(); this.startLearn(); } });
+    this.addCommand({ id: 'facts-learn', name: 'Facts: learn facts only', checkCallback: (c) => { const ok = !!this.facts; if (ok && !c) void this.openFacts(); return ok; } });
     this.addCommand({ id: 'new-drill', name: 'New drill…', callback: () => this.openDrill() });
     this.addCommand({
       id: 'mark-reviewed', name: 'Sign off (this canvas)',
@@ -291,16 +320,25 @@ export default class CanvasSrsPlugin extends Plugin {
   /** New words of the base language in what waits now. */
   toWrite(w: LanguageToday | null): number { return this.vocabSettings().study.on ? w?.next[this.vocabSettings().base.code]?.length ?? 0 : 0; }
 
+  /** Facts now; null until the notes have been read. */
+  factsNow(): FactsToday | null {
+    if (!this.facts?.ready) return null;
+    try { return this.facts.todayWork(); } catch (e) { console.error('Custom SRS: facts', e); return null; }
+  }
+  factMinutes(cards: number): number { return (cards * this.factSettings().secondsPerCard) / 60; }
+
   /**
-   * New, Learning and Due: canvases, words, and together, with the minutes each needs. A word not yet met counts as New,
+   * New, Learning and Due: canvases, words, facts, and together, with the minutes each needs. A word not yet met counts as New,
    * since Learn shows it whole and then asks for it.
    */
-  learnCounts(w = this.wordsNow()): { canvas: LearnCounts; words: LearnCounts; total: LearnCounts; canvasMinutes: number; wordMinutes: number } {
+  learnCounts(w = this.wordsNow(), f = this.factsNow()): { canvas: LearnCounts; words: LearnCounts; facts: LearnCounts; total: LearnCounts; canvasMinutes: number; wordMinutes: number; factMinutes: number } {
     const q = this.canvasQueue();
     const canvas = q ? q.counts : { new: 0, learning: 0, due: 0 };
     const words = w ? { ...w.counts } : { new: 0, learning: 0, due: 0 };
     if (w) for (const xs of Object.values(w.next)) words.new += xs.length;
-    return { canvas, words, total: { new: canvas.new + words.new, learning: canvas.learning + words.learning, due: canvas.due + words.due },
+    const facts = f?.counts ?? { new: 0, learning: 0, due: 0 };
+    return { canvas, words, facts, factMinutes: this.factMinutes(facts.new + facts.learning + facts.due),
+      total: { new: canvas.new + words.new + facts.new, learning: canvas.learning + words.learning + facts.learning, due: canvas.due + words.due + facts.due },
       canvasMinutes: q ? this.canvasMinutes(q.queue.map((e) => e.path)) : 0, wordMinutes: this.wordMinutes(words.new + words.learning + words.due, this.toWrite(w)) };
   }
 
@@ -311,28 +349,32 @@ export default class CanvasSrsPlugin extends Plugin {
     return paths.reduce((m, p) => m + ((eng.nodesOf(p) ?? 0) * pace) / 60, 0);
   }
 
-  /** Learn: words and sentences first (short cards), then canvases. */
+  /** Learn: words and sentences first, then facts (short cards), then canvases. */
   startLearn(): void {
     const w = this.wordsNow();
     const words = w ? w.queue.length + Object.values(w.next).reduce((n, x) => n + x.length, 0) : 0;
-    if (!words) { this.startCanvases(); return; }
-    const canvases = this.canvasQueue()?.queue.length ?? 0;
+    const facts = this.factsNow()?.queue.length ?? 0, canvases = this.canvasQueue()?.queue.length ?? 0;
+    const some = (n: number, one: string, many = `${one}s`) => (n ? `${n} ${n === 1 ? one : many}` : ''), last = some(canvases, 'canvas', 'canvases');
     // The canvases are worked out again when you get there: time has passed and some may have changed.
-    void this.openVocab('review', undefined, { then: canvases ? { label: 'Continue with the canvases', count: canvases, run: () => this.startCanvases() } : null });
+    const toCanvases: Then = canvases ? { label: 'Continue with the canvases', detail: `then ${last}`, run: () => this.startCanvases() } : null;
+    if (words) void this.openVocab('review', undefined, { then: facts ? { label: 'Continue with the facts', detail: `then ${[some(facts, 'fact'), last].filter(Boolean).join(', ')}`, run: () => void this.openFacts(null, toCanvases) } : toCanvases });
+    else if (facts) void this.openFacts(null, toCanvases);
+    else this.startCanvases();
   }
 
   /** Cards held back by the daily minutes alone: words (of one language, if given) and canvases. */
-  heldBack(w = this.wordsNow(), lang?: string): { words: number; canvases: number } {
+  heldBack(w = this.wordsNow(), lang?: string): { words: number; canvases: number; facts: number } {
     const words = Object.entries(w?.over ?? {}).reduce((n, [l, k]) => n + (!lang || l === lang ? k : 0), 0);
-    return { words, canvases: lang ? 0 : this.canvasQueue()?.over ?? 0 };
+    return { words, canvases: lang ? 0 : this.canvasQueue()?.over ?? 0, facts: lang ? 0 : this.factsNow()?.over ?? 0 };
   }
 
   /** You want more than the daily minutes today: they start again from now, only where something is held back. */
-  async keepGoing(what: { words?: boolean; canvases?: boolean; lang?: string }): Promise<void> {
+  async keepGoing(what: { words?: boolean; canvases?: boolean; facts?: boolean; lang?: string }): Promise<void> {
     const eng = this.engine;
     if (!eng) return;
     const now = eng.nowIso(), k = { ...this.data.keepGoing };
     if (what.words) for (const l of Object.keys(this.wordsNow()?.over ?? {})) if (!what.lang || l === what.lang) k[this.languages!.isOwn(l) ? 'own' : 'others'] = now;
+    if (what.facts && this.factsNow()?.over) k.facts = now;
     if (what.canvases && this.canvasQueue()?.over) { k.canvases = now; eng.keepGoingFrom = now; }
     this.data.keepGoing = k;
     await this.saveSettings();
@@ -345,7 +387,7 @@ export default class CanvasSrsPlugin extends Plugin {
     if (cids.length) void this.startSession(cids, label); else this.notice('No canvases to learn now.');
   }
 
-  /** The session running anywhere, for the bar at the foot of the panel: words first, since canvases follow them. */
+  /** The session running anywhere, for the bar at the foot of the panel. */
   running(): { title: string; detail: string; part: number; focus: () => void; end: () => void } | null {
     const s = this.session;
     if (s) {
@@ -353,9 +395,9 @@ export default class CanvasSrsPlugin extends Plugin {
       return { title: s.label === 'Learn' ? word : `${word}: ${s.label}`, detail: s.done ? 'Finished' : `${s.i + 1} of ${s.cids.length}`,
         part: s.cids.length ? Math.min(1, s.i / s.cids.length) : 0, focus: () => s.focus(), end: () => void s.end() };
     }
-    for (const leaf of this.app.workspace.getLeavesOfType(VOCAB_VIEW)) {
+    for (const leaf of [...this.app.workspace.getLeavesOfType(VOCAB_VIEW), ...this.app.workspace.getLeavesOfType(FACT_VIEW), ...this.app.workspace.getLeavesOfType(POEM_LEARN_VIEW)]) {
       const v = leaf.view;
-      const p = v instanceof VocabView ? v.progress() : null;
+      const p = v instanceof VocabView || v instanceof FactView || v instanceof PoemLearnView ? v.progress() : null;
       if (p) return { ...p, focus: () => this.app.workspace.setActiveLeaf(leaf, { focus: true }), end: () => leaf.detach() };
     }
     return null;
@@ -432,10 +474,15 @@ export default class CanvasSrsPlugin extends Plugin {
 
   refreshFlags(_path?: string): void { this.paintActions(); }
 
-  async onunload(): Promise<void> {
+  onunload(): void { void this.windDown().catch((e: Error) => console.error('Custom SRS: unload', e)); }
+
+  /** Obsidian waits for nothing: what comes before the first await is done when onunload returns. */
+  private async windDown(): Promise<void> {
     this.paintCustomColors(true);
     // Before anything else is awaited: a timer left running would write to the log beside the next copy of the plugin.
     this.languages?.unload();
+    this.facts?.unload();
+    this.lessons?.unload();
     if (this.burstTimer !== null) { window.clearTimeout(this.burstTimer); this.burstTimer = null; }
     if (this.session) await this.session.end();
     // Judge every canvas you edited and still has open: best effort, before the log is closed.
@@ -484,13 +531,20 @@ export default class CanvasSrsPlugin extends Plugin {
       this.catchUp(vault);
       await this.moveWordSettingsToLog(engine);
       this.languages = new LanguageCards(this);
+      this.facts = new FactNotes(this);
+      this.lessons = new PoemLessons(this);
       // Listen before reading: Obsidian may still be indexing (a new or large vault), and a note indexed while the
       // others are read would be missed until the next start.
       this.registerEvent(this.app.metadataCache.on('changed', (f) => {
-        if (f.extension === 'md' && this.languages) void this.languages.noteChanged(f).catch((e: Error) => console.error(e));
+        if (f.extension !== 'md') return;
+        if (this.languages) void this.languages.noteChanged(f).catch((e: Error) => console.error(e));
+        if (this.facts) void this.facts.noteChanged(f).catch((e: Error) => console.error('Custom SRS: facts', e));
+        void this.lessons?.noteChanged(f).catch((e: Error) => console.error('Custom SRS: poems', e));
       }));
-      this.registerEvent(this.app.metadataCache.on('resolved', () => this.languages?.checkComplete()));
+      this.registerEvent(this.app.metadataCache.on('resolved', () => { this.languages?.checkComplete(); this.facts?.checkComplete(); this.lessons?.checkComplete(); }));
       await this.languages.scanAll().catch((e: Error) => { console.error(e); new Notice(`Custom SRS: language cards not read: ${e.message}`, 8000); });
+      await this.facts.scanAll().catch((e: Error) => { console.error(e); new Notice(`Custom SRS: facts not read: ${e.message}`, 8000); });
+      await this.lessons.readAll().catch((e: Error) => { console.error(e); new Notice(`Custom SRS: poems not read: ${e.message}`, 8000); });
       this.trackOpenCanvases();
       this.watchDevices();
       const inbox = engine.vaultCheck();
@@ -589,12 +643,13 @@ export default class CanvasSrsPlugin extends Plugin {
       if (this.embedded.has(old)) this.embedded.set(f.path, this.embedded.get(old)!); // the canvases that show it are rewritten next
       if (isCanvas(f) || old.endsWith('.canvas')) this.run(() => this.engine!.renamed(old, to));
       if (f instanceof TFile && f.extension === 'md' && this.languages) { const lc = this.languages; this.run(() => lc.renamed(old, to)); }
+      if (f instanceof TFile && f.extension === 'md') { this.facts?.renamed(old, to); this.lessons?.renamed(old, to); }
     }));
     this.registerEvent(this.app.vault.on('delete', (f) => {
       const at = f.path;
       if (isCanvas(f)) this.run(() => this.engine!.deleted(at));
       this.languages?.fileChanged(at);
-      if (f instanceof TFile && f.extension === 'md') this.languages?.deleted(f.path);
+      if (f instanceof TFile && f.extension === 'md') { this.languages?.deleted(f.path); this.facts?.deleted(f.path); this.lessons?.deleted(f.path); }
     }));
     // A word selected while reading or writing: right-click, make a card of it.
     this.registerEvent(this.app.workspace.on('editor-menu', (menu: Menu, editor) => {
@@ -881,6 +936,8 @@ export default class CanvasSrsPlugin extends Plugin {
   refresh(): void {
     this.refreshPanel();
     for (const leaf of this.app.workspace.getLeavesOfType(VOCAB_VIEW)) if (leaf.view instanceof VocabView) leaf.view.engineReady();
+    for (const leaf of this.app.workspace.getLeavesOfType(FACT_VIEW)) if (leaf.view instanceof FactView) leaf.view.factsChanged();
+    for (const leaf of this.app.workspace.getLeavesOfType(POEM_LEARN_VIEW)) if (leaf.view instanceof PoemLearnView) leaf.view.poemsChanged();
     for (const leaf of this.app.workspace.getLeavesOfType(BROWSER_VIEW)) if (leaf.view instanceof BrowserView) leaf.view.refreshData();
     this.paintActions();
     if (this.statusEl) {
@@ -890,7 +947,7 @@ export default class CanvasSrsPlugin extends Plugin {
       try { t = this.engine ? this.learnCounts().total : null; } catch (e) { console.error('Custom SRS: counts', e); this.statusEl.setText('SRS ?'); return; }
       const parts = t ? [t.new && `${t.new} new`, t.learning && `${t.learning} learning`, t.due && `${t.due} due`].filter(Boolean) : [];
       this.statusEl.setText(t === null ? 'SRS …' : parts.length ? `SRS ${parts.join(', ')}` : 'SRS done');
-      this.statusEl.setAttr('aria-label', 'Open Custom SRS (canvases and words waiting now)');
+      this.statusEl.setAttr('aria-label', 'Open Custom SRS (canvases, words and facts waiting now)');
     }
   }
 
@@ -924,6 +981,7 @@ export default class CanvasSrsPlugin extends Plugin {
     const other = (k: 'subjects' | 'vocab' | 'notecards'): boolean => JSON.stringify(was[k]) !== JSON.stringify(now[k]);
     if (eng && other('subjects')) this.run(() => eng.setSubjects({ ...AUTHOR_SUBJECTS, ...now.subjects }));
     if (other('vocab') || other('notecards')) this.languages?.readAgainSoon();
+    if (other('notecards')) this.facts?.readAgainSoon();
     this.paintCustomColors();
     this.refresh();
   }
@@ -931,7 +989,7 @@ export default class CanvasSrsPlugin extends Plugin {
   /** What other devices answered meanwhile; not while you are in the middle of a review. */
   async pull(): Promise<void> {
     const eng = this.engine;
-    if (!eng || this.pulling || this.session || this.app.workspace.getLeavesOfType(VOCAB_VIEW).some((l) => l.view instanceof VocabView && l.view.progress())) return;
+    if (!eng || this.pulling || this.session || this.running()) return;
     this.pulling = true;
     try { if (await this.serial(() => eng.pull())) this.refresh(); } catch (e) { console.error('Custom SRS: other devices', e); } finally { this.pulling = false; }
   }
@@ -983,6 +1041,43 @@ export default class CanvasSrsPlugin extends Plugin {
     this.refreshPanel();
   }
 
+  /** Facts in a tab of the main area (one at a time): all that count, or one deck. */
+  async openFacts(deck: string | null = null, then: Then = null): Promise<void> {
+    const { workspace } = this.app;
+    let leaf = workspace.getLeavesOfType(FACT_VIEW)[0];
+    if (!leaf) { leaf = workspace.getLeaf('tab'); await leaf.setViewState({ type: FACT_VIEW, active: true }); }
+    await leaf.loadIfDeferred();
+    await workspace.revealLeaf(leaf);
+    workspace.setActiveLeaf(leaf, { focus: true });
+    if (leaf.view instanceof FactView) leaf.view.begin(deck, then);
+    this.refreshPanel();
+  }
+
+  /** Learn by heart: this poem, which is taken up if you have not begun it, or what waits in all of them. */
+  async openPoemLearn(path: string | null): Promise<void> {
+    if (!this.lessons || (path && !await this.lessons.safely('Not begun', () => this.lessons!.begin(path)))) return;
+    const { workspace } = this.app;
+    let leaf = workspace.getLeavesOfType(POEM_LEARN_VIEW)[0];
+    if (!leaf) { leaf = workspace.getLeaf('tab'); await leaf.setViewState({ type: POEM_LEARN_VIEW, active: true }); }
+    await leaf.loadIfDeferred();
+    await workspace.revealLeaf(leaf);
+    workspace.setActiveLeaf(leaf, { focus: true });
+    if (leaf.view instanceof PoemLearnView) leaf.view.begin(path);
+    this.refreshPanel();
+  }
+
+  /** The poems, in a tab of the main area (one at a time): where you left off, or at the one asked for, covered if you want to say it. */
+  async openPoems(path?: string, covered = false): Promise<void> {
+    const { workspace } = this.app;
+    let leaf = workspace.getLeavesOfType(POEM_VIEW)[0];
+    if (!leaf) { leaf = workspace.getLeaf('tab'); await leaf.setViewState({ type: POEM_VIEW, active: true, state: path ? { poem: path } : {} }); }
+    await leaf.loadIfDeferred();
+    await workspace.revealLeaf(leaf);
+    workspace.setActiveLeaf(leaf, { focus: true });
+    if (path && leaf.view instanceof PoemView && leaf.view.getState().poem !== path) await leaf.view.choose(path);
+    if (covered && leaf.view instanceof PoemView) leaf.view.fromMemory();
+  }
+
   /** The browser: one tab, reused. */
   async openBrowser(tab?: 'canvases' | 'words' | 'sentences' | 'facts', query?: string): Promise<void> {
     const { workspace } = this.app;
@@ -1022,10 +1117,10 @@ export default class CanvasSrsPlugin extends Plugin {
     return path;
   }
 
-  /** The add-word window, with a short selection already looked up. */
-  newWord(word?: string): void {
+  /** The add-word window, with a short selection already looked up; `lang` when the word's language is known. */
+  newWord(word?: string, lang?: string): void {
     const chosen = word ?? this.app.workspace.activeEditor?.editor?.getSelection() ?? '';
-    new NewWordModal(this.app, this, chosen.trim().split(/\s+/).length <= 4 ? chosen : '').open();
+    new NewWordModal(this.app, this, chosen.trim().split(/\s+/).length <= 4 ? chosen : '', lang).open();
   }
 
   private lastSearch: { of: string; search: Promise<WordSearch> } | null = null;
@@ -1047,6 +1142,11 @@ export default class CanvasSrsPlugin extends Plugin {
   openMediaHelper(path: string, lang: string | null = null, saved?: () => void): void { new MediaModal(this.app, this, path, lang, saved).open(); }
 
   noteCardSettings(): NoteCardSettings { return { ...DEFAULT_NOTECARDS, ...(this.data.notecards as Partial<NoteCardSettings> | undefined) }; }
+
+  factSettings(): FactSettings {
+    const s = factSettingsOf(this.data.facts), logged = this.engine?.loggedValue('fsrs.fact');
+    return { ...s, fsrs: fsrsParamsOf(logged && typeof logged === 'object' ? logged as Partial<FsrsParams> : s.fsrs) };
+  }
 
   /**
    * Word and sentence FSRS settings moved from data.json to the log on 2026-12-22, so every device schedules
@@ -1074,7 +1174,7 @@ export default class CanvasSrsPlugin extends Plugin {
       sentence: fsrsParamsOf(logged('sentence') ?? v.fsrs?.sentence ?? (legacy ? { retention: legacy } : undefined)),
     };
     const base = { ...DEFAULT_VOCAB.base, ...v.base }, study = { ...DEFAULT_VOCAB.study, ...v.study };
-    return { ...DEFAULT_VOCAB, ...v, base, study, directions: { ...DEFAULT_VOCAB.directions, ...v.directions }, llm: { ...DEFAULT_VOCAB.llm, ...v.llm }, languages: (v.languages ?? []).filter((l) => l.code !== base.code), fsrs };
+    return { ...DEFAULT_VOCAB, ...v, base, study, directions: { ...DEFAULT_VOCAB.directions, ...v.directions }, llm: { ...DEFAULT_VOCAB.llm, ...v.llm }, languages: (v.languages ?? []).filter((l) => l.code !== base.code), sources: sourcesOf(v.sources), fsrs };
   }
 
   /** Every markdown card and vocabulary concept the current settings find. Reads notes only (Obsidian's cache); writes nothing. */
@@ -1093,22 +1193,10 @@ export default class CanvasSrsPlugin extends Plugin {
     return { ...summarise(scans), read: files.length, vocab: summariseVocab(concepts) };
   }
 
-  /** Every markdown flashcard the settings find (read only), for the browser's Facts. */
-  async listNoteCards(): Promise<NoteCard[]> {
-    const s = this.noteCardSettings();
-    const out: NoteCard[] = [];
-    for (const f of this.app.vault.getMarkdownFiles().filter((x) => noteInScope(x.path, s))) {
-      const fm = this.app.metadataCache.getFileCache(f)?.frontmatter ?? null;
-      if (String(fm?.[s.property] ?? '').trim().toLowerCase() === 'vocab') continue;
-      out.push(...parseNote(f.path, await this.app.vault.cachedRead(f), fm, s).cards);
-    }
-    return out;
-  }
-
-  /** Open a note with the cursor on a line (1-based), for the scan's lists. */
-  async openNoteAt(path: string, line: number): Promise<void> {
+  /** Open a note with the cursor on a line (1-based). `beside`: in a tab of its own, so that a session stays where it is. */
+  async openNoteAt(path: string, line: number, beside = false): Promise<void> {
     const f = this.app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) { new Notice(`${path} is no longer in the vault.`); return; }
-    await this.app.workspace.getLeaf(false).openFile(f, { eState: { line: Math.max(0, line - 1) } });
+    await this.app.workspace.getLeaf(beside ? 'tab' : false).openFile(f, { eState: { line: Math.max(0, line - 1) } });
   }
 }

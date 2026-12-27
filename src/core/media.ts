@@ -82,7 +82,7 @@ function commonsCandidate(p: CommonsPage, kind: 'audio' | 'picture'): MediaCandi
   const medium = kind === 'picture' ? ii.responsiveUrls?.['2'] : undefined;
   return {
     kind, url: ii.url, preview: ii.thumburl ?? ii.url, ...(medium ? { medium } : {}), ext: ext(medium ? medium.split('?')[0] : p.title), title: p.title.replace(/^File:/, ''),
-    author: stripTags(md.Artist?.value ?? '') || 'unknown', licence: stripTags(md.LicenseShortName?.value ?? '') || 'see page',
+    author: stripTags(md.Artist?.value ?? '').replace(/^No machine-readable author provided\.\s*(.+?) assumed\b.*$/su, '$1') || 'unknown', licence: stripTags(md.LicenseShortName?.value ?? '') || 'see page',
     page: ii.descriptionurl, source: native ? 'lingualibre' : 'commons', native,
   };
 }
@@ -107,6 +107,12 @@ export async function findAudio(http: Http, headword: string, code: string, ll: 
   const titles = [...new Set([w, h])].flatMap((x) => ['ogg', 'oga', 'mp3', 'wav', 'flac'].map((e2) => `File:${prefix}-${x}.${e2}`)).join('|');
   for (const p of await commonsInfo(http, { titles })) out.push(commonsCandidate(p, 'audio'));
   return out;
+}
+
+/** One recording on Commons by its name, with whoever read it and the licence; null when it is not there. */
+export async function commonsSound(http: Http, file: string): Promise<MediaCandidate | null> {
+  const [p] = await commonsInfo(http, { titles: `File:${file}` });
+  return p ? commonsCandidate(p, 'audio') : null;
 }
 
 /** A thing's own sound is short: anything longer is a soundscape or a song. */

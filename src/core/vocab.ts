@@ -7,6 +7,7 @@
  * hides until asked. Nothing here names a language: codes, names and the base language come from
  * settings. Pure: no Obsidian, no file system.
  */
+import { DEFAULT_SOURCES, type Source } from './look-up.ts';
 import { HEADING_RE, fmList, mediaIn, visibleLines } from './notecards.ts';
 
 export interface Language {
@@ -32,6 +33,8 @@ export interface VocabSettings {
   languages: Language[];
   /** The base language, never on a front. DEFAULT English. */
   base: { code: string; name: string };
+  /** Where the meaning of a word of the base language is looked up, in this order. */
+  sources: Source[];
   /** Heading of the personal-memory section. DEFAULT 'Memory'. */
   memoryHeading: string;
   /** Card directions in use. DEFAULT Say it and Hear it on, Read it off. */
@@ -55,6 +58,8 @@ export interface VocabSettings {
   secondsPerCard: number;
   /** Folder for pictures and sounds fetched for concepts (DEFAULT 'languages/media'). */
   mediaFolder: string;
+  /** Where a found poem becomes a note. DEFAULT 'languages/poems'. */
+  poemFolder: string;
   /** Saved sentences go to this note per language; {language} is the language's name in lower case, {name} as written (DEFAULT 'languages/{language}/{language}-sentences.md'). */
   sentenceNote: string;
   /** Language code -> its sentence note, when you renamed or moved that note yourself. */
@@ -68,6 +73,9 @@ export interface VocabSettings {
   /** How each word sounds, in IPA, under a sentence of the course. DEFAULT on. */
   wordSounds: boolean;
   /** How often, and how fast, a sentence of the course is said each time it is heard; changed on the card. DEFAULT 1 and 1. */
+  /** In a sentence session at the Mac: the microphone is on, and a returning sentence said right shows itself. */
+  mic: boolean;
+  saidShows: boolean;
   voiceTimes: number;
   voiceSpeed: number;
   /** The course of a language, written as `sentenceNote` is (DEFAULT 'languages/{language}/{language}-course.json'). */
@@ -105,8 +113,14 @@ export interface StudySettings {
   spacing: number;
   /** The model that comments on your sentences and finds words; empty = a Gemma if the server has one, else the word model. */
   model: string;
+  /** Whether Learn draws new words from the word lists; missing = yes. Find a word searches them either way. */
+  list?: boolean;
+  /** Words you kept while reading that are asked for the first time in one day, the oldest first. DEFAULT 10. */
+  firstPerDay: number;
+  /** A word you kept is asked for on the same day already, so that the morning's words can come in the evening. Missing: yes. */
+  sameDay?: boolean;
 }
-export const DEFAULT_STUDY: Readonly<StudySettings> = Object.freeze({ on: false, newPerDay: 3, minutes: 10, interests: [], rewriteAfter: 30, spacing: 7, model: '' });
+export const DEFAULT_STUDY: Readonly<StudySettings> = Object.freeze({ on: false, newPerDay: 3, minutes: 10, interests: [], rewriteAfter: 30, spacing: 7, model: '', firstPerDay: 10 });
 
 /** Every language in Learn: the foreign ones, and the base language when you study it. */
 export function studied(s: Pick<VocabSettings, 'languages' | 'base' | 'study'>): Language[] {
@@ -137,17 +151,21 @@ export const DEFAULT_VOCAB: Readonly<VocabSettings> = Object.freeze({
   fsrs: { vocab: { ...DEFAULT_SHORT_CARD }, sentence: { ...DEFAULT_SHORT_CARD } },
   secondsPerCard: 12,
   mediaFolder: 'languages/media',
+  poemFolder: 'languages/poems',
   sentenceNote: 'languages/{language}/{language}-sentences.md',
   sentencesPerRound: 10,
   newSentences: 10,
   wordByWord: true,
   wordSounds: true,
+  mic: false,
+  saidShows: true,
   voiceTimes: 1,
   voiceSpeed: 1,
   courseFile: 'languages/{language}/{language}-course.json',
   unknownWords: 'mark',
   llm: { endpoint: 'http://127.0.0.1:1234', model: '', translateModel: '', wordModel: '' },
   template: '',
+  sources: DEFAULT_SOURCES,
   gapEnglish: true,
   deeplStopAt: 0.95,
   study: DEFAULT_STUDY,
@@ -200,10 +218,13 @@ export interface OwnWord {
   meaning: string;
   /** What you wanted to say when you looked for the word, in your own words; '' if you did not. */
   meant: string;
+  /** How you understand the word, in your own words; '' if you wrote nothing. */
+  reading: string;
   near: NearWord[];
   /** Its group in the word list or its field of jargon; '' for a word you added without one. */
   set: string;
-  sentences: { text: string; mine: boolean }[];
+  /** `at`: only for a sentence marked *read*, the link to its page as written, brackets and all; '' where there is none. */
+  sentences: { text: string; mine: boolean; at?: string }[];
 }
 
 /** What the front of a card shows (15.4). */
@@ -220,6 +241,8 @@ export interface PlannedCard {
   english?: string;
   /** For a cue front (the base language): your own description if there is one, else the meaning. */
   cue?: string;
+  /** For a cue front: how you understand the word, without the word. */
+  reading?: string;
 }
 
 /** A direction that cannot make a card for this concept and language, and why. */
@@ -424,11 +447,11 @@ export function parseConcept(path: string, text: string, fm: Record<string, unkn
   }
   // The base language: Use (say) and Understand (read), always both.
   if (own) {
-    const code = own.code, cue = hideWord(own.meant || own.meaning, ownWords, own.code);
+    const code = own.code, cue = hideWord(own.meant || own.meaning, ownWords, own.code), reading = hideWord(own.reading, ownWords, own.code);
     const his = own.sentences.filter((x) => x.mine).reverse(); // your newest first
     let gap: string | null = null;
     for (const x of [...his, ...own.sentences.filter((y) => !y.mine)]) { gap = gapOwn(x.text, ownWords, forms[code] ?? [], code); if (gap) break; }
-    if (cue || gap) out.cards.push({ lang: code, direction: 'say', front: 'cue', ...(cue ? { cue } : {}), ...(gap ? { gap } : {}) });
+    if (cue || gap) out.cards.push({ lang: code, direction: 'say', front: 'cue', ...(cue ? { cue } : {}), ...(reading ? { reading } : {}), ...(gap ? { gap } : {}) });
     else out.missing.push({ lang: code, direction: 'say', reason: 'no meaning and no sentence' });
     if (own.meaning) out.cards.push({ lang: code, direction: 'read', front: own.sentences.length ? 'context' : 'word' });
     else out.missing.push({ lang: code, direction: 'read', reason: 'no meaning written' });
@@ -436,25 +459,28 @@ export function parseConcept(path: string, text: string, fm: Record<string, unkn
   return out;
 }
 
+/** A sentence of a book and, at its end, the link to the page it stands on. Any other link belongs to the sentence. */
+const PAGE_LINK = /^(.*\S)\s+(\[\[[^[\]]+\.pdf#[^[\]]*\]\])$/i;
+
 /**
- * The base-language section of a word studied from within: IPA, meaning, sentences (marked *mine* or *generated*), and
- * below their own headings what you meant and the near words. A gloss left from another language's card stays part of
+ * The base-language section of a word studied from within: IPA, meaning, sentences (marked *mine*, *generated* or *read*),
+ * and below their own headings your reading, what you meant and the near words. A gloss left from another language's card stays part of
  * the meaning, except a line that only repeats the word.
  */
 function readOwn(b: string[], word: string, code: string, set: string): { own: OwnWord; ipa: string | null; audio: string[] } {
-  const part: Record<'' | 'meant' | 'near' | 'other', string[]> = { '': [], meant: [], near: [], other: [] };
+  const part: Record<'' | 'reading' | 'meant' | 'near' | 'other', string[]> = { '': [], reading: [], meant: [], near: [], other: [] };
   let at: keyof typeof part = '';
   for (const x of b) {
     const h = HEADING_RE.exec(x.trim());
-    if (h) { const t = h[2].trim().toLowerCase(); at = t === 'meant' || t === 'near' ? t : 'other'; } else part[at].push(x);
+    if (h) { const t = h[2].trim().toLowerCase(); at = t === 'my reading' ? 'reading' : t === 'meant' || t === 'near' ? t : 'other'; } else part[at].push(x);
   }
   let ipa: string | null = null;
   const audio: string[] = [], notes: string[] = [], sentences: OwnWord['sentences'] = [];
   for (const x of part['']) {
     const li = LIST_RE.exec(x);
     if (li) {
-      const m = /^(.*\S)\s+\*(mine|generated)\*$/.exec(li[1]);
-      sentences.push({ text: (m ? m[1] : li[1]).trim(), mine: m?.[2] === 'mine' });
+      const m = /^(.*\S)\s+\*(mine|generated|read)\*$/.exec(li[1]), page = m?.[2] === 'read' ? PAGE_LINK.exec(m[1]) : null;
+      sentences.push({ text: (page ? page[1] : m ? m[1] : li[1]).trim(), mine: m?.[2] === 'mine', ...(m?.[2] === 'read' ? { at: page?.[2] ?? '' } : {}) });
       continue;
     }
     const p: RegExpExecArray | null = ipa === null ? /^\/([^/]+)\/(?=\s|$)/.exec(x.trim()) : null;
@@ -467,7 +493,7 @@ function readOwn(b: string[], word: string, code: string, set: string): { own: O
     const i = li[1].indexOf(':');
     return [i < 0 ? { word: li[1].trim(), note: '' } : { word: li[1].slice(0, i).trim(), note: li[1].slice(i + 1).trim() }];
   }).filter((x) => x.word);
-  return { own: { code, meaning: notes.join('\n').trim(), meant: part.meant.join('\n').trim(), near, set, sentences }, ipa, audio };
+  return { own: { code, meaning: notes.join('\n').trim(), meant: part.meant.join('\n').trim(), reading: part.reading.join('\n').trim(), near, set, sentences }, ipa, audio };
 }
 
 /** The base-language section without the lines that only repeat a translation shown under its sentence. */

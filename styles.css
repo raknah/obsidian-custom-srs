@@ -97,7 +97,7 @@ kbd.csrs-kbd {
   font-family: inherit; font-size: 11px; line-height: 1; font-weight: 500; border-radius: 5px; border: none; box-shadow: none; white-space: nowrap;
   color: inherit; background: color-mix(in srgb, currentColor 13%, transparent);
 }
-body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard) kbd { display: none; }
+body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-poem-learn) kbd { display: none; }
 /* What is left of a session, in the colours of the counts. It empties from the left as cards are answered. */
 .csrs-strip { display: flex; gap: 2px; height: 4px; border-radius: 4px; overflow: hidden; background: transparent; }
 .csrs-strip > span { min-width: 3px; }
@@ -265,6 +265,7 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard) kbd { d
 .csrs-day-bar > *, .csrs-key { min-height: 2px; }
 .is-canvases:is(.csrs-day-bar > *, .csrs-key) { background: var(--interactive-accent); }
 .is-words:is(.csrs-day-bar > *, .csrs-key) { background: var(--csrs-words); }
+.is-facts:is(.csrs-day-bar > *, .csrs-key) { background: var(--text-muted); }
 .csrs-synced { padding: 4px 12px 0; font-size: var(--csrs-t1); line-height: 18px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .csrs-week-key { display: flex; gap: 16px; margin-top: 12px; font-size: 12px; color: var(--text-muted); }
 .csrs-week-key > span { display: inline-flex; align-items: center; gap: 6px; }
@@ -397,23 +398,23 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard) kbd { d
 .csrs-rbar-show kbd { background: transparent !important; border: none !important; color: inherit !important; opacity: 0.65; margin: 0 !important; padding: 0 !important; font-size: 0.8em; }
 /* Ratings: neutral surfaces, colour only in the word, interval underneath, key as a faint digit. */
 .csrs-rbar-ratings { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px; }
-:is(.csrs-rbar, .csrs-vcard) button.csrs-rate {
+:is(.csrs-rbar, .csrs-vcard, .csrs-poem-learn) button.csrs-rate {
   position: relative; height: 46px; padding: 0 6px; display: flex; flex-direction: column; justify-content: center; gap: 1px;
   background-color: var(--csrs-fill); border: 1px solid var(--csrs-hairline); box-shadow: none; border-radius: 12px;
   transition: background-color 120ms var(--csrs-ease), border-color 120ms var(--csrs-ease), transform 80ms var(--csrs-ease);
 }
-:is(.csrs-rbar, .csrs-vcard) button.csrs-rate:active { transform: scale(0.97); }
+:is(.csrs-rbar, .csrs-vcard, .csrs-poem-learn) button.csrs-rate:active { transform: scale(0.97); }
 .csrs-rate-label { font-weight: var(--font-semibold); font-size: var(--font-ui-small); }
 .csrs-rate-days { font-size: var(--csrs-t1); color: var(--text-muted); font-variant-numeric: tabular-nums; }
-:is(.csrs-rbar, .csrs-vcard) .csrs-rate kbd { position: absolute; top: 4px; right: 7px; margin: 0; padding: 0; border: none; background: transparent; color: var(--text-faint); font-size: 11px; font-family: inherit; }
+:is(.csrs-rbar, .csrs-vcard, .csrs-poem-learn) .csrs-rate kbd { position: absolute; top: 4px; right: 7px; margin: 0; padding: 0; border: none; background: transparent; color: var(--text-faint); font-size: 11px; font-family: inherit; }
 .csrs-rate.is-again .csrs-rate-label, .csrs-rate.is-fail .csrs-rate-label { color: color-mix(in srgb, var(--csrs-again) var(--csrs-ink), var(--text-normal)); }
 .csrs-rate.is-hard .csrs-rate-label { color: color-mix(in srgb, var(--csrs-hard) var(--csrs-ink), var(--text-normal)); }
 .csrs-rate.is-good .csrs-rate-label, .csrs-rate.is-pass .csrs-rate-label { color: color-mix(in srgb, var(--csrs-good) var(--csrs-ink), var(--text-normal)); }
 .csrs-rate.is-easy .csrs-rate-label { color: color-mix(in srgb, var(--csrs-easy) var(--csrs-ink), var(--text-normal)); }
-:is(.csrs-rbar, .csrs-vcard) button.csrs-rate.is-again:hover, :is(.csrs-rbar, .csrs-vcard) button.csrs-rate.is-fail:hover { background-color: color-mix(in srgb, var(--csrs-again) 8%, transparent); border-color: color-mix(in srgb, var(--csrs-again) 35%, transparent); }
-:is(.csrs-rbar, .csrs-vcard) button.csrs-rate.is-hard:hover { background-color: color-mix(in srgb, var(--csrs-hard) 8%, transparent); border-color: color-mix(in srgb, var(--csrs-hard) 35%, transparent); }
-:is(.csrs-rbar, .csrs-vcard) button.csrs-rate.is-good:hover, :is(.csrs-rbar, .csrs-vcard) button.csrs-rate.is-pass:hover { background-color: color-mix(in srgb, var(--csrs-good) 8%, transparent); border-color: color-mix(in srgb, var(--csrs-good) 35%, transparent); }
-:is(.csrs-rbar, .csrs-vcard) button.csrs-rate.is-easy:hover { background-color: color-mix(in srgb, var(--csrs-easy) 8%, transparent); border-color: color-mix(in srgb, var(--csrs-easy) 35%, transparent); }
+:is(.csrs-rbar, .csrs-vcard, .csrs-poem-learn) button.csrs-rate.is-again:hover, :is(.csrs-rbar, .csrs-vcard, .csrs-poem-learn) button.csrs-rate.is-fail:hover { background-color: color-mix(in srgb, var(--csrs-again) 8%, transparent); border-color: color-mix(in srgb, var(--csrs-again) 35%, transparent); }
+:is(.csrs-rbar, .csrs-vcard, .csrs-poem-learn) button.csrs-rate.is-hard:hover { background-color: color-mix(in srgb, var(--csrs-hard) 8%, transparent); border-color: color-mix(in srgb, var(--csrs-hard) 35%, transparent); }
+:is(.csrs-rbar, .csrs-vcard, .csrs-poem-learn) button.csrs-rate.is-good:hover, :is(.csrs-rbar, .csrs-vcard, .csrs-poem-learn) button.csrs-rate.is-pass:hover { background-color: color-mix(in srgb, var(--csrs-good) 8%, transparent); border-color: color-mix(in srgb, var(--csrs-good) 35%, transparent); }
+:is(.csrs-rbar, .csrs-vcard, .csrs-poem-learn) button.csrs-rate.is-easy:hover { background-color: color-mix(in srgb, var(--csrs-easy) 8%, transparent); border-color: color-mix(in srgb, var(--csrs-easy) 35%, transparent); }
 .csrs-rbar-tools { display: flex; align-items: center; gap: 2px; flex: none; }
 .csrs-rbar button.csrs-rbar-icon, .csrs-rbar button.csrs-rbar-undo {
   height: 32px; min-width: 32px; padding: 0 8px; gap: 5px; background-color: transparent; box-shadow: none; border-radius: 8px;
@@ -465,6 +466,115 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard) kbd { d
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--csrs-was-missed) 80%, transparent);
   border-style: dashed;
 }
+
+/* ---- poems -------------------------------------------------------------------------------
+   The page is the poem. It stands in the middle as one block, set ragged right as verse is, as large as the pane allows;
+   a line too long for the pane hangs its rest under itself. Everything that is not the poem is small, quiet and at the edge. */
+.csrs-vocab.csrs-poem.view-content { gap: 0; padding: 0; align-items: stretch; justify-content: flex-start; }
+.csrs-poem-top { flex: none; display: flex; justify-content: flex-end; height: 44px; padding: 6px 10px 0; box-sizing: border-box; }
+.csrs-poem button { height: auto; min-height: 38px; border: none; box-shadow: none; border-radius: 10px; cursor: pointer; }
+.csrs-poem button:is(.csrs-poem-icon, .csrs-poem-quiet) { background: transparent; color: var(--text-muted); }
+.csrs-poem button:is(.csrs-poem-icon, .csrs-poem-quiet):hover { background: var(--csrs-fill2); color: var(--text-normal); }
+.csrs-poem button.csrs-poem-icon { width: 38px; padding: 0; } .csrs-poem-icon svg { width: 18px; height: 18px; }
+.csrs-poem button.is-back { margin-right: auto; }
+.csrs-poem button.csrs-poem-quiet { display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; font-size: var(--csrs-t3); }
+.csrs-poem button.csrs-poem-quiet[aria-pressed='true'] { background: var(--csrs-fill); color: var(--text-normal); }
+.csrs-poem button.csrs-poem-quiet:disabled { background: transparent; opacity: 0.6; cursor: default; }
+.csrs-poem button.csrs-poem-main { min-height: 44px; padding: 0 22px; border-radius: 12px; font-size: 15px; font-weight: var(--font-semibold); background: var(--interactive-accent); color: var(--text-on-accent); }
+.csrs-poem button.csrs-poem-main:hover { background: var(--interactive-accent-hover); }
+.csrs-poem :is(button, .csrs-poem-w):focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.csrs-poem button.is-hidden { visibility: hidden; }
+
+.csrs-poem-page { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; outline: none; display: flex; flex-direction: column; scrollbar-width: thin; scrollbar-gutter: stable both-edges; }
+.csrs-poem-body { margin: auto; width: fit-content; max-width: 100%; box-sizing: border-box; padding: 12px clamp(20px, 6cqw, 72px) 32px; user-select: text; }
+.csrs-poem-body.is-new { animation: csrs-poem-in 420ms var(--csrs-ease); }
+@keyframes csrs-poem-in { from { opacity: 0; } }
+.csrs-poem-picture { display: block; margin: 0 auto 28px; max-width: 100%; max-height: 46cqh; border-radius: 4px; }
+.csrs-poem-verse {
+  width: fit-content; max-width: 100%; margin: 0 auto; font-family: var(--csrs-serif); color: var(--text-normal); line-height: 1.6;
+  font-size: clamp(18px, min((100cqw - 2 * clamp(20px, 6cqw, 72px)) / (var(--csrs-poem-n) * 0.5), (100cqh - 170px) / (var(--csrs-poem-rows) * 1.6)), 32px);
+}
+.csrs-poem-stanza + .csrs-poem-stanza { margin-top: 1.1em; }
+.csrs-poem-line { padding-inline-start: 1.6em; text-indent: -1.6em; overflow-wrap: break-word; }
+.csrs-poem-w { border-radius: 3px; cursor: pointer; text-decoration: underline transparent; text-decoration-thickness: 1px; text-underline-offset: 0.22em; transition: text-decoration-color 120ms var(--csrs-ease); }
+.csrs-poem-w:hover { text-decoration-color: var(--text-faint); }
+.csrs-poem-w.is-known { text-decoration-style: dotted; text-decoration-color: var(--text-faint); }
+.csrs-poem-w.is-open { text-decoration-style: solid; text-decoration-color: var(--interactive-accent); }
+/* The meaning, line under line: smaller, in the plain face, so the eye can leave it out. */
+.csrs-poem-mean { margin: 0 0 0.75em; font: 400 max(13px, 0.56em) / 1.45 var(--font-interface); color: var(--text-muted); overflow-wrap: break-word; }
+.csrs-poem-body.is-opening :is(.csrs-poem-mean, .csrs-poem-more) { animation: csrs-poem-in 240ms var(--csrs-ease); }
+.csrs-poem-by { margin-top: 1.7em; text-align: end; font-size: max(14px, 0.6em); line-height: 1.5; color: var(--text-muted); }
+.csrs-poem-title { font-style: italic; }
+/* A word you pressed: what it means, under its line. */
+.csrs-poem-word { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; margin: 6px 0 12px; padding: 6px 6px 6px 14px; border-radius: 10px; background: var(--csrs-fill); font: 400 var(--csrs-t3) / 1.45 var(--font-interface); }
+.csrs-poem-word-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 6px 0; min-width: 0; overflow-wrap: anywhere; }
+.csrs-poem-word-name { font-family: var(--csrs-serif); font-size: 17px; }
+.csrs-poem-old { color: var(--text-muted); }
+/* As wide as the poem and on its left edge; never too narrow to write in. */
+.csrs-poem-more { contain: inline-size; min-width: min(320px, 100cqw - 2 * clamp(20px, 6cqw, 72px)); margin-top: 36px; font-size: var(--csrs-t3); }
+.csrs-poem-part + .csrs-poem-part, .csrs-poem-more > .csrs-sub + .csrs-poem-part { margin-top: 26px; }
+.csrs-poem-part h2 { margin: 0 0 10px; font: 600 var(--csrs-t3) / 1.4 var(--font-interface); letter-spacing: 0; color: var(--text-normal); }
+.csrs-poem-part > button.csrs-poem-quiet { margin: 6px 0 0 -14px; }
+.csrs-poem-whole { color: var(--text-muted); line-height: 1.6; }
+.csrs-poem-today { font-family: var(--csrs-serif); font-size: 17px; line-height: 1.5; } .csrs-poem-today + .csrs-poem-today { margin-top: 10px; }
+.csrs-poem-today .csrs-sub { font-family: var(--font-interface); }
+.csrs-poem-part textarea { width: 100%; resize: vertical; padding: 10px 14px; font-family: var(--csrs-serif); font-size: 17px; line-height: 1.5; }
+.csrs-poem-foot { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 8px 12px calc(10px + var(--status-bar-font-size, 12px) * 2.2); }
+body.is-mobile .csrs-poem-foot { padding-bottom: 12px; }
+@container csrs-pane (max-width: 360px) { .csrs-poem button.csrs-poem-quiet kbd { display: none; } .csrs-poem button.csrs-poem-quiet { padding: 0 10px; } }
+.csrs-poem-none { margin: auto; max-width: 34em; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+.csrs-poem-none .csrs-sub { text-wrap: balance; }
+.csrs-poem-none-head { font-family: var(--csrs-serif); font-size: var(--csrs-t5); line-height: 1.25; }
+.is-mobile .csrs-poem button { min-height: 44px; } .is-mobile .csrs-poem button.csrs-poem-icon { width: 44px; } .is-mobile .csrs-poem-top { height: 50px; }
+.is-phone:is(.is-floating-nav, .auto-full-screen) .csrs-vocab.csrs-poem.view-content { padding-bottom: var(--view-bottom-spacing); }
+
+/* By heart. The sentence before is quiet, the one to say is large; a covered word keeps its length as a line. */
+.csrs-poem-far { margin-top: 4px; font: 400 var(--csrs-t2) / 1.5 var(--font-interface); }
+.csrs-poem-line.is-far { opacity: 0.35; } .csrs-poem-line.is-next { color: var(--text-accent); }
+.csrs-poem-gap { display: inline-flex; align-items: baseline; white-space: nowrap; text-indent: 0; }
+.csrs-poem :is(.csrs-poem-mean, .csrs-poem-glosses).is-covered { visibility: hidden; }
+.csrs-poem-learn .csrs-poem-verse { min-width: min(100cqw - 2 * clamp(20px, 6cqw, 72px), var(--csrs-poem-n) * 0.46em); }
+.csrs-poem-gap::after { content: ''; width: calc(var(--n) * 0.44em); border-bottom: 1px solid var(--text-faint); }
+.csrs-poem-foot-says { align-self: center; margin-right: 10px; font-size: var(--csrs-t3); color: var(--text-muted); }
+@container csrs-pane (max-width: 480px) { .csrs-poem-foot-says { flex: 1 0 100%; margin: 0; text-align: center; } }
+.csrs-poem-foot button.csrs-poem-main { display: inline-flex; align-items: center; gap: 10px; }
+.csrs-poem button.csrs-poem-main kbd { color: inherit; background: transparent; border-color: color-mix(in srgb, currentColor 45%, transparent); }
+.csrs-poem-learn-top { position: relative; flex: none; display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 4px 10px 0 18px; box-sizing: border-box; font-size: var(--csrs-t2); color: var(--text-muted); }
+.csrs-poem-learn-top > .csrs-strip { position: absolute; inset: 0 0 auto; border-radius: 0; }
+.csrs-poem-learn-where { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csrs-poem-learn-top .csrs-state { width: auto; }
+.csrs-poem-cue { margin-bottom: 0.9em; font-size: 0.72em; color: var(--text-muted); } .csrs-poem-cue.is-words { font: 400 max(14px, 0.6em) / 1.5 var(--font-interface); }
+.csrs-poem-now { min-height: 3.2em; } .csrs-poem-ask { font: 400 max(14px, 0.6em) / 1.5 var(--font-interface); color: var(--text-faint); }
+.csrs-poem-glosses { margin-top: 22px; display: grid; gap: 4px; font: 400 var(--csrs-t3) / 1.45 var(--font-interface); color: var(--text-muted); }
+.csrs-poem-glosses > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; } .csrs-poem-glosses .csrs-poem-word-name { color: var(--text-normal); }
+.csrs-poem-talk { max-width: 34em; display: grid; gap: 10px; text-align: center; }
+.csrs-poem-when { font-size: clamp(18px, 4.4cqw, 24px); line-height: 1.4; color: var(--text-normal); text-wrap: balance; }
+.csrs-poem-says-it { font-family: var(--csrs-serif); font-size: clamp(20px, 5cqw, 28px); line-height: 1.5; color: var(--text-normal); } .csrs-poem-talk .csrs-poem-says-it { margin-top: 18px; }
+.csrs-poem-talk .csrs-poem-line { padding: 0; text-indent: 0; }
+.csrs-poem-learn .csrs-poem-foot { flex-wrap: wrap; align-items: center; } .csrs-poem-learn .csrs-poem-foot button.csrs-poem-main { min-height: 52px; } .csrs-poem-learn .csrs-ratings { flex: 1 1 340px; max-width: 520px; }
+.csrs-poem-learn .csrs-ratings button { min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.csrs-poem-moment { width: min(420px, 100%); margin: 14px 0 4px; text-align: start; } .csrs-poem-moment .csrs-poem-says-it { margin-bottom: 14px; font-size: 20px; text-align: center; }
+.csrs-poem-ends { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.csrs-poem-ends button.csrs-poem-main { display: inline-flex; align-items: center; gap: 10px; }
+
+.modal.csrs-poem-modal { width: min(640px, 94vw); }
+.csrs-poem-modal .csrs-add-bar input.csrs-add-box { flex: 1; min-width: 0; height: 44px; padding: 0 14px; border-radius: 12px; font-size: 16px; }
+.csrs-poem-modal .csrs-add-bar select { flex: none; height: 44px; border-radius: 12px; }
+.csrs-poem-list { margin-top: 16px; } .csrs-poem-list > .csrs-g + .csrs-g { margin-top: 22px; }
+.csrs-poem-modal .csrs-g-head h2 { margin: 0; font-size: var(--csrs-t2); line-height: 18px; font-weight: 600; letter-spacing: 0; }
+.csrs-poem-says { margin: 0 12px 16px; font-size: var(--csrs-t3); color: var(--text-muted); }
+.csrs-poem-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.csrs-poem-modal .csrs-poem-acts button { min-height: 40px; height: auto; max-width: 100%; padding: 0 16px; border-radius: 12px; border: none; box-shadow: none; gap: 7px; white-space: normal; }
+.csrs-poem-modal .csrs-poem-acts button.csrs-second { background: var(--interactive-normal); }
+.csrs-poem-modal .csrs-poem-acts button.csrs-second:hover { background: var(--interactive-hover); }
+.csrs-poem-fields { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.csrs-poem-field { flex: 1 1 200px; display: flex; flex-direction: column; gap: 4px; font-size: var(--csrs-t2); color: var(--text-muted); } .csrs-poem-field.is-short { flex: 0 1 90px; }
+.csrs-poem-field input { width: 100%; height: 38px; }
+.csrs-poem-modal textarea.csrs-poem-text { width: 100%; resize: vertical; padding: 14px 16px; font-family: var(--csrs-serif); font-size: 17px; line-height: 1.55; }
+.csrs-poem-warn:not(:empty) { display: flex; gap: 8px; margin-top: 10px; font-size: var(--csrs-t2); line-height: 1.45; } .csrs-poem-warn svg { width: 16px; height: 16px; }
+.csrs-poem-check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: var(--csrs-t3); }
+.is-phone .csrs-poem-modal .csrs-add-bar { flex-direction: column; align-items: stretch; } .is-phone .csrs-poem-modal .csrs-add-bar input.csrs-add-box { flex: none; }
+.is-mobile .csrs-poem-modal :is(input[type='text'], textarea, select) { font-size: 16px; }
 
 /* ---- title-bar tick on canvases: accent once signed off, orange when Claude changed it since --- */
 .view-action.csrs-tick-signed, .view-action.csrs-tick-signed:hover { color: var(--interactive-accent); }
@@ -618,8 +728,10 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .is-sentence .csrs-vtop { min-height: 28px; }
 .is-sentence .csrs-vtop > :nth-child(2) { margin-left: auto; }
 .is-sentence .csrs-vtop .csrs-vtools { overflow: visible; }
-.csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-rate) { --icon-size: 17px; min-height: 0; width: 32px; height: 32px; margin: -4px -8px -4px -4px; padding: 0; background: transparent; color: var(--text-muted); }
-.csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-rate):hover { background: var(--csrs-fill2); color: var(--text-normal); }
+.csrs-vcard .csrs-vtools button:is(.csrs-vundo, .csrs-vmic, .csrs-vtool):not(.mod-cta, .csrs-rate) { --icon-size: 17px; min-height: 0; width: 32px; height: 32px; margin: -4px -8px -4px -4px; padding: 0; background: transparent; color: var(--text-muted); }
+.csrs-vcard .csrs-vtools button:is(.csrs-vundo, .csrs-vmic, .csrs-vtool):not(.mod-cta, .csrs-rate):hover { background: var(--csrs-fill2); color: var(--text-normal); }
+/* Full while you are heard; muted when off, and while the voice speaks. */
+.csrs-vcard .csrs-vtools button.csrs-vmic.is-listening:not(.mod-cta, .csrs-rate) { color: var(--text-normal); }
 .is-sentence .csrs-session { gap: 0; }
 /* The English is the way in. Alone it is the question; over the answer it steps back, in the same place. */
 .csrs-say-en { font-size: 17px; line-height: 1.4; color: var(--text-muted); max-width: 40ch; text-wrap: balance; }
@@ -642,6 +754,8 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .csrs-vcard textarea.csrs-line:hover { border-color: color-mix(in srgb, var(--text-normal) 40%, transparent); }
 .csrs-vcard textarea.csrs-line:is(:focus, :focus-visible) { border-color: var(--text-normal); }
 .csrs-vcard textarea.csrs-line::placeholder { color: var(--text-muted); opacity: 0.8; }
+/* While an older iPhone is asked how tall the text is: the height it was given last does not count. */
+textarea.csrs-line.is-measuring { height: auto !important; }
 .csrs-line-said { max-width: 40ch; border-bottom: 1px solid transparent; color: var(--text-muted); text-wrap: balance; }
 /* The row: the voice on the left, on to the next on the right. */
 .is-sentence .csrs-vfoot { flex-wrap: nowrap; justify-content: flex-end; gap: 6px; }
@@ -670,7 +784,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .csrs-finish .csrs-done-icon { width: 56px; height: 56px; margin-bottom: 10px; } .csrs-finish .csrs-done-icon svg { width: 28px; height: 28px; }
 .csrs-finish .csrs-head { margin-bottom: 4px; }
 .csrs-finish .csrs-sub { max-width: 40ch; text-wrap: pretty; }
-.csrs-vcard .csrs-ratings button { min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+:is(.csrs-vcard, .csrs-poem-learn) .csrs-ratings button { min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 
 .csrs-chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .csrs-chip { font-size: var(--csrs-t1); padding: 4px 11px; border-radius: 13px; background: var(--csrs-fill2); color: var(--text-muted); box-shadow: none; }
@@ -717,7 +831,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 /* Narrow pane (a split, a sidebar, a small monitor): ratings two by two, the main button full width. */
 @container csrs-pane (max-width: 520px) {
   .csrs-ratings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .csrs-vcard .csrs-ratings button { min-height: 44px; }
+  :is(.csrs-vcard, .csrs-poem-learn) .csrs-ratings button { min-height: 44px; }
   .csrs-vcard button.csrs-primary { min-width: 0; flex: 1 1 100%; }
   .csrs-vfoot { justify-content: center; }
   .csrs-vfoot .csrs-quiet:first-child { margin-right: 0; }
@@ -745,7 +859,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 @container csrs-pane (max-height: 560px) {
   .csrs-vcard { gap: 6px; }
   .csrs-hint { display: none; }
-  .csrs-vcard .csrs-ratings button { min-height: 40px; }
+  :is(.csrs-vcard, .csrs-poem-learn) .csrs-ratings button { min-height: 40px; }
   .csrs-sentences { padding-top: 6px; }
 }
 .csrs-pick.is-broken::before { content: 'Preview unavailable'; display: flex; height: 130px; align-items: center; justify-content: center; font-size: var(--font-ui-smaller); color: var(--text-faint); }
@@ -816,7 +930,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .csrs-b-top { display: flex; gap: 8px; align-items: center; }
 /* Fields inside our own surfaces are a quiet well, not an outlined box. */
 .csrs-browser :is(input[type='text'], input[type='search'], textarea, select), .csrs-vocab :is(textarea, select),
-:is(.csrs-media-modal, .csrs-newword-modal, .csrs-drill-modal, .csrs-import-modal) :is(input[type='text'], input[type='search'], textarea, select) {
+:is(.csrs-media-modal, .csrs-newword-modal, .csrs-drill-modal, .csrs-import-modal, .csrs-poem-modal) :is(input[type='text'], input[type='search'], textarea, select) {
   background-color: var(--csrs-fill); border-color: transparent; box-shadow: none; border-radius: 10px;
 }
 .csrs-browser input.csrs-b-search { flex: 1; min-width: 0; height: 40px; border-radius: 12px; font-size: var(--csrs-t3); }
@@ -998,6 +1112,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .csrs-found-mean { font-size: var(--csrs-t3); line-height: 20px; text-wrap: pretty; }
 .csrs-ownword-modal .csrs-ownword-meaning { flex-direction: column; align-items: stretch; gap: 8px; }
 .csrs-ownword-modal .csrs-ownword-meaning textarea { width: 100%; resize: vertical; }
+.csrs-ownword-modal .csrs-chips { justify-content: flex-end; margin-bottom: var(--size-4-2); }
 .csrs-ownword-modal button.is-active { box-shadow: inset 0 0 0 2px var(--interactive-accent); }
 .csrs-input-wide { width: min(340px, 100%); }
 
@@ -1016,3 +1131,14 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .is-phone .csrs-newword-modal .csrs-add-bar select { height: 44px; }
 .is-mobile .csrs-newword-modal :is(input, textarea, select) { font-size: 16px; }
 .is-mobile .csrs-newword-modal .csrs-add-next { width: 44px; height: 44px; top: 50%; transform: translateY(-50%); }
+
+/* ---- facts: the question, then the answer under a hairline. Set by Obsidian, so maths and code are as in the note. ---- */
+.csrs-fact-q, .csrs-fact-a { width: 100%; font-family: var(--csrs-serif); text-wrap: pretty; overflow-wrap: anywhere; }
+.csrs-fact-q { max-width: 32em; font-size: clamp(1.2em, min(5cqw, 4cqh), 1.6em); line-height: 1.4; text-wrap: balance; }
+.csrs-fact-q.is-long { font-size: 1.1em; line-height: 1.55; text-align: left; text-wrap: pretty; }
+.csrs-fact-a { max-width: 36em; padding-top: clamp(12px, 2.5cqh, 22px); border-top: 1px solid color-mix(in srgb, var(--text-normal) 20%, transparent); font-size: 1.15em; line-height: 1.55; }
+.csrs-fact-a.is-long { font-size: 1em; text-align: left; }
+.csrs-fact :is(.csrs-fact-q, .csrs-fact-a) > :first-child { margin-top: 0; } .csrs-fact :is(.csrs-fact-q, .csrs-fact-a) > :last-child { margin-bottom: 0; }
+.csrs-fact :is(.csrs-fact-q, .csrs-fact-a) :is(mjx-container[display='true'], pre, table) { max-width: 100%; overflow-x: auto; }
+.csrs-fact .csrs-vtools { overflow: visible; }
+.csrs-fact-how { display: block; margin-top: 8px; padding: 10px 12px; border-radius: 9px; background: var(--csrs-fill2); font-size: 13px; line-height: 19px; white-space: normal; overflow-wrap: anywhere; }

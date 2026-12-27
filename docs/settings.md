@@ -1,4 +1,4 @@
-[Custom SRS](../README.md) › [Learning](learning.md) · [Choosing](choosing.md) · [Languages](languages.md) · [Browser](browser.md) · **Settings** · [Your data](data.md)
+[Custom SRS](../README.md) › [Learning](learning.md) | [Facts](facts.md) | [Poems](poems.md) | [Choosing](choosing.md) | [Languages](languages.md) | [Browser](browser.md) | **Settings** | [Your data](data.md)
 
 # Settings and scheduling
 
@@ -8,13 +8,13 @@
 
 | Section | What is there |
 | --- | --- |
-| **Learn** | What you see before Show, buttons, daily minutes, exam date, pages of the panel |
-| **Card types and FSRS** | The memory model for canvases, words and sentences |
+| **Learn** | Pages of the panel, what you see before Show, buttons, daily minutes, exam date |
+| **Card types and FSRS** | The memory model for canvases, words, sentences and facts |
 | **What it sees** | Folders and tags to include or leave out |
 | **Curricula** | Your list, and which you study now |
 | **Subjects** | Folders or tags, names, colours |
-| **Languages** | Languages, word notes, card directions, DeepL, local model |
-| **Flashcards in notes** | Templates; counted, not scheduled yet |
+| **Languages** | Languages, word notes, card directions, meanings, words from reading, poems, DeepL, local model |
+| **Flashcards in notes** | How a [fact](facts.md) is written, which folders are read, new facts and minutes a day |
 | **Flags** | Names and colours |
 | **Storage** | Where your history lives, this device's name, every value in force |
 
