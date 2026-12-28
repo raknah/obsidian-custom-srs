@@ -13,7 +13,7 @@
 | **What it sees** | Folders and tags to include or leave out |
 | **Curricula** | Your list, and which you study now |
 | **Subjects** | Folders or tags, names, colours |
-| **Languages** | Languages, word notes, card directions, meanings, words from reading, poems, DeepL, local model |
+| **Languages** | Languages, which of them is on the side, word notes, card directions, meanings, words from reading, poems, DeepL, local model |
 | **Flashcards in notes** | How a [fact](facts.md) is written, which folders are read, new facts and minutes a day |
 | **Flags** | Names and colours |
 | **Storage** | Where your history lives, this device's name, every value in force |

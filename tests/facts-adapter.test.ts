@@ -116,6 +116,18 @@ test('a session: show, rate, again within the learn-ahead, undo, set aside; then
   await key('Enter'); assert.equal(after, 11);
 });
 
+test('a fact answered Again comes back once its minute is over, before those not seen yet; Undo still finds its way', async () => {
+  const v = vault(); await v.fc.scanAll(); await v.fc.takeNow(v.fc.found(), []);
+  const f = new FactView({ app: v.p.app, detach() {} }, v.p); await f.onOpen(); f.begin(null, null);
+  const review = v.fc.review.bind(v.fc); v.fc.review = async (...x: unknown[]) => { const evs = await review(...x); for (const e of evs) e.ts = new Date().toISOString(); return evs; }; // the clock of these tests stands still
+  const [a, b, c] = f.queue.map((q: any) => q.fact), order = () => [...f.queue].map((q: any) => q.fact);
+  f.reveal(); await f.rate(1); assert.deepEqual(order(), [a, b, c, a]);
+  f.queue[3].schedule = { ...f.queue[3].schedule, dueAt: new Date(Date.now() - 1000).toISOString() }; // its minute has gone by
+  f.reveal(); await f.rate(4); assert.deepEqual(order(), [a, b, a, c]); assert.equal(f.queue[f.i].fact, a);
+  await f.undo(); assert.equal(f.queue[f.i].fact, b); await f.undo(); assert.equal(f.queue[f.i].fact, a);
+  assert.deepEqual(order(), [a, b, c]); assert.equal(Object.values(v.fc.state().reviews).flat().length, 0);
+});
+
 test('a card edited while it is on screen shows its new wording, and its answer counts for the same fact', async () => {
   const v = vault({ [NOTE]: LENS }); await v.fc.scanAll(); await v.fc.takeNow(v.fc.found(), []);
   const f = new FactView({ app: v.p.app, detach() {} }, v.p); await f.onOpen(); f.begin(null, null);
@@ -138,7 +150,7 @@ test('Learn on Today: words, then facts, then canvases; whatever is empty is ski
   const Plugin = adapter<{ default: AnyClass }>('src/obsidian/main.ts').default as AnyClass & { prototype: any };
   const run = (words: number, facts: number, canvases: number) => {
     const did: string[] = [], n = (k: number) => ({ queue: Array.from({ length: k }) });
-    const p = Object.assign(Object.create(Plugin.prototype), { wordsNow: () => ({ ...n(words), next: {}, perLanguage: { de: { counts: { new: words, learning: 0, due: 0 } } } }), factsNow: () => n(facts), canvasQueue: () => n(canvases), startCanvases: () => { did.push('canvases'); },
+    const p = Object.assign(Object.create(Plugin.prototype), { wordsNow: () => ({ ...n(words), next: {}, meet: {}, perLanguage: { de: { counts: { new: words, learning: 0, due: 0 } } } }), factsNow: () => n(facts), canvasQueue: () => n(canvases), startCanvases: () => { did.push('canvases'); },
       openVocab: (_m: string, _l: unknown, s: any) => { did.push(`words${s.then ? ` (${s.then.detail})` : ''}`); s.then?.run(); }, openFacts: (_d: unknown, then: any) => { did.push(`facts${then ? ` (${then.detail})` : ''}`); then?.run(); } });
     p.startLearn(); return did;
   };

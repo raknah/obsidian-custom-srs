@@ -14,6 +14,8 @@ import { typeOf } from './picture-picker.ts';
 import { PoemModal } from './poem-modal.ts';
 import { icon, kbd, letterOf } from './parts.ts';
 import { PoemVoice } from './poem-voice.ts';
+import type { Keys, Row } from '../core/keys.ts';
+import { Reminder } from '../shared/reminder.ts';
 import { gapsOf, stepsOf } from '../core/poem-learn.ts';
 import { spansFrom, writeTimes, type Span } from '../core/poem-sound.ts';
 
@@ -130,6 +132,7 @@ export class PoemView extends ItemView {
   /** Each showing has a number: a note read for an earlier one is dropped. */
   private turn = 0;
   private page: HTMLElement | null = null;
+  private readonly reminder = new Reminder({ prefix: 'csrs', home: () => this.containerEl, keys: () => this.keys() });
 
   constructor(leaf: WorkspaceLeaf, plugin: CanvasSrsPlugin) { super(leaf); this.plugin = plugin; this.voice = new PoemVoice(this.app ?? plugin.app); }
   getViewType(): string { return POEM_VIEW; }
@@ -150,7 +153,7 @@ export class PoemView extends ItemView {
     // Obsidian gives the state after this; without one, any poem.
     window.setTimeout(() => { if (!this.path && this.page === null) this.wanderOn(); }, 0);
   }
-  async onClose(): Promise<void> { this.hush(); this.turn++; }
+  async onClose(): Promise<void> { this.reminder.close(); this.hush(); this.turn++; }
 
   getState(): Record<string, unknown> { return { ...super.getState(), poem: this.path }; }
   async setState(state: unknown, result: ViewStateResult): Promise<void> {
@@ -201,7 +204,8 @@ export class PoemView extends ItemView {
     const el = this.contentEl, active = el.ownerDocument.activeElement, box = active?.tagName === 'TEXTAREA' && el.contains(active) ? active as HTMLTextAreaElement : null;
     const key = active && el.contains(active) ? active.getAttribute('data-k') : null, caret = box?.selectionStart ?? 0, top = this.page?.scrollTop ?? 0;
     el.empty();
-    this.drawTop(el.createDiv({ cls: 'csrs-poem-top' }));
+    const bar = el.createDiv({ cls: 'csrs-poem-top' });
+    this.drawTop(bar);
     const page = this.page = el.createDiv({ cls: 'csrs-poem-page', attr: { tabindex: '-1' } });
     const p = this.poem;
     if (!p) this.drawNone(page);
@@ -211,6 +215,7 @@ export class PoemView extends ItemView {
     const back = box ? page.querySelector('textarea') : key ? [...el.querySelectorAll<HTMLElement>('button, .csrs-poem-w')].find((x) => x.getAttribute('data-k') === key) : null;
     if (box && back) { back.focus({ preventScroll: true }); (back as HTMLTextAreaElement).setSelectionRange(caret, caret); }
     else if (active && (active === el || el.contains(active) || !active.isConnected)) (back ?? page).focus({ preventScroll: true });
+    this.reminder.draw(() => bar, 'csrs-poem-icon');
   }
 
   private button(el: HTMLElement, cls: string, label: string, id: string, act: (e: MouseEvent) => void): HTMLButtonElement {
@@ -431,7 +436,19 @@ export class PoemView extends ItemView {
     this.draw();
   }
 
+  /** The keyboard reminder: what `onKey` does now, and nothing else. */
+  private keys(): Keys {
+    const p = this.poem, el = this.contentEl, active = el.ownerDocument.activeElement;
+    if (!p) return [];
+    if (this.marking) return [[[this.marking.at.length < stepsOf(p.stanzas).length ? 'It begins' : 'It is over', ' ']], [['Cancel', 'Escape']]];
+    if (this.memory) return [this.memory.shown < stepsOf(p.stanzas).length ? [['Next sentence', ' '], ['First letters', 'h']] : [['Again', ' ']], [['Done', 'Escape']]];
+    if (active?.tagName === 'TEXTAREA' && el.contains(active)) return [[['Save', 'Enter']]];
+    const go: Row[] = [...(this.poems.all().length > 1 ? [['Another poem', 'ArrowRight']] as Row[] : []), ...(this.poems.wander.canGoBack ? [['The one before', 'ArrowLeft']] as Row[] : [])];
+    return [[['Meaning', 'm'], ...(this.canSay(p) ? [[this.speaking ? 'Stop' : 'Listen', 'l']] as Row[] : []), ...(this.plugin.lessons ? [['Learn it by heart', 'b']] as Row[] : [])], go, this.word ? [['Close the word', 'Escape']] : []];
+  }
+
   private onKey(e: KeyboardEvent): void {
+    if (this.reminder.key(e)) return;
     const t = e.target as HTMLElement | null;
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || t?.closest('textarea, input, .modal')) return;
     const k = letterOf(e);

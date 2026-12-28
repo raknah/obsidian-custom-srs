@@ -3,6 +3,8 @@
  * in the panel, an arrow opens the main window, a tick does it here. Colours come from the theme only (styles.css).
  */
 import { setIcon } from 'obsidian';
+import type { Grade } from '../core/language.ts';
+import { gapLabel } from '../core/steps.ts';
 
 export const icon = (el: HTMLElement, id: string): void => setIcon(el, id);
 
@@ -137,6 +139,28 @@ export function keyButton(el: HTMLElement, cls: string, label: string, key: stri
   b.onclick = act;
   return b;
 }
+
+/** What each rating says of the answer. *Hard* is a pass: it was there. */
+const RATINGS: readonly { g: Grade; label: string; means: string }[] = [
+  { g: 1, label: 'Again', means: 'It was not there, or it was wrong' },
+  { g: 2, label: 'Hard', means: 'It was there, but slow or with a slip' },
+  { g: 3, label: 'Good', means: 'It was there' },
+  { g: 4, label: 'Easy', means: 'It was there at once' },
+];
+/** The four ratings, the same for sentences, words, facts and poems. `when`: what stands under each, and more of it for the tooltip. */
+export function ratingRow(el: HTMLElement, when: Record<Grade, string>, rate: (g: Grade) => void, x: { keys?: boolean; good?: string; more?: Partial<Record<Grade, string>> } = {}): HTMLElement {
+  const list = el.createDiv({ cls: 'csrs-ratings' });
+  for (const { g, label, means } of RATINGS) {
+    const b = list.createEl('button', { cls: `csrs-rate is-${label.toLowerCase()}`, attr: { title: `${means}.${x.more?.[g] ? ` ${x.more[g]}.` : ''}` } });
+    b.createSpan({ cls: 'csrs-rate-label', text: label });
+    b.createSpan({ cls: 'csrs-rate-days', text: when[g] });
+    if (x.keys !== false) b.createEl('kbd', { text: g === 3 && x.good ? `${x.good} ${g}` : String(g) });
+    b.onclick = () => rate(g);
+  }
+  return list;
+}
+/** Minutes as the buttons say them. */
+export const gapLabels = (m: Record<Grade, number>): Record<Grade, string> => ({ 1: gapLabel(m[1]), 2: gapLabel(m[2]), 3: gapLabel(m[3]), 4: gapLabel(m[4]) });
 
 export function meter(el: HTMLElement, part: number, label: string): HTMLElement {
   const b = el.createSpan({ cls: 'csrs-meter', attr: { role: 'img', 'aria-label': label } });

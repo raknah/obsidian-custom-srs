@@ -41,12 +41,14 @@ test('a tag takes its nested tags; a plan keeps its curricula, and one without t
   assert.ok(inPlan(plan, ['x'], ['renal/clinical']));
 });
 
-test('word sets: folder, tag and rank; damaged settings fall back to the defaults', () => {
+test('word sets: your own, folder and tag, and no word list; damaged settings fall back to the defaults', () => {
   const c = { path: 'languages/vocabulary/medical/liver.md', rank: { el: 501 }, tags: ['medical/organs'] };
-  const is = (kind: 'own' | 'top' | 'all' | 'folder' | 'tag', value?: string) => inWordSet(c, { id: 'x', name: 'x', kind, value, on: true }, 'el');
-  assert.deepEqual([is('own'), is('top', '500'), is('top', '501'), is('all'), is('folder', 'languages/vocabulary/medical/'), is('folder', 'languages/voc'), is('tag', '#medical'), is('tag', 'med'), is('folder', '')],
-    [false, false, true, true, true, false, true, false, false]);
-  assert.equal(wordSetsOf({ sets: { el: [{ kind: 'nonsense' }] as never } }, 'el').length, 3);
+  const is = (kind: 'own' | 'folder' | 'tag', value?: string) => inWordSet(c, { id: 'x', name: 'x', kind, value, on: true }, 'el');
+  assert.deepEqual([is('own'), is('folder', 'languages/vocabulary/medical/'), is('folder', 'languages/voc'), is('tag', '#medical'), is('tag', 'med'), is('folder', '')],
+    [false, true, false, true, false, false]);
+  assert.equal(wordSetsOf({ sets: { el: [{ kind: 'nonsense' }] as never } }, 'el').length, 2);
+  const old = [{ id: 'own', name: 'My own words', kind: 'own', on: true }, { id: 'top-500', name: 'Most frequent 500', kind: 'top', value: '500', on: true }] as never;
+  assert.deepEqual(wordSetsOf({ sets: { el: old } }, 'el').map((x) => x.id), ['sentences', 'own'], 'a list ticked before is passed over');
 });
 
 test('word days ahead count only cards already met, never today; the page adds today from the queue itself', () => {

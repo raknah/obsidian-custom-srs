@@ -39,6 +39,8 @@ test('the gloss does not repeat a sentence translation shown under its sentence'
   const base = 'dog\n\nGerman: der Hund\n\n*My dog is playing.*\n\nRelated to hound.';
   assert.equal(glossWithout(base, ['My dog is playing.']), 'dog\n\nGerman: der Hund\n\nRelated to hound.');
   assert.equal(glossWithout(base, []), base);
+  // The word that opens its own explanation is said once.
+  assert.equal(glossWithout('well\n\nwell', []), 'well'); assert.equal(glossWithout('to go\n\nto go; to take\n\nGerman: gehen', []), 'to go; to take\n\nGerman: gehen'); assert.equal(glossWithout('arm\n\narmy', []), 'arm\n\narmy');
 });
 
 test('the basic words note is read per language, by name or code, and written back the same', () => {

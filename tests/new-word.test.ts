@@ -51,13 +51,12 @@ test('a section with only a note keeps it, and IPA added later goes above it', (
   assert.equal(u.sections.el.notes, 'η φορά, οι φορές');
 });
 
-test('Learn offers your own words first, then the most frequent', () => {
+test('Learn offers the words you added, and none of a frequency list', () => {
   const k = (id: string, path: string, rank?: number): KnownConcept => ({ id, cards: [], concept: { path, headwords: { el: ['x'] }, forms: {}, rank: rank ? { el: rank } : {}, pictures: [], sounds: [], memory: '', sections: {}, base: '', pos: null, isFunction: false } });
   const words = [k('1', 'a.md', 900), k('2', 'z.md', 2), k('3', 'm.md')];
   const next = (s: typeof S) => languageToday(replayLanguage([]), words, s, '2026-12-22').next.el.map((x) => x.concept);
-  assert.deepEqual(next(S), ['3', '2'], 'the DEFAULT sets are his own words and the most frequent 500: rank 900 waits');
-  assert.deepEqual(next({ ...S, sets: { el: [{ id: 'all', name: 'All words', kind: 'all', on: true }] } }), ['3', '2', '1']);
-  assert.deepEqual(next({ ...S, sets: { el: [{ id: 'all', name: 'All words', kind: 'all', on: false }] } }), [], 'nothing ticked, nothing new');
+  assert.deepEqual(next(S), ['3']);
+  assert.deepEqual(next({ ...S, sets: { el: [{ id: 'own', name: 'x', kind: 'own', on: false }] } }), [], 'nothing ticked, nothing new');
 });
 
 test('three thousand new notes are identified at once, quickly, and only once', () => {

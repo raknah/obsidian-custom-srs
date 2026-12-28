@@ -127,6 +127,19 @@ function addMinutes(at: string, minutes: number): string {
   return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}${zone}`;
 }
 
+/**
+ * The queue with the card whose step has ended brought to `i`, the one waiting longest first, as Anki does: a card
+ * answered *Again* comes back after its minute and not behind everything else. What lies before `i` stays (Undo counts on it).
+ */
+export function stepOver<T>(queue: readonly T[], i: number, dueAt: (x: T) => string | null, now: number): T[] {
+  let at = -1, first = Infinity;
+  for (let j = i; j < queue.length; j++) {
+    const due = dueAt(queue[j]), t = due === null ? NaN : msOf(due);
+    if (t <= now && t < first) { at = j; first = t; }
+  }
+  return at <= i ? [...queue] : [...queue.slice(0, i), queue[at], ...queue.slice(i, at), ...queue.slice(at + 1)];
+}
+
 /** Milliseconds since the epoch for a local ISO time. */
 export function msOf(at: string): number { return Date.parse(at); }
 

@@ -18,7 +18,7 @@ import { slotClass } from './ui.ts';
 import type CanvasSrsPlugin from './main.ts';
 import { normCurriculum } from '../core/meta.ts';
 import { DEFAULT_NOTECARDS, type CardTemplate, type NoteCardSettings } from '../core/notecards.ts';
-import { DEFAULT_VOCAB, type Direction, type Language, type VocabSettings } from '../core/vocab.ts';
+import { asideOf, DEFAULT_VOCAB, putAside, type Aside, type Direction, type Language, type VocabSettings } from '../core/vocab.ts';
 import { AUTHOR_SUBJECTS, parseTagRules, subjectLabel, tagRuleText, type GateRule, type SubjectConfig } from '../core/subjects.ts';
 
 const list = (v: string) => v.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
@@ -383,6 +383,16 @@ export class SrsSettingTab extends PluginSettingTab {
       if (redraw) this.display();
     };
     const onLeave = (input: HTMLInputElement, f: (v: string) => void) => input.addEventListener('change', () => f(input.value));
+    /** A number field: one out of range is brought into it, and the field shows what was saved; what is no number changes nothing. */
+    const num = (t: TextComponent, name: string, now: () => number, lo: number, hi: number, set: (n: number) => void, whole = true) => {
+      t.setValue(String(now())); t.inputEl.addClass('csrs-input-short');
+      onLeave(t.inputEl, (x) => {
+        const n = numberIn(x);
+        if (n === null) { new Notice(`${name}: a number, ${lo} to ${hi}.`); t.setValue(String(now())); return; }
+        const k = Math.min(hi, Math.max(lo, whole ? Math.round(n) : n));
+        t.setValue(String(k)); set(k);
+      });
+    };
     this.intro(el, 'One note per concept, named by its English word, with pictures, sound, sentences and your own memory. English stays hidden until you ask. A word you come across: the book with a plus in the ribbon. Commands: Languages: add a word, learn new words only, practise sentences, find pictures, sound and IPA, import.');
     this.heading(el, 'Languages you learn');
     const box = el.createDiv({ cls: 'csrs-subject-settings csrs-notecards csrs-languages' });
@@ -390,15 +400,24 @@ export class SrsSettingTab extends PluginSettingTab {
     const setLang = (i: number, patch: Partial<Language>, redraw = false) => { langs[i] = { ...langs[i], ...patch }; void save({ languages: langs }, redraw); };
     if (!langs.length) box.createDiv({ cls: 'csrs-muted csrs-small csrs-lang-empty', text: 'No languages yet. Add the ones you are learning.' });
     langs.forEach((l, i) => {
-      const row = new Setting(box).setName(l.name || l.code || 'New language').setDesc(l.now ? 'Learning now' : 'Paused: keeps its schedule, leaves Today');
+      const row = new Setting(box).setName(l.name || l.code || 'New language').setDesc(!l.now ? 'Paused: keeps its schedule, leaves Today' : l.aside?.on ? 'On the side: only what you are about to forget, after the others' : 'Learning now');
       // Typing updates the row's title in place: a redraw here would take the cursor out of the next field.
       const retitle = () => row.setName(langs[i].name || langs[i].code || 'New language');
+      row.settingEl.addClass('csrs-lang-row');
       row
         .addText((t) => { t.setValue(l.name).setPlaceholder('Greek'); t.inputEl.addClass('csrs-input-word'); t.inputEl.setAttr('aria-label', 'Name'); onLeave(t.inputEl, (x) => { setLang(i, { name: x.trim() }); retitle(); }); })
         .addText((t) => { t.setValue(l.code).setPlaceholder('el'); t.inputEl.addClass('csrs-input-short'); t.inputEl.setAttr('aria-label', 'Code (the frontmatter key)'); onLeave(t.inputEl, (x) => { setLang(i, { code: x.trim().toLowerCase() }); retitle(); }); })
         .addDropdown((d) => d.addOptions({ ltr: 'Left to right', rtl: 'Right to left' }).setValue(l.dir).onChange((x) => setLang(i, { dir: x as Language['dir'] })))
-        .addToggle((t) => t.setTooltip('Learning now').setValue(l.now).onChange((x) => setLang(i, { now: x }, true)))
+        .addDropdown((d) => { d.addOptions({ now: 'Learning now', aside: 'On the side', paused: 'Paused' }).setValue(!l.now ? 'paused' : l.aside?.on ? 'aside' : 'now')
+          .onChange((x) => setLang(i, x === 'paused' ? { now: false } : { ...putAside(langs[i], x === 'aside', p.engine?.today() ?? new Date().toISOString().slice(0, 10)), now: true }, true)); d.selectEl.setAttr('aria-label', 'How you learn it'); })
         .addExtraButton((b) => b.setIcon('trash-2').setTooltip('Remove (your notes are not touched)').onClick(() => { langs.splice(i, 1); void save({ languages: langs }, true); }));
+      const a = l.now ? asideOf({ languages: [l] }, l.code) : null;
+      if (!a) return;
+      const put = (x: Partial<Aside>) => setLang(i, { aside: { ...(asideOf({ languages: [langs[i]] }, langs[i].code) ?? a), ...x, on: true } }), nowOf = () => asideOf({ languages: [langs[i]] }, langs[i].code) ?? a;
+      new Setting(box).setName(`${l.name || l.code}: due below`).setDesc('A card is due when you are likely to know it less well than this, 0.70 to 0.97. Default 0.80. It never makes the language stricter than the target recall for words.')
+        .addText((t) => num(t, 'Due below', () => nowOf().recall, 0.7, 0.97, (n) => put({ recall: n }), false));
+      new Setting(box).setName(`${l.name || l.code}: minutes a day`).setDesc('Its own share, after the other languages. New words come only if you add them. The rest is under More on its page. Default 5.')
+        .addText((t) => num(t, 'Minutes a day', () => nowOf().minutes, 1, 600, (n) => put({ minutes: n }), false));
     });
     new Setting(box).setName('Add a language').setDesc('Name and code: the code (ISO 639-1, such as el, de, es, ja) is the frontmatter key for the word and a section heading; the name works as a heading too.')
       .addButton((b) => b.setButtonText('Add language').onClick(() => { langs.push({ code: '', name: '', dir: 'ltr', now: true }); void save({ languages: langs }, true); }));
@@ -418,21 +437,10 @@ export class SrsSettingTab extends PluginSettingTab {
       .addToggle((t) => t.setValue(v.gapEnglish).onChange((x) => void save({ gapEnglish: x })));
     new Setting(box).setName('Memory heading').setDesc('The section holding your own memory of the thing; shown on the back of a card only.')
       .addText((t) => { t.setValue(v.memoryHeading).setPlaceholder('Memory'); t.inputEl.addClass('csrs-input-word'); onLeave(t.inputEl, (x) => void save({ memoryHeading: x.trim() || DEFAULT_VOCAB.memoryHeading })); });
-    /** A number field: one out of range is brought into it, and the field shows what was saved; what is no number changes nothing. */
-    const num = (t: TextComponent, name: string, now: () => number, lo: number, hi: number, set: (n: number) => void, whole = true) => {
-      t.setValue(String(now())); t.inputEl.addClass('csrs-input-short');
-      onLeave(t.inputEl, (x) => {
-        const n = numberIn(x);
-        if (n === null) { new Notice(`${name}: a number, ${lo} to ${hi}.`); t.setValue(String(now())); return; }
-        const k = Math.min(hi, Math.max(lo, whole ? Math.round(n) : n));
-        t.setValue(String(k)); set(k);
-      });
-    };
-
     this.heading(box, 'Each day');
     new Setting(box).setName('New words a day').setDesc('Per language. Learn shows each one whole first, then asks it a few cards later.')
       .addText((t) => num(t, 'New words a day', () => p.vocabSettings().newPerDay, 0, 200, (n) => void save({ newPerDay: n })));
-    new Setting(box).setName('Minutes a day').setDesc(`All languages together, costed at ${v.secondsPerCard} s a card. Due cards beyond it wait for the next day, most overdue first; those answered today count. Keep going gives you more.`)
+    new Setting(box).setName('Minutes a day').setDesc(`All languages together, but for one on the side, costed at ${v.secondsPerCard} s a card. Due cards beyond it wait for the next day, most overdue first; those answered today count. Keep going gives you more.`)
       .addText((t) => num(t, 'Minutes', () => p.vocabSettings().dailyMinutes, 1, 600, (n) => void save({ dailyMinutes: n }), false))
       .addText((t) => { num(t, 'Seconds per card', () => p.vocabSettings().secondsPerCard, 3, 120, (n) => void save({ secondsPerCard: n }, true), false); t.setPlaceholder('s/card'); t.inputEl.setAttr('aria-label', 'Seconds per card'); });
     new Setting(box).setName('One card per word a day').setDesc('Once one direction of a word is shown, its other directions wait for another day, so one answer does not give away the next.')

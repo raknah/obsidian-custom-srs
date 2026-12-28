@@ -5,6 +5,7 @@
  * Keys: Cmd (or Ctrl) and the up or down arrow: faster, slower. With Shift: more often, less often. Esc closes the settings.
  */
 import { Platform } from 'obsidian';
+import type { Row } from '../core/keys.ts';
 import { icon, kbd } from './parts.ts';
 
 export interface Sound { playbackRate: number; onended: unknown; play(): Promise<void>; pause(): void }
@@ -128,6 +129,9 @@ export class Voice {
     if (this.now?.sentence) this.now.sound.playbackRate = this.speed; // from here on
     else if (k === 'voiceSpeed' || d > 0) this.box?.again?.();
   }
+
+  /** For the keyboard reminder. */
+  keys(): Row[] { return this.box?.el.isConnected ? [['Slower, faster', 'Mod+ArrowDown', 'Mod+ArrowUp'], ['Fewer, more times', 'Shift+Mod+ArrowDown', 'Shift+Mod+ArrowUp']] : []; }
 
   /** True if the key was for the voice. Only where the control is on screen. */
   key(e: KeyboardEvent): boolean {

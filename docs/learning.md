@@ -49,7 +49,7 @@ The same rules as Anki:
 - **Good** goes to the next step. After the last one, FSRS schedules the card in days.
 - **Easy** skips the steps.
 
-A canvas has one step of 10 minutes. Words and sentences have two, 1 and 10 minutes. Change them in [Settings](settings.md#card-types-and-fsrs).
+A canvas has one step of 10 minutes. Words, facts and saved sentences have two, 1 and 10 minutes. A word or fact whose minute is over comes next, before the others. [Sentences of a course](languages.md#sentences-in-order) count other sentences instead of minutes. Change the steps in [Settings](settings.md#card-types-and-fsrs).
 
 ## Daily limits
 
@@ -59,6 +59,9 @@ A canvas has one step of 10 minutes. Words and sentences have two, 1 and 10 minu
 | New canvases | no limit | *Settings > Card types and FSRS* |
 | Due words and sentences | 20 minutes a day | *Settings > Languages* |
 | New words | 10 a day in each language | *Settings > Languages* |
+| New sentences of a course | 10 a day | the Sentences page |
+| Sentences of your own | 3 a day, with a course | the Sentences page |
+| A language [on the side](languages.md#a-language-on-the-side) | 5 minutes a day | *Settings > Languages* |
 | Due facts | 15 minutes a day | *Settings > Flashcards in notes* |
 | New facts | 10 a day | *Settings > Flashcards in notes* |
 | New lines of poems | 2 a day | *Settings > Languages* |
@@ -78,6 +81,8 @@ The plugin learns how long you take over a canvas. Until you have done 20 review
 - **Deleting** a canvas takes it out of every count. Its history returns if you restore the file.
 
 ## Keys
+
+The faint **⌘** on a card, on the bar of a canvas review and on a poem shows the keys that work at that moment. Point at it to see them, or click to keep the list open. **?** opens and closes it, **Cmd/Ctrl + /** also while you write. It is not shown on a phone.
 
 | Key | While reviewing |
 | --- | --- |

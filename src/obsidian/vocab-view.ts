@@ -4,39 +4,47 @@
  *, drawn with Obsidian's theme variables so it follows your theme.
  *
  * Keys: Space shows, then rates Good; 1 to 4 rate; R plays again; E shows English; P adds pictures, sound and IPA;
- * B opens the basic words list; Z undoes; Esc closes. A sentence session has keys of its own (sentence-session.ts).
- * English is never on screen unless you ask for it, and every reveal is logged. The one exception, your
- * decision of 2026-12-26: a sentence of the course is asked from its English.
+ * Z undoes; Esc closes. Learn begins with the sentences of a course, which have keys of their own (sentence-session.ts),
+ * and goes on to the words by itself. English is not on screen unless you ask for it, and every reveal is
+ * logged. Exceptions, your decisions: a sentence of the course is asked from its English, and stands with it
+ * on the card of a word it holds; a new word of those sentences shows what it means.
  */
 import { ItemView, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
 import { FLAGS } from '../core/replay.ts';
 import type CanvasSrsPlugin from './main.ts';
-import { checkSentence, exposedForms, pickPictures, previewRatings, recallOf, scheduleCard, type Grade, type QueueCard } from '../core/language.ts';
+import { checkSentence, exposedForms, fromEnglish, makesNow, paramsOf, pickPictures, previewRatings, recallOf, gapInSentence, scheduleCard, type Grade, type QueueCard } from '../core/language.ts';
 import { lookupWord } from '../core/media.ts';
 import { chat, opinionPrompt, parseSentences, sentencePrompt, translate } from '../core/sentences.ts';
 import { setMemory } from '../core/note-text.ts';
 import { glossWithout, type Concept, type Language } from '../core/vocab.ts';
-import { BasicWordsModal } from './vocab-modals.ts';
 import { obsidianHttp } from './language.ts';
+import { MakeCards } from './make-cards.ts';
+import type { ToMake } from '../core/make-sentence.ts';
 import { OwnCards } from './own-cards.ts';
-import { drawAsk, PLAIN, SentenceSession } from './sentence-session.ts';
-import { gapLabel } from '../core/steps.ts';
-import { kbd, keyButton, letterOf, strip } from './parts.ts';
+import { knownSentence, SentenceSession } from './sentence-session.ts';
+import { stepOver } from '../core/steps.ts';
+import { gapLabels, keyButton, letterOf, ratingRow, strip } from './parts.ts';
 import { Voice } from './voice.ts';
+import type { Keys, Row } from '../core/keys.ts';
+import { Reminder } from '../shared/reminder.ts';
 
 export const VOCAB_VIEW = 'csrs-vocab';
 /** How Learn opens this view: which cards, and what follows them (facts, canvases). */
-export interface VocabStart { then?: { label: string; detail: string; run: () => void } | null }
+/** `make`: only the sentences of your own that wait today. `extra`: a language on the side, its due cards and then more of it. */
+export interface VocabStart { make?: boolean; extra?: boolean; then?: { label: string; detail: string; run: () => void } | null }
 /** A word shown whole for the first time, inside Learn; its first card follows a few cards later. */
-/** `word`: from the base language's list, with no note yet. */
+/** `word`: with no note yet, from the base language's list or the sentences of a course. */
 interface MeetItem { meet: true; concept: string; lang: string; word?: string }
-type Item = QueueCard | MeetItem;
+/** A sentence of your own to make with a word that is your by now: after the words, or before everything if you owe it. */
+interface MakeItem { make: ToMake; lang: string }
+type Item = QueueCard | MeetItem | MakeItem;
 const isMeet = (x: Item): x is MeetItem => 'meet' in x;
+const isMake = (x: Item | undefined): x is MakeItem => !!x && 'make' in x;
+const isCard = (x: Item | undefined): x is QueueCard => !!x && 'card' in x;
 /** A word just met is asked for after this many other cards. DEFAULT 3. */
 const ASK_AFTER = 3;
 const BUCKET_WORD: Record<string, string> = { new: 'New', learning: 'Learning', due: 'Due' };
 export type Mode = 'review' | 'learn' | 'practice' | 'sentences';
-const GRADES: { g: Grade; label: string }[] = [{ g: 1, label: 'Again' }, { g: 2, label: 'Hard' }, { g: 3, label: 'Good' }, { g: 4, label: 'Easy' }];
 
 export class VocabView extends ItemView {
   private readonly plugin: CanvasSrsPlugin;
@@ -64,6 +72,8 @@ export class VocabView extends ItemView {
   private picks = new Map<string, string[]>();
   private readonly own: OwnCards;
   private readonly course: SentenceSession;
+  private readonly make: MakeCards;
+  private readonly reminder = new Reminder({ prefix: 'csrs', home: () => this.containerEl, keys: () => this.keys() });
 
   constructor(leaf: WorkspaceLeaf, plugin: CanvasSrsPlugin) {
     super(leaf);
@@ -78,12 +88,19 @@ export class VocabView extends ItemView {
       // Nothing else on screen depends on it, so nothing else is drawn again: the box keeps what is being written.
       save: (patch) => { this.plugin.data.vocab = { ...this.plugin.data.vocab, ...patch }; void this.plugin.saveSettings(); },
     });
+    this.make = new MakeCards({
+      get lc() { return lc(); }, redraw: () => this.draw(), run: (task) => this.once(task), play: (file) => this.play([file], '', true)(), close: () => this.leaf.detach(),
+      made: (events, back) => { this.goOnFrom({ i: this.i, events, added: null, rated: false, back }); },
+      another: () => this.anotherWord(), undo: { able: () => this.history.length > 0, run: () => void this.undo() },
+      mic: { on: () => this.begun && this.plugin.vocabSettings().mic, set: (mic) => { this.plugin.data.vocab = { ...this.plugin.data.vocab, mic }; void this.plugin.saveSettings(); } },
+    });
     this.course = new SentenceSession({
       get lc() { return lc(); }, redraw: () => this.draw(), refresh: () => this.plugin.refreshPanel(), close: () => this.leaf.detach(),
       play: (file, ended) => this.play([file], '', true, ended)(), stop: () => this.voice.stop(), voice: (el, again, key) => this.voice.draw(el, again, key),
       // Not in a tab Obsidian restored at start-up: only you open the microphone.
       mic: { on: () => this.begun && this.plugin.vocabSettings().mic, shows: () => this.plugin.vocabSettings().saidShows, set: (mic) => { this.plugin.data.vocab = { ...this.plugin.data.vocab, mic }; void this.plugin.saveSettings(); } },
       keepGoing: async (code) => { await this.plugin.keepGoing({ words: true, lang: code }); this.start('sentences', code); },
+      after: () => this.afterSentences(), openNote: (path) => void this.plugin.openNoteAt(path, 1),
     });
   }
 
@@ -99,15 +116,17 @@ export class VocabView extends ItemView {
     this.scope.register(null, null, (e) => { this.onKey(e); return e.defaultPrevented ? false : undefined; });
     this.contentEl.tabIndex = 0;
     // A session in a tab behind another does not listen.
-    const away = () => { if (this.mode === 'sentences') this.course.away(!this.contentEl.isShown()); };
+    const away = () => { const hidden = !this.contentEl.isShown(); if (this.mode === 'sentences') this.course.away(hidden); else if (this.mode === 'review' && isMake(this.queue[this.i])) this.make.away(hidden); };
     this.registerEvent(this.app.workspace.on('active-leaf-change', away));
     this.registerEvent(this.app.workspace.on('layout-change', away));
     this.draw();
   }
 
   async onClose(): Promise<void> {
+    this.reminder.close();
     this.voice.stop();
     this.course.stop();
+    this.make.leave();
     this.queue = [];
     window.setTimeout(() => this.plugin.refreshPanel(), 0); // the panel's session bar goes with the session
   }
@@ -146,9 +165,65 @@ export class VocabView extends ItemView {
   private begun = false;
   begin(mode: Mode, lang?: string, opts?: VocabStart): void { this.begun = true; this.needsStart = false; this.start(mode, lang, opts); }
 
-  private start(mode: Mode, lang?: string, opts?: VocabStart): void {
+  /** Learn is on its sentences: the languages with sentences still to come, and what Learn does after them. */
+  private first: { langs: Language[]; go(): void } | null = null;
+  /** The words follow the sentences by themselves, and Undo leads back. */
+  private afterSentences(): boolean {
+    const f = this.first;
+    if (!f) return false;
+    const next = f.langs.shift();
+    if (next) { this.lang = next; void this.course.start(next); return true; }
+    this.first = null;
+    if (!this.waits(this.only)) { if (!this.then) return false; }
+    f.go();
+    this.plugin.refreshPanel(); // its bar counts the words now
+    return true;
+  }
+  /** Words waiting now; course sentences are not among them. */
+  private waits(lang?: string): number {
+    const w = this.lc.todayWork(), only = (l: string) => !lang || l === lang;
+    return makesNow(w, lang) + w.queue.filter((q) => only(q.lang) && q.sentence?.source !== 'course').length + Object.entries(w.next).reduce((n, [c, xs]) => n + (only(c) ? xs.length : 0), 0);
+  }
+
+  /** The sentences you left undone on your last day of study are before you: Learn begins with them, and goes on by itself. */
+  private owing: (() => void) | null = null;
+  private start(mode: Mode, lang?: string, opts?: VocabStart, paid = false): void {
+    this.first = null; this.owing = null;
+    if (opts?.make) { this.course.stop(); this.words('review', lang, opts, this.toMake(lang)); return; }
+    if (opts?.extra && lang) { this.course.stop(); this.words('review', lang, opts); return; }
+    const owed = mode === 'review' && !paid ? this.toMake(lang, true) : [];
+    if (owed.length) { this.course.stop(); this.words('review', lang, opts, owed); this.owing = () => this.start('review', lang, opts, true); return; }
+    const langs = mode === 'review' ? this.lc.courseLanguages().filter((l) => !lang || l.code === lang) : [];
+    if (langs.length) {
+      const [one, ...rest] = langs;
+      this.start('sentences', one.code, opts);
+      this.only = lang;
+      this.first = { langs: rest, go: () => this.words('review', lang, opts) };
+      return;
+    }
     this.course.stop();
+    this.words(mode, lang, opts);
+  }
+  private toMake(lang?: string, owed = false): MakeItem[] {
+    return Object.entries(this.lc.todayWork().make).flatMap(([c, w]) => ((!lang || c === lang) && (!owed || w.owed) ? w.items.map((make) => ({ make, lang: c })) : []));
+  }
+  /** Another word instead of this one: the next that is your and not in this session yet. */
+  private anotherWord(): boolean {
+    const m = this.queue[this.i];
+    if (!isMake(m)) return false;
+    const seen = new Set([...this.queue.filter(isMake).map((x) => x.make.concept), ...(this.passed ?? [])]);
+    const x = this.lc.makeInstead(m.lang, seen);
+    if (!x) return false;
+    this.passed = [...(this.passed ?? []), m.make.concept];
+    this.queue[this.i] = { make: x, lang: m.lang };
+    this.next(); this.draw();
+    return true;
+  }
+  private passed: string[] | null = null;
+
+  private words(mode: Mode, lang?: string, opts?: VocabStart, owed: MakeItem[] | null = null): void {
     this.mode = mode;
+    this.passed = null;
     this.english = false;
     this.history = [];
     this.done = 0;
@@ -166,7 +241,8 @@ export class VocabView extends ItemView {
       const own = meets.filter((m) => this.lc.isOwn(m.lang)), others = meets.filter((m) => !this.lc.isOwn(m.lang));
       // Learning cards first, then due, then New; words to meet come last and bring their cards with them. New words of
       // the base language come before everything: writing a sentence is the part most easily put off.
-      this.queue = mode === 'learn' ? [...own, ...others] : [...own, ...w.queue.filter((q) => only(q.lang)), ...others];
+      this.queue = mode === 'learn' ? [...own, ...others] : [...own, ...w.queue.filter((q) => only(q.lang) && q.sentence?.source !== 'course'), ...(opts?.extra && lang ? w.more[lang] ?? [] : []), ...others, ...this.toMake(lang)];
+      if (owed) this.queue = owed;
       this.i = 0; this.revealed = false; this.shownAt = Date.now();
     }
     if (mode === 'practice') {
@@ -190,9 +266,7 @@ export class VocabView extends ItemView {
   }
 
   /** A new card or word: new pictures next time. */
-  private next(): void { this.voice.leave(); this.picks.clear(); this.english = false; this.said = ''; this.own.reset(); }
-  /** What you wrote to the course sentence on screen. */
-  private said = '';
+  private next(): void { this.voice.leave(); this.picks.clear(); this.english = false; this.own.reset(); this.make.reset(); }
 
   /** True for the one drawing that turns the card over: only then does the answer move. */
   private turning = false;
@@ -206,7 +280,10 @@ export class VocabView extends ItemView {
       if (!el.querySelector('textarea') && (!a || !el.contains(a) || a === page.body)) el.focus({ preventScroll: true });
     }, 0);
     if (!this.plugin.languages || !this.plugin.engine) { this.needsStart = true; el.createDiv({ cls: 'csrs-v-empty', text: 'Custom SRS is starting…' }); return; }
+    if (this.mode === 'sentences' || this.mode === 'practice' || !isMake(this.queue[this.i])) this.make.leave();
+    this.lastAudio = null; // R says what this card says, not what an earlier one did
     if (this.mode === 'sentences') this.drawSentences(el); else if (this.mode === 'practice') this.drawPractice(el); else this.drawReview(el);
+    this.reminder.draw(() => { const top = el.querySelector<HTMLElement>('.csrs-vtop'); return top && (top.querySelector<HTMLElement>('.csrs-vtools') ?? top.createSpan({ cls: 'csrs-vtools' })); });
   }
 
   private card(el: HTMLElement, left: string, right: string, lang?: Language): HTMLElement {
@@ -221,7 +298,7 @@ export class VocabView extends ItemView {
   /** The session along the card's top edge: what is answered, then what waits, by state. */
   private sessionStrip(card: HTMLElement): void {
     const c = { new: 0, learning: 0, due: 0 };
-    for (const x of this.queue.slice(this.i)) c[isMeet(x) ? 'new' : x.bucket]++;
+    for (const x of this.queue.slice(this.i)) c[isMeet(x) ? 'new' : isMake(x) ? 'due' : x.bucket]++;
     strip(card, c, this.i);
   }
 
@@ -245,21 +322,11 @@ export class VocabView extends ItemView {
       u.onclick = () => void this.undo();
     }
     tools.createSpan({ cls: `csrs-state is-${q.bucket}`, text: BUCKET_WORD[q.bucket] });
-    this.basicButton(tools);
     const flag = this.lc.flagOf(q.card);
     const b = tools.createEl('button', { cls: `csrs-vflag clickable-icon${flag ? ` has-flag csrs-flag-${flag}` : ''}`, attr: { 'aria-label': (flag ? `Flag: ${this.plugin.flagName(flag)}` : 'Flag') + (Platform.isMobile ? '' : ' (Cmd+1 to 7)') } });
     setIcon(b, 'flag');
     b.onclick = (e) => this.plugin.flagMenu(e, flag, (c) => void this.flag(q, c));
   }
-
-  /** Your reference list, one press from any word card, without leaving it. */
-  private basicButton(tools: HTMLElement): void {
-    if (!this.lc.basicPaths().length) return;
-    const b = tools.createEl('button', { cls: 'csrs-vbasic clickable-icon', attr: { 'aria-label': 'Basic words (B)' } });
-    setIcon(b, 'list');
-    b.onclick = () => this.showBasic();
-  }
-  private showBasic(): void { new BasicWordsModal(this.app, this.plugin).open(); }
 
   private async flag(q: QueueCard, color: string | null): Promise<void> {
     try { await this.lc.setFlag(q.card, color); } catch (e) { new Notice(`Not saved: ${(e as Error).message}`); }
@@ -312,8 +379,9 @@ export class VocabView extends ItemView {
     const row = el.createDiv({ cls: 'csrs-pron' });
     if (sec?.ipa) row.createSpan({ cls: 'csrs-ipa', text: `/${sec.ipa}/` });
     if (c.pos) row.createSpan({ cls: 'csrs-pos', text: c.pos });
-    if (sec?.audio.length) {
-      const fn = this.play(sec.audio, c.path);
+    const sound = this.lc.soundOf(c, lang.code);
+    if (sound.length) {
+      const fn = this.play(sound, c.path);
       this.lastAudio = fn;
       const b = row.createEl('button', { cls: 'csrs-play', attr: { 'aria-label': 'Play (R)' } });
       b.createSpan({ cls: 'csrs-play-icon' });
@@ -323,8 +391,17 @@ export class VocabView extends ItemView {
     if (!row.childElementCount) row.remove();
   }
 
+  /** The sentences of the course you have met with this word: they come first, whole, with their voice and English. */
+  private knownFrom(el: HTMLElement, c: Concept, lang: Language): string[] {
+    const known = this.lc.sentencesWith(lang.code, c.headwords[lang.code] ?? []).slice(0, 2);
+    if (!known.length) return [];
+    const box = el.createDiv({ cls: 'csrs-knowns' });
+    for (const s of known) knownSentence(box, s, lang, this.lc.settings.base.code, s.x.audio ? this.play([s.x.audio], '', true) : null);
+    return known.map((s) => s.x.text);
+  }
+
   private sentencesOf(el: HTMLElement, c: Concept, lang: Language): void {
-    const ss = c.sections[lang.code]?.sentences ?? [];
+    const known = this.knownFrom(el, c, lang), ss = known.length ? [] : c.sections[lang.code]?.sentences ?? []; // one kind is enough on a card
     if (!ss.length) return;
     const box = el.createDiv({ cls: 'csrs-sentences', attr: { lang: lang.code, dir: lang.dir } });
     const target = lookupWord(c.headwords[lang.code]?.[0] ?? '').normalize('NFC').toLocaleLowerCase(lang.code);
@@ -357,8 +434,13 @@ export class VocabView extends ItemView {
     }, (e: Error) => line.setText(`(no translation: ${e.message})`));
   }
 
-  /** The base-language section, without what now stands under the sentences. */
-  private glossOf(c: Concept): string | null {
+  /**
+   * The base-language section, without what now stands under the sentences. A note of several languages may explain another
+   * one there: then the meaning is the course's, if it has the word.
+   */
+  private glossOf(c: Concept, lang: string): string | null {
+    const course = Object.keys(c.headwords).filter((l) => l !== this.lc.settings.base.code).length > 1 ? this.lc.courseMeaning(lang, c.headwords[lang] ?? []) : null;
+    if (course) return course;
     const shown = Object.values(c.sections).flatMap((sec) => (sec.english ?? []).flatMap((e) => (e ? [e.text] : [])));
     return glossWithout(c.base, shown) || null;
   }
@@ -442,6 +524,7 @@ export class VocabView extends ItemView {
     const q = this.queue[this.i];
     if (!q) { this.drawDone(el); return; }
     if (isMeet(q)) { this.drawMeet(el, q); return; }
+    if (isMake(q)) { this.drawMake(el, q); return; }
     const lang = this.langOf(q.lang);
     const left = this.queue.length - this.i;
     if (q.kind === 'sentence') { this.drawSentenceCard(el, q, lang, left); return; }
@@ -454,7 +537,7 @@ export class VocabView extends ItemView {
     const body = card.createDiv({ cls: `csrs-vbody${this.turning ? ' is-answer' : ''}` });
     const head = c.headwords[q.lang]?.[0] ?? '';
     if (c.own && this.lc.isOwn(q.lang)) {
-      if (this.revealed) { this.own.drawBack(body, q, c); this.ratings(card, q); this.hint(card, [['Space', 'good'], ['Z', 'undo'], ['Esc', 'close']]); return; }
+      if (this.revealed) { this.own.drawBack(body, q, c); this.ratings(card, q); return; }
       this.own.drawFront(body, q, c, () => this.reveal());
       keyButton(card.createDiv({ cls: 'csrs-vfoot is-center' }), 'mod-cta csrs-primary', 'Show', body.querySelector('textarea') ? '↵' : 'Space', () => this.reveal());
       return;
@@ -462,12 +545,15 @@ export class VocabView extends ItemView {
     if (!this.revealed) {
       if (q.plan.front === 'picture') { this.collage(body, c); this.thingSound(body, c); }
       else if (q.plan.front === 'gap') {
-        this.gap(body, q.plan.gap ?? '', lang);
+        // A sentence you know before one you have never seen; the newest you met.
+        const s = this.lc.sentencesWith(q.lang, c.headwords[q.lang] ?? [])[0], known = s && gapInSentence(s.x.text, s.at, q.lang);
+        this.gap(body, known || (q.plan.gap ?? ''), lang);
         // Without it too many words fit the blank.
-        if (this.lc.settings.gapEnglish && q.plan.english) body.createDiv({ cls: 'csrs-gap-en', text: q.plan.english });
+        const en = known ? s.x.english : q.plan.english;
+        if (this.lc.settings.gapEnglish && en) body.createDiv({ cls: 'csrs-gap-en', text: en });
       }
       else if (q.plan.front === 'audio') {
-        const fn = this.play(c.sections[q.lang]?.audio ?? [], c.path);
+        const fn = this.play(this.lc.soundOf(c, q.lang), c.path);
         this.lastAudio = fn;
         const b = body.createEl('button', { cls: 'csrs-play-ring', attr: { 'aria-label': 'Play (R)' } });
         b.createSpan({ cls: 'csrs-play-icon' });
@@ -476,7 +562,6 @@ export class VocabView extends ItemView {
       } else this.headword(body, head, lang);
       const foot = card.createDiv({ cls: 'csrs-vfoot is-center' });
       keyButton(foot, 'mod-cta csrs-primary', 'Show', 'Space', () => this.reveal());
-      this.hint(card, [['R', 'replay'], ['Z', 'undo'], ['Esc', 'close']]);
       return;
     }
     // Hear it asks for the thing itself, so its picture comes first and full size, with its own sound.
@@ -490,70 +575,44 @@ export class VocabView extends ItemView {
     const notes = c.sections[q.lang]?.notes;
     if (notes) body.createDiv({ cls: 'csrs-notes', text: notes });
     this.memory(body, c, q.concept ?? null);
-    this.englishButton(body, () => this.glossOf(c), () => void this.lc.english(q.card, q.lang, 'review'));
+    this.englishButton(body, () => this.glossOf(c, q.lang), () => void this.lc.english(q.card, q.lang, 'review'));
     this.ratings(card, q);
-    this.hint(card, [['Space', 'good'], ['R', 'replay'], ['P', 'pictures'], ['Z', 'undo']]);
+  }
+
+  private drawMake(el: HTMLElement, q: MakeItem): void {
+    const lang = this.langOf(q.lang), card = this.card(el, `${this.endonym(lang)}, your own`, `${this.queue.length - this.i} left`, lang);
+    this.sessionStrip(card);
+    if (this.make.draw(card, q.make, lang)) return;
+    this.queue.splice(this.i, 1); // its note has gone
+    if (!this.queue[this.i] && this.owing) { const go = this.owing; this.owing = null; go(); return; }
+    this.draw();
   }
 
   private drawSentenceCard(el: HTMLElement, q: QueueCard, lang: Language, left: number): void {
-    if (q.sentence!.source === 'course') { this.drawCourseCard(el, q, lang, left); return; }
     const card = this.card(el, `${this.endonym(lang)}, a sentence`, `${left} left`, lang);
     this.sessionStrip(card);
     this.cardTools(card, q);
-    const body = card.createDiv({ cls: 'csrs-vbody' });
-    body.createDiv({ cls: 'csrs-gap', text: q.sentence!.text, attr: { lang: lang.code, dir: lang.dir } });
+    const body = card.createDiv({ cls: 'csrs-vbody' }), en = fromEnglish(q.sentence!) ? q.sentence!.english! : '';
+    if (en) body.createDiv({ cls: `csrs-say-en${this.revealed ? '' : ' is-question'}`, text: en, attr: { lang: this.lc.settings.base.code, dir: 'auto' } });
+    if (!en || this.revealed) body.createDiv({ cls: 'csrs-gap', text: q.sentence!.text, attr: { lang: lang.code, dir: lang.dir } });
     if (!this.revealed) {
       const foot = card.createDiv({ cls: 'csrs-vfoot is-center' });
       keyButton(foot, 'mod-cta csrs-primary', 'Show', 'Space', () => this.reveal());
-      this.hint(card, [['', 'Say it aloud and mean it, then show.']]);
+      card.createDiv({ cls: 'csrs-hint', text: en ? `Say it in ${lang.name}, as you made it, then show.` : 'Say it aloud and mean it, then show.' });
       return;
     }
-    this.englishButton(body, () => this.lc.sentenceEnglish(lang, q.sentence!.text), () => void this.lc.english(q.card, q.lang, 'review'));
+    if (!en) this.englishButton(body, () => this.lc.sentenceEnglish(lang, q.sentence!.text), () => void this.lc.english(q.card, q.lang, 'review'));
     this.ratings(card, q);
-  }
-
-  /** A sentence of the course in Learn: from its English, as in a sentence session. */
-  private drawCourseCard(el: HTMLElement, q: QueueCard, lang: Language, left: number): void {
-    const x = this.lc.courseText(q.card) ?? { text: q.sentence!.text, english: q.sentence!.english ?? '' };
-    const card = this.card(el, `${this.endonym(lang)}, a sentence`, `${left} left`, lang);
-    card.addClass('is-sentence');
-    this.sessionStrip(card);
-    this.cardTools(card, q);
-    this.lastAudio = this.revealed && x.audio ? this.play([x.audio], '', true) : null; // R must not give the answer away
-    drawAsk(card.createDiv({ cls: 'csrs-vbody csrs-session' }), { ...x, ...this.lc.underWords(x), lang, base: this.lc.settings.base.code, rules: this.lc.courseOf(q.lang)?.rules ?? PLAIN, typed: this.said, shown: this.revealed, onType: (t) => { this.said = t; } });
-    const foot = !this.revealed || x.audio ? card.createDiv({ cls: 'csrs-vfoot' }) : null;
-    if (foot && x.audio) this.voice.draw(foot, this.lastAudio, 'R');
-    if (!this.revealed) {
-      keyButton(foot!, 'mod-cta csrs-primary', 'Show', '↵', () => this.reveal());
-      if (this.history.length) this.hint(card, [['⌘Z', 'undo']]);
-      return;
-    }
-    this.ratings(card, q);
-    this.hint(card, [['↵', 'good'], ['⇧↵', 'again'], ...(x.audio ? [['R', 'replay'] as [string, string]] : []), ['Z', 'undo']]);
-    if (this.turning) this.lastAudio?.();
   }
 
   private ratings(card: HTMLElement, q: QueueCard): void {
-    const prev = previewRatings(q.schedule, this.lc.nowIso(), this.lc.settings.fsrs[q.kind], this.lc.state().reviews[q.card] ?? []);
-    const row = card.createDiv({ cls: 'csrs-ratings' });
-    for (const { g, label } of GRADES) {
-      const b = row.createEl('button', { cls: `csrs-rate is-${label.toLowerCase()}` });
-      b.createSpan({ cls: 'csrs-rate-label', text: label });
-      b.createSpan({ cls: 'csrs-rate-days', text: gapLabel(prev[g]) });
-      b.createEl('kbd', { text: String(g) });
-      b.onclick = () => void this.rate(g);
-    }
-  }
-
-  /** The other keys, under the card's buttons: the ones already drawn on a button are not repeated here. */
-  private hint(card: HTMLElement, keys: [string, string][]): void {
-    const h = card.createDiv({ cls: 'csrs-hint' });
-    for (const [k, what] of keys) { const s = h.createSpan(); if (k) kbd(s, k); s.createSpan({ text: what }); }
+    const prev = previewRatings(q.schedule, this.lc.nowIso(), paramsOf(this.lc.settings, q.kind, q.lang), this.lc.state().reviews[q.card] ?? []);
+    ratingRow(card, gapLabels(prev), (g) => void this.rate(g));
   }
 
   private reveal(): void {
     const q = this.queue[this.i];
-    if (this.mode === 'practice' || this.revealed || !q || isMeet(q)) return;
+    if (this.mode === 'practice' || this.revealed || !isCard(q)) return;
     this.revealed = true;
     this.turning = true;
     this.draw();
@@ -565,23 +624,24 @@ export class VocabView extends ItemView {
 
   private async rate(g: Grade): Promise<void> {
     const q = this.queue[this.i];
-    if (!q || isMeet(q) || !this.revealed || this.busy) return;
+    if (!isCard(q) || !this.revealed || this.busy) return;
     this.busy = true;
     try {
       const evs = await this.lc.review(q.card, g, Date.now() - this.shownAt, recallOf(q.schedule, this.lc.today()));
       // Learning steps: a card still in its steps comes back in this session when its step ends within the
       // learn-ahead (20 minutes, Anki's); later ones wait for a later session today.
-      const sc = scheduleCard(q.schedule.start, this.lc.state().reviews[q.card] ?? [], this.lc.settings.fsrs[q.kind]);
+      const sc = scheduleCard(q.schedule.start, this.lc.state().reviews[q.card] ?? [], paramsOf(this.lc.settings, q.kind, q.lang));
       const ahead = (this.plugin.engine?.settings.scheduler.learnAhead ?? 20) * 60_000;
       const pushed = (sc.state === 'learning' || sc.state === 'relearning') && sc.dueAt !== null &&
-        Date.parse(sc.dueAt) <= Date.now() + ahead && !this.queue.slice(this.i + 1).some((x) => !isMeet(x) && x.card === q.card);
+        Date.parse(sc.dueAt) <= Date.now() + ahead && !this.queue.slice(this.i + 1).some((x) => isCard(x) && x.card === q.card);
       const added: Item | null = pushed ? { ...q, schedule: sc, bucket: 'learning' } : null;
-      if (added) this.queue.push(added);
+      if (added) this.queue.splice(this.beforeMakes(), 0, added);
       this.history.push({ i: this.i, events: evs.map((e) => e.id), added, rated: true });
       const own = q.concept && this.lc.isOwn(q.lang) ? this.lc.conceptById(q.concept)?.concept : null;
       if (own?.own) await this.own.rated(q, own);
       this.done++;
       this.i++;
+      this.steps();
       this.revealed = false;
       this.next();
       this.shownAt = Date.now();
@@ -591,8 +651,21 @@ export class VocabView extends ItemView {
     this.plugin.refreshPanel();
   }
 
+  /** A card whose step has ended is next, before what you have not seen today. */
+  private steps(): void { this.queue = stepOver(this.queue, this.i, (x) => (isCard(x) && x.bucket === 'learning' ? x.schedule.dueAt : null), Date.now()); }
+
+  /** Where the words end: the sentences of your own stay last. */
+  private beforeMakes(): number { const at = this.queue.findIndex((x, j) => j > this.i && isMake(x)); return at < 0 ? this.queue.length : at; }
+
   private async undo(): Promise<void> {
     const h = this.history.at(-1);
+    if (!h && !this.busy && this.mode === 'review' && this.course.answered) { // back over the seam, into the sentences
+      const lang = this.only, then = this.then;
+      this.mode = 'sentences'; this.first = { langs: [], go: () => this.words('review', lang, { then }) };
+      this.retitle();
+      await this.course.undo();
+      return;
+    }
     if (!h || this.busy) return;
     this.busy = true;
     const logged = h.events.length > 0;
@@ -606,7 +679,7 @@ export class VocabView extends ItemView {
       if (h.rated) this.done--;
       this.revealed = false;
       this.next();
-      new Notice(h.rated ? 'Last rating undone.' : h.back || !logged ? 'The word is back.' : 'New word undone.');
+      new Notice(h.rated ? 'Last rating undone.' : isMake(this.queue[this.i]) ? 'Your sentence is taken back.' : h.back || !logged ? 'The word is back.' : 'New word undone.');
     } catch (e) { new Notice(`Undo failed: ${(e as Error).message}`); }
     this.busy = false;
     this.draw();
@@ -618,10 +691,12 @@ export class VocabView extends ItemView {
     const body = card.createDiv({ cls: 'csrs-vbody' }).createDiv({ cls: 'csrs-finish' });
     const w = this.lc.todayWork();
     // Cards, not answers: a card answered twice on its learning steps counts once.
-    const cards = new Set(this.queue.slice(0, this.i).flatMap((x) => (isMeet(x) ? [] : [x.card]))).size;
-    if (this.done) setIcon(body.createDiv({ cls: 'csrs-done-icon' }), 'check');
-    body.createDiv({ cls: 'csrs-head is-small', text: this.done ? 'Words done' : 'No words to learn now' });
+    const cards = new Set(this.queue.slice(0, this.i).flatMap((x) => (isCard(x) ? [x.card] : []))).size;
+    const made = this.queue.slice(0, this.i).filter(isMake).length, did = this.done > 0 || made > 0 || this.course.answered; // the sentences before them count
+    if (did) setIcon(body.createDiv({ cls: 'csrs-done-icon' }), 'check');
+    body.createDiv({ cls: 'csrs-head is-small', text: this.course.answered ? 'Done for now' : did ? 'Words done' : 'No words to learn now' });
     if (cards) body.createEl('p', { cls: 'csrs-sub', text: `You answered ${cards} card${cards === 1 ? '' : 's'}${this.done > cards ? `, some of them again: ${this.done} answers` : ''}.` });
+    if (made) body.createEl('p', { cls: 'csrs-sub', text: `You made ${made === 1 ? 'a sentence' : `${made} sentences`} of your own. ${made === 1 ? 'It comes' : 'They come'} back from ${made === 1 ? 'its' : 'their'} English.` });
     if (w.later.length) body.createEl('p', { cls: 'csrs-sub', text: `${w.later.length === 1 ? '1 is' : `${w.later.length} are`} still being learned. Come back from ${w.later[0].at.slice(11, 16)}.` });
     const held = this.plugin.heldBack(w, this.only).words;
     if (held) body.createEl('p', { cls: 'csrs-sub', text: `${held.toLocaleString('en')} more ${held === 1 ? 'waits' : 'wait'} behind your daily minutes.` });
@@ -635,6 +710,8 @@ export class VocabView extends ItemView {
       const lang = this.only, then = this.then;
       void this.plugin.keepGoing({ words: true, lang }).then(() => this.start('review', lang, { then }));
     };
+    const side = this.lc.foreign.find((l) => l.code === this.only && w.more[l.code]?.length);
+    if (side && this.mode === 'review') foot.createEl('button', { text: `More ${side.name}`, attr: { title: 'Those you have most likely forgotten first' } }).onclick = () => this.start('review', side.code, { extra: true, then: this.then });
     if (this.lc.foreign.length) foot.createEl('button', { text: 'Practise sentences' }).onclick = () => this.start('practice');
     if (Platform.isMobile && this.history.length) foot.createEl('button', { text: 'Undo' }).onclick = () => void this.undo();
     foot.createEl('button', { text: 'Close' }).onclick = () => this.leaf.detach();
@@ -658,7 +735,7 @@ export class VocabView extends ItemView {
     if (!m || !isMeet(m)) return;
     m.concept = id; delete m.word; // after an undo the note is there, with your sentence in it
     const card = this.lc.todayWork().queue.find((q) => q.concept === id && q.lang === m.lang) ?? null;
-    if (card) this.queue.splice(Math.min(this.i + 1 + ASK_AFTER, this.queue.length), 0, card);
+    if (card) this.queue.splice(Math.min(this.i + 1 + ASK_AFTER, this.beforeMakes()), 0, card);
     this.goOnFrom({ i: this.i, events, added: card, rated: false });
   }
 
@@ -678,9 +755,11 @@ export class VocabView extends ItemView {
   private goOnFrom(h: { i: number; events: string[]; added: Item | null; rated: boolean; back?: () => Promise<void> }): void {
     this.history.push(h);
     this.i++;
+    this.steps();
     this.revealed = false;
     this.shownAt = Date.now();
     this.next();
+    if (this.i >= this.queue.length && this.owing) { const go = this.owing; this.owing = null; go(); }
   }
 
   private drawMeet(el: HTMLElement, m: MeetItem): void {
@@ -692,30 +771,33 @@ export class VocabView extends ItemView {
       this.own.drawNew(card.createDiv({ cls: 'csrs-vbody' }), card.createDiv({ cls: 'csrs-vfoot' }), k?.concept ?? null, m.word ?? '');
       return;
     }
-    if (!k) { this.queue.splice(this.i, 1); this.draw(); return; }
-    const c = k.concept, lang = this.langOf(m.lang);
+    const c = k?.concept ?? (m.word ? this.lc.courseConcept(m.lang, m.word) : null);
+    if (!c) { this.queue.splice(this.i, 1); this.draw(); return; }
+    const lang = this.langOf(m.lang);
     const head = c.headwords[m.lang]?.[0] ?? '';
     {
       const card = this.card(el, this.endonym(lang), `${this.queue.length - this.i} left`, lang);
       this.sessionStrip(card);
       const tools = card.querySelector<HTMLElement>('.csrs-vtop')!.createSpan({ cls: 'csrs-vtools' });
       tools.createSpan({ cls: 'csrs-state is-new', text: 'New word' });
-      this.basicButton(tools);
       const body = card.createDiv({ cls: 'csrs-vbody' });
       this.collage(body, c);
       body.querySelector('.csrs-collage')?.addClass('is-back');
-      this.mediaSlot(body, c, m.lang);
+      const known = this.lc.sentencesWith(m.lang, c.headwords[m.lang] ?? []).length > 0;
+      if (k && !known) this.mediaSlot(body, c, m.lang); // your sentences come before an empty frame: then it is a button below
       this.thingSound(body, c);
       this.headword(body, head, lang);
       this.pron(body, c, lang, true);
+      // You have read it in a sentence with its English, so there is nothing to keep from you.
+      if (known) body.createDiv({ cls: 'csrs-meaning', text: this.glossOf(c, m.lang) ?? '', attr: { lang: this.lc.settings.base.code, dir: 'auto' } });
       this.sentencesOf(body, c, lang);
       const notes = c.sections[m.lang]?.notes;
       if (notes) body.createDiv({ cls: 'csrs-notes', text: notes });
-      this.memory(body, c, m.concept);
-      this.englishButton(body, () => this.glossOf(c), () => void this.lc.english(null, m.lang, 'learn'));
+      if (k) this.memory(body, c, m.concept);
+      if (!known) this.englishButton(body, () => this.glossOf(c, m.lang), () => void this.lc.english(null, m.lang, 'learn'));
       const foot = card.createDiv({ cls: 'csrs-vfoot' });
-      if (c.pictures.length || c.isFunction) keyButton(foot, 'csrs-quiet', 'Pictures, sound, IPA', 'P', () => this.addMedia(c, m.lang));
-      foot.createEl('button', { cls: 'csrs-quiet', text: 'Open note' }).onclick = () => void this.plugin.openNoteAt(c.path, 1);
+      if (k && (known || c.pictures.length || c.isFunction)) keyButton(foot, 'csrs-quiet', 'Pictures, sound, IPA', 'P', () => this.addMedia(c, m.lang));
+      if (k) foot.createEl('button', { cls: 'csrs-quiet', text: 'Open note' }).onclick = () => void this.plugin.openNoteAt(c.path, 1);
       keyButton(foot, 'mod-cta csrs-primary', 'Next', 'Space', () => void this.met());
     }
   }
@@ -726,12 +808,15 @@ export class VocabView extends ItemView {
     if (this.lc.isOwn(m.lang)) { this.contentEl.querySelector('textarea')?.focus(); return; } // met by writing, not by going past
     this.busy = true;
     try {
-      const evs = await this.lc.exposed(m.concept, m.lang);
+      const made = m.concept || !m.word ? null : await this.lc.meetCourseWord(m.lang, m.word);
+      if (made) { m.concept = made.id; delete m.word; } // after an undo the note is there
+      const evs = made?.events ?? await this.lc.exposed(m.concept, m.lang);
       // Its first card (the queue decides which, siblings wait) comes back after a few others, or at the end.
       const card = this.lc.todayWork().queue.find((q) => q.concept === m.concept && q.lang === m.lang) ?? null;
-      if (card) this.queue.splice(Math.min(this.i + 1 + ASK_AFTER, this.queue.length), 0, card);
+      if (card) this.queue.splice(Math.min(this.i + 1 + ASK_AFTER, this.beforeMakes()), 0, card);
       this.history.push({ i: this.i, events: evs.map((e) => e.id), added: card, rated: false });
       this.i++;
+      this.steps();
       this.revealed = false;
       this.shownAt = Date.now();
       this.next();
@@ -859,28 +944,35 @@ export class VocabView extends ItemView {
   /** On to what follows. The finished words tab closes, so that the day leaves no tabs behind. */
   private goOn(t: { run: () => void }): void { this.then = null; t.run(); this.leaf.detach(); }
 
+  /** The keyboard reminder: what `onKey` does now, and nothing else. */
+  private keys(): Keys {
+    if (!this.plugin.languages || !this.plugin.engine) return [];
+    if (this.mode === 'sentences') return this.lang ? this.course.keys(this.voice.keys()) : [];
+    const q = this.queue[this.i], el = this.contentEl, active = el.ownerDocument.activeElement, box = active?.tagName === 'TEXTAREA' && el.contains(active) ? active : null;
+    if (this.mode === 'review' && isMake(q)) return this.make.keys();
+    const hear: Row[] = this.lastAudio ? [['Hear it', 'r']] : [], english: Row[] = !this.english && el.querySelector('.csrs-english button') ? [[`Show ${this.lc.settings.base.name}`, 'e']] : [];
+    if (this.mode === 'practice') return box ? [] : [[...hear, ...english], [['Close', 'Escape']]];
+    if (box?.hasClass('is-memory')) return [[['Save', 'Mod+Enter']], [['Cancel', 'Escape']]];
+    const last: Row[] = [...(this.history.length || (this.mode === 'review' && this.course.answered) ? [['Undo', 'z']] as Row[] : []), ['Close', 'Escape']];
+    if (!q) return [this.mode === 'review' && this.then ? [[this.then.label, 'Enter']] : [], last];
+    const own = this.lc.isOwn(q.lang), media: Row[] = !own && !isMake(q) && q.concept && this.lc.conceptById(q.concept) ? [['Pictures, sound, IPA', 'p']] : [];
+    if (isMeet(q)) return own ? [[[this.own.does, 'Enter']], box ? [['Leave the line', 'Escape']] : last] : [[['Next', ' ']], [...hear, ...english, ...media], last];
+    if (!isCard(q)) return [last];
+    if (box) return [[['Show', 'Enter']], [['Leave the line', 'Escape']]];
+    const on: Row[] = this.revealed ? [['Good', ' '], ['Again, Hard, Good, Easy', '1..4']] : [['Show', ' ']];
+    return [on, [...hear, ...english, ...(this.revealed ? media : [])], [['Flag', 'Mod+1..7']], last];
+  }
+
   private onKey(e: KeyboardEvent): void {
-    if (this.voice.key(e)) return;
+    if (this.reminder.key(e) || this.voice.key(e)) return;
     if (this.mode === 'sentences') { this.course.key(e); return; }
-    const t = e.target as HTMLElement | null, on = this.mode === 'practice' ? undefined : this.queue[this.i];
-    const course = !!on && !isMeet(on) && on.sentence?.source === 'course';
-    // A course sentence has a box. From inside it: Esc leaves it, Cmd+Z undoes the last card if nothing is written, Enter goes on.
-    if (course && t?.tagName === 'TEXTAREA' && !e.isComposing) {
-      if (e.key === 'Escape') { e.preventDefault(); t.blur(); this.contentEl.focus({ preventScroll: true }); return; }
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && letterOf(e) === 'z' && !this.said) { e.preventDefault(); void this.undo(); return; }
-    }
-    if (course && e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && t?.tagName !== 'BUTTON') {
-      if (e.isComposing) return;
-      e.preventDefault();
-      if (e.repeat) return;
-      if (this.revealed) void this.rate(e.shiftKey ? 1 : 3); else this.reveal();
-      return;
-    }
+    if (this.mode === 'review' && isMake(this.queue[this.i])) { this.make.key(e); return; }
+    const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     // Cmd (or Ctrl) + 1 to 7: flag the card on screen; the same colour again clears it.
     if ((e.metaKey || e.ctrlKey) && !e.altKey && /^[1-7]$/u.test(e.key) && this.mode !== 'practice' && this.queue[this.i]) {
       const q = this.queue[this.i];
-      if (isMeet(q)) return; // nothing to flag yet: its cards do not exist
+      if (!isCard(q)) return; // nothing to flag yet: its cards do not exist
       e.preventDefault(); e.stopPropagation();
       const c = FLAGS[Number(e.key) - 1];
       void this.flag(q, this.lc.flagOf(q.card) === c ? null : c);
@@ -894,13 +986,12 @@ export class VocabView extends ItemView {
     let used = true;
     if (k === 'escape') this.leaf.detach();
     else if (k === 'r') this.lastAudio?.();
-    else if (k === 'b') this.showBasic();
     else if (k === 'e' && !this.english) { (this.contentEl.querySelector('.csrs-english button') as HTMLButtonElement | null)?.click(); }
     else if (this.mode !== 'practice') {
       const q = this.queue[this.i];
       if (k === ' ') { if (q && isMeet(q)) void this.met(); else if (this.revealed) void this.rate(3); else this.reveal(); }
       else if (['1', '2', '3', '4'].includes(k) && this.revealed) void this.rate(Number(k) as Grade);
-      else if (k === 'p' && q && !this.lc.isOwn(q.lang) && (isMeet(q) || (this.revealed && q.concept))) { const c = this.lc.conceptById(q.concept!)?.concept; if (c) this.addMedia(c, q.lang); }
+      else if (k === 'p' && q && !isMake(q) && !this.lc.isOwn(q.lang) && (isMeet(q) || (this.revealed && q.concept))) { const c = this.lc.conceptById(q.concept!)?.concept; if (c) this.addMedia(c, q.lang); }
       else if (k === 'z') void this.undo();
       else used = false;
     } else used = false;

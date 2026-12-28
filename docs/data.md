@@ -12,7 +12,7 @@
 ## What it writes
 
 - **Canvases**: nothing, ever.
-- **Notes**: word notes, sentence notes, word lists and poem notes, when you create or change one through the plugin. Notes with [facts](facts.md) are only read.
+- **Notes**: word notes, sentence notes, word lists and poem notes, when you create or change one through the plugin. If you learn from a [course](languages.md#sentences-in-order), a word you meet in its sentences gets a note by itself. A sentence of your own that you keep becomes a line in the sentence note. Notes with [facts](facts.md) are only read.
 - **Files**: pictures and sounds you choose are saved in your vault.
 - **Your history**: a hidden folder, `.srs/`, at the root of your vault.
 
@@ -67,7 +67,7 @@ Requests to Wikimedia, Tatoeba and Openverse name the program as `CustomSRS-Obsi
 
 **Translation** (optional)
 
-- **DeepL**, only if you save a key. It gets your key and the text to translate: a word, a sentence, or the whole of a poem. Before translating, the plugin asks DeepL how much of the month's allowance is used, which sends the key alone.
+- **DeepL**, only if you save a key. It gets your key and the text to translate: a word, a sentence, or the whole of a poem. A [sentence of your own](languages.md#your-own-sentences) is sent when you press *Check*, and its English is sent back to be translated again. Before translating, the plugin asks DeepL how much of the month's allowance is used, which sends the key alone.
 - The key is kept in Obsidian's local storage on that device. It is not written to *data.json* and does not sync.
 
 **A language model** (optional)
@@ -87,7 +87,7 @@ Requests to Wikimedia, Tatoeba and Openverse name the program as `CustomSRS-Obsi
 - The clipboard, when you run that command.
 - Two optional helper programs from the author's own computer. They are not part of this download. The plugin looks for them in *Library/Application Support/Custom SRS* in your home folder and runs them if they are there.
   - *word-meaning* gets the word and asks the Mac's own dictionary. It uses no network.
-  - *sentence-ear* writes down what you say in a sentence session. It uses **the microphone**, only with the microphone switched on in the session (off by default), and the speech is recognised on the Mac. If macOS does not have the language's speech model yet, it downloads it from Apple.
+  - *sentence-ear* writes down what you say in a sentence session. It uses **the microphone**, only with the microphone switched on in the session (off by default, and without this program there is no button for it), and the speech is recognised on the Mac. If macOS does not have the language's speech model yet, it downloads it from Apple.
 - Files you pick or drop yourself.
 
 ## Uninstalling

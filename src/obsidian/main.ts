@@ -36,7 +36,7 @@ import { WordDesk } from './words-api.ts';
 import { VocabView, VOCAB_VIEW, type Mode, type VocabStart } from './vocab-view.ts';
 import { DrillModal } from './drill-modal.ts';
 import { FLAGS } from '../core/replay.ts';
-import type { LanguageToday } from '../core/language.ts';
+import { makesNow, type LanguageToday } from '../core/language.ts';
 import { AddLanguageModal, BasicWordsModal, ImportModal } from './vocab-modals.ts';
 import { MediaModal } from './media-sheet.ts';
 import { NewWordModal } from './new-word-modal.ts';
@@ -202,7 +202,7 @@ export default class CanvasSrsPlugin extends Plugin {
     } });
     // Language cards.
     const ready = (checking: boolean, act: () => void) => { const ok = !!this.languages; if (ok && !checking) act(); return ok; };
-    this.addCommand({ id: 'vocab-review', name: 'Languages: learn words and sentences only', checkCallback: (c) => ready(c, () => void this.openVocab('review')) });
+    this.addCommand({ id: 'vocab-review', name: 'Languages: learn sentences and words only', checkCallback: (c) => ready(c, () => void this.openVocab('review')) });
     this.addCommand({ id: 'vocab-learn', name: 'Languages: learn new words only', checkCallback: (c) => ready(c, () => void this.openVocab('learn')) });
     this.addCommand({ id: 'vocab-sentences', name: 'Languages: sentence session', checkCallback: (c) => ready(c, () => void this.openVocab('sentences')) });
     this.addCommand({ id: 'vocab-practice', name: 'Languages: practise sentences', checkCallback: (c) => ready(c, () => void this.openVocab('practice')) });
@@ -317,6 +317,14 @@ export default class CanvasSrsPlugin extends Plugin {
 
   /** Minutes word and sentence cards are expected to take; `write` of them are new words you write a sentence with. */
   wordMinutes(cards: number, write = 0): number { return ((cards - write) * this.vocabSettings().secondsPerCard + write * WRITE_SECONDS) / 60; }
+  /** Minutes for all of it, or for one language: the sentences of a course come round several times, each for about half a card (DEFAULT). */
+  languageMinutes(w: LanguageToday, lang?: string): number {
+    const lc = this.languages!, is = (l: string) => !lang || l === lang, own = this.vocabSettings().base.code;
+    const cards = w.queue.filter((q) => is(q.lang) && q.sentence?.source !== 'course').length + Object.entries(w.next).reduce((n, [l, xs]) => n + (is(l) ? xs.length : 0), 0);
+    const steps = lc.foreign.filter((l) => is(l.code)).reduce((n, l) => n + lc.courseSteps(l.code, w), 0);
+    const makes = makesNow(w, lang);
+    return this.wordMinutes(cards + steps / 2 + makes, (is(own) ? this.toWrite(w) : 0) + makes);
+  }
   /** New words of the base language in what waits now. */
   toWrite(w: LanguageToday | null): number { return this.vocabSettings().study.on ? w?.next[this.vocabSettings().base.code]?.length ?? 0 : 0; }
 
@@ -335,11 +343,12 @@ export default class CanvasSrsPlugin extends Plugin {
     const q = this.canvasQueue();
     const canvas = q ? q.counts : { new: 0, learning: 0, due: 0 };
     const words = w ? { ...w.counts } : { new: 0, learning: 0, due: 0 };
-    if (w) for (const xs of Object.values(w.next)) words.new += xs.length;
+    if (w) for (const xs of [...Object.values(w.next), ...Object.values(w.meet)]) words.new += xs.length;
+    words.due += makesNow(w);
     const facts = f?.counts ?? { new: 0, learning: 0, due: 0 };
     return { canvas, words, facts, factMinutes: this.factMinutes(facts.new + facts.learning + facts.due),
       total: { new: canvas.new + words.new + facts.new, learning: canvas.learning + words.learning + facts.learning, due: canvas.due + words.due + facts.due },
-      canvasMinutes: q ? this.canvasMinutes(q.queue.map((e) => e.path)) : 0, wordMinutes: this.wordMinutes(words.new + words.learning + words.due, this.toWrite(w)) };
+      canvasMinutes: q ? this.canvasMinutes(q.queue.map((e) => e.path)) : 0, wordMinutes: w ? this.languageMinutes(w) : 0 };
   }
 
   canvasMinutes(paths: readonly string[]): number {
@@ -352,7 +361,7 @@ export default class CanvasSrsPlugin extends Plugin {
   /** Learn: words and sentences first, then facts (short cards), then canvases. */
   startLearn(): void {
     const w = this.wordsNow();
-    const words = w ? w.queue.length + Object.values(w.next).reduce((n, x) => n + x.length, 0) : 0;
+    const words = w ? w.queue.length + [...Object.values(w.next), ...Object.values(w.meet)].reduce((n, x) => n + x.length, makesNow(w)) : 0;
     const facts = this.factsNow()?.queue.length ?? 0, canvases = this.canvasQueue()?.queue.length ?? 0;
     const some = (n: number, one: string, many = `${one}s`) => (n ? `${n} ${n === 1 ? one : many}` : ''), last = some(canvases, 'canvas', 'canvases');
     // The canvases are worked out again when you get there: time has passed and some may have changed.

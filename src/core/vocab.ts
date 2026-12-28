@@ -24,6 +24,25 @@ export interface Language {
   lingualibre?: string;
   /** Learning now (15.3): a language not ticked keeps its schedule and leaves Today. DEFAULT true. */
   now: boolean;
+  /** On the side, while it is learnt now. `since`: the day you put it there; words added from then on are still offered. */
+  aside?: Aside & { on: boolean };
+}
+/** `recall`: a card is due when it is predicted to be known less well than this. `minutes`: its own share of a day. */
+export interface Aside { recall: number; minutes: number; since: string }
+export const DEFAULT_ASIDE = Object.freeze({ recall: 0.8, minutes: 5 });
+
+/** Put on the side, or learnt as usual again: your target and minutes are kept, and the day is that of the change. */
+export function putAside(l: Language, on: boolean, today: string): Language {
+  if (!on) return l.aside ? { ...l, aside: { ...l.aside, on: false } } : l;
+  return l.aside?.on ? l : { ...l, aside: { ...DEFAULT_ASIDE, ...l.aside, on: true, since: today } };
+}
+
+/** How a language on the side is learnt; null for one learnt as usual. What cannot be meant is the DEFAULT. */
+export function asideOf(s: Pick<VocabSettings, 'languages'>, code: string): Aside | null {
+  const a = s.languages.find((l) => l.code === code)?.aside;
+  if (!a?.on) return null;
+  const within = (x: unknown, lo: number, hi: number, or: number) => (typeof x === 'number' && x >= lo && x <= hi ? x : or);
+  return { recall: within(a.recall, 0.7, 0.97, DEFAULT_ASIDE.recall), minutes: within(a.minutes, 1, 600, DEFAULT_ASIDE.minutes), since: typeof a.since === 'string' ? a.since : '' };
 }
 
 export type Direction = 'say' | 'hear' | 'read';
@@ -68,6 +87,12 @@ export interface VocabSettings {
   sentencesPerRound: number;
   /** Sentences of the course met a day, per language. DEFAULT 10. */
   newSentences: number;
+  /** How often a sentence of the course is shown whole at most before it is asked from its English, 1 to 10; fewer times when you know most of its words. DEFAULT 5. */
+  seenFirst: number;
+  /** Sentences of your own you make a day, with words that are your by now. 0: none. DEFAULT 3. */
+  makeSentences: number;
+  /** A sentence you know returns with another word in it. DEFAULT on. */
+  swaps: boolean;
   /** What each word means under a sentence of the course. DEFAULT on. */
   wordByWord: boolean;
   /** How each word sounds, in IPA, under a sentence of the course. DEFAULT on. */
@@ -129,11 +154,12 @@ export function studied(s: Pick<VocabSettings, 'languages' | 'base' | 'study'>):
 }
 
 /**
- * A set of words new cards come from, the curricula of a language. 'own': words with no frequency rank (you
- * added them); 'top': the most frequent n; 'all': every word; 'folder' and 'tag': notes there. Sets only choose which
- * unmet words Learn offers. 'list' (the base language only): a group of the word list, or a field of jargon. A word already met keeps its schedule whatever is ticked.
+ * A set of words new cards come from, the curricula of a language. 'sentences': the words
+ * of the course sentences you have met. 'own': words with no frequency rank (you added them; a note with one is
+ * from a word list, and is met when a sentence brings it). 'folder' and 'tag': notes there. Sets only choose which unmet
+ * words Learn offers. 'list' (the base language only): a group of the word list, or a field of jargon. A word already met keeps its schedule whatever is ticked.
  */
-export interface WordSet { id: string; name: string; kind: 'own' | 'top' | 'all' | 'folder' | 'tag' | 'list'; value?: string; on: boolean }
+export interface WordSet { id: string; name: string; kind: 'sentences' | 'own' | 'folder' | 'tag' | 'list'; value?: string; on: boolean }
 
 import { DEFAULT_SHORT_CARD, type FsrsParams } from './steps.ts';
 
@@ -155,6 +181,9 @@ export const DEFAULT_VOCAB: Readonly<VocabSettings> = Object.freeze({
   sentenceNote: 'languages/{language}/{language}-sentences.md',
   sentencesPerRound: 10,
   newSentences: 10,
+  seenFirst: 5,
+  swaps: true,
+  makeSentences: 3,
   wordByWord: true,
   wordSounds: true,
   mic: false,
@@ -500,8 +529,10 @@ function readOwn(b: string[], word: string, code: string, set: string): { own: O
 export function glossWithout(base: string, shown: readonly string[]): string {
   const bare = (x: string) => x.replace(/^\s*\*|\*\s*$/g, '').trim();
   const out = new Set(shown.map(bare));
-  if (!out.size) return base;
-  return base.split('\n').filter((l) => !l.trim() || !out.has(bare(l))).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const left = !out.size ? base : base.split('\n').filter((l) => !l.trim() || !out.has(bare(l))).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  // The word itself stands first in a note and often opens its explanation too ("well", then "well; good"): said once.
+  const [first, next, ...rest] = left.split(/\n{2,}/), f = first?.trim() ?? '', n = next?.trim() ?? '';
+  return f && !f.includes('\n') && n.toLowerCase().startsWith(f.toLowerCase()) && !/^[\p{L}\p{N}]/u.test(n.slice(f.length)) ? [n, ...rest].join('\n\n') : left;
 }
 
 /** A meaning often says its own word ("Spike sorting is ..."): on the front of a card every place of it is a gap. */
@@ -559,18 +590,15 @@ export function summariseVocab(scans: ConceptScan[]): VocabSummary {
 
 // ---- word sets -----------------------------------------------------------------------
 
-/** The sets of a language: your, or the DEFAULT: your own words and the 500 most frequent ticked, all words not. */
+const FROM_SENTENCES: WordSet = { id: 'sentences', name: 'Words of your sentences', kind: 'sentences', on: true };
+/** The sets of a language: your, or the DEFAULT: the words of your sentences, and your own. No word list since 2026-12-27; the ticks of one in your settings are passed over. */
 export function wordSetsOf(s: Pick<VocabSettings, 'sets'>, code: string): WordSet[] {
   const saved = s.sets?.[code];
   if (Array.isArray(saved) && saved.length) {
-    const ok = saved.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string' && ['own', 'top', 'all', 'folder', 'tag'].includes(x.kind));
-    if (ok.length) return ok;
+    const ok = saved.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string' && ['sentences', 'own', 'folder', 'tag'].includes(x.kind));
+    if (ok.length) return ok.some((x) => x.kind === 'sentences') ? ok : [FROM_SENTENCES, ...ok];
   }
-  return [
-    { id: 'own', name: 'My own words', kind: 'own', on: true },
-    { id: 'top-500', name: 'Most frequent 500', kind: 'top', value: '500', on: true },
-    { id: 'all', name: 'All words', kind: 'all', on: false },
-  ];
+  return [FROM_SENTENCES, { id: 'own', name: 'Words you added', kind: 'own', on: true }];
 }
 
 /** Whether a word belongs to a set for the language `code`. */
@@ -578,10 +606,9 @@ export function inWordSet(c: Pick<Concept, 'path' | 'rank' | 'tags' | 'own'>, se
   const rank = c.rank?.[code] ?? 0;
   const v = (set.value ?? '').trim();
   switch (set.kind) {
+    case 'sentences': return false; // which these are is in the course (language.ts)
     case 'own': return !rank && !(c.own?.code === code && c.own.set);
     case 'list': return !!v && c.own?.code === code && sameSet(c.own.set, v);
-    case 'top': return rank > 0 && rank <= (Number(v) || 0);
-    case 'all': return true;
     case 'folder': { const f = v.replace(/^\/+|\/+$/g, ''); return !!f && c.path.startsWith(`${f}/`); }
     case 'tag': { const t = v.replace(/^#/, '').toLowerCase(); return !!t && (c.tags ?? []).some((x) => x === t || x.startsWith(`${t}/`)); }
   }

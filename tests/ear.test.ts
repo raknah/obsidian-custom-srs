@@ -13,7 +13,7 @@ const text = (e: El) => e.all().map((x) => x.text).join(' ');
 
 async function talk(o: { on?: boolean; shows?: boolean; there?: boolean; refuse?: string; n?: number } = {}) {
   const w = noteVault({ 'l/greek-course.json': JSON.stringify(COURSE) });
-  w.p.data.vocab = { courseFile: 'l/{language}-course.json', newSentences: o.n ?? 1 }; await w.look();
+  w.p.data.vocab = { courseFile: 'l/{language}-course.json', seenFirst: 1, newSentences: o.n ?? 1 }; await w.look();
   const el = page(), sent: { kind: number; page: number }[] = [], set: boolean[] = []; let at = -1, on = o.on ?? true, line: any, gone: any, sound: any, open = 0, helpers = 0, voice: (() => void) | undefined;
   const parts = {
     there: () => o.there ?? true,
@@ -97,4 +97,59 @@ test('mic: refused or broken: said once, not at every sentence, and typing goes 
 
 test('mic: without the helper, as on a phone, there is no button and nothing is asked for', async () => {
   const x = await talk({ there: false }); assert.equal(x.mic(), null); assert.equal(x.open, 0); await x.press('Enter'); assert.ok(x.english());
+});
+
+const DOT = { metaKey: true };
+test('mic: ⌘. stops it for this sentence, the line stays, and the next sentence hears you again', async () => {
+  const x = await talk({ n: 2 }); await x.voiced(); x.say('πίνω νερό'); const p = x.at;
+  await x.press('.', DOT); assert.equal(x.through(), false); assert.deepEqual([x.open, x.set], [1, []]); // not your setting
+  assert.match(x.mic()!.attrs['aria-label'], /until the next sentence/); assert.equal(x.mic()!.attrs['aria-pressed'], 'false');
+  x.say('πίνω νερό νερό', p); assert.equal(x.box().value, 'πίνω νερό'); // as you saw it when you pressed
+  await x.press('Enter', { metaKey: true }); await x.voiced(); assert.equal(x.through(), false); // hearing it again does not turn it on
+  await x.press('Enter'); await x.voiced(); assert.equal(x.through(), true); assert.equal(x.box().value, ''); assert.match(x.mic()!.attrs['aria-label'], /Microphone on/);
+});
+
+test('mic: ⌘. again, or the button, and it hears you in the same sentence', async () => {
+  const x = await talk(); await x.voiced(); x.say('πίνω'); await x.press('.', DOT); await x.press('.', { ...DOT, repeat: true }); assert.equal(x.through(), false);
+  await x.press('.', DOT); assert.equal(x.through(), true); x.say('νερό'); assert.equal(x.box().value, 'πίνω νερό');
+  await x.press('.', DOT); x.mic()!.fire('click'); assert.equal(x.through(), true); assert.deepEqual([x.open, x.set], [1, []]);
+});
+
+test('mic: ⌘. while the voice speaks: it stays off after it; and off in the settings, it turns it on', async () => {
+  const x = await talk(); await x.press('.', DOT); await x.voiced(); assert.equal(x.through(), false);
+  const y = await talk({ on: false }); await y.press('.', DOT); assert.deepEqual([y.set, y.open], [[true], 1]); assert.equal(y.through(), true);
+  const z = await talk({ there: false }); await z.press('.', DOT); assert.equal(z.open, 0);
+});
+
+test('mic: paused right after a right answer, the answer does not show itself', async () => {
+  const x = await talk(); await x.press('Enter'); x.say('πίνω νερό'); await x.press('.', DOT); await wait(400); assert.ok(x.english());
+  await x.press('Enter'); assert.ok(!x.english()); assert.match(text(x.el), /πίνω νερό/); await x.press('Enter'); assert.equal(x.w.events.at(-1).data.rating, 3);
+});
+
+/** You click or goes there with the arrows. */
+const go = (b: El, from: number, to = from) => { b.setSelectionRange(from, to); b.fire('mouseup'); };
+test('mic: the missing word goes in where the cursor is, and right by that it shows itself', async () => {
+  const x = await talk({ n: 2 }); await x.press('Enter'); await x.press('Enter'); x.say('νερό'); const p = x.at;
+  go(x.box(), 0); assert.equal(x.at, p + 1); x.say('νερό και', p); assert.equal(x.box().value, 'νερό');
+  x.say('πίνω'); assert.equal(x.box().value, 'πίνω νερό'); assert.equal(x.box().selectionStart, 4);
+  await wait(400); assert.ok(!x.english());
+});
+
+test('mic: a word you selected is said anew; ⌘Z brings it back before it takes back a sentence', async () => {
+  const x = await talk(), z = { code: 'KeyZ', metaKey: true }; await x.press('Enter'); x.say('θέλω νερό τώρα'); go(x.box(), 0, 4); x.say('πίνω'); assert.equal(x.box().value, 'πίνω νερό τώρα');
+  await x.press('z', z); assert.equal(x.box().value, 'θέλω νερό τώρα'); assert.equal(x.w.events.length, 1);
+  await x.press('z', z); assert.equal(x.w.events.at(-1).type, 'vocab.undone');
+});
+
+test('line: Backspace takes a heard word and leaves the browser what you typed; held down it takes one', async () => {
+  const x = await talk(); await x.voiced(); x.say('πίνω κρύο νερό'); let own = 0; const back = async (m = {}) => { own = 1; await x.press('Backspace', { preventDefault() { own = 0; }, ...m }); return own; };
+  assert.equal(await back(), 0); assert.equal(x.box().value, 'πίνω κρύο '); assert.equal(await back({ repeat: true }), 0); assert.equal(x.box().value, 'πίνω κρύο ');
+  x.say('κρασί'); assert.equal(x.box().value, 'πίνω κρύο κρασί'); // what you say next takes its place
+  assert.equal(await back({ shiftKey: true }), 1); assert.equal(await back({ metaKey: true }), 1); assert.equal(await back({ altKey: true }), 1); assert.equal(x.box().value, 'πίνω κρύο κρασί');
+  x.box().type('ich'); assert.equal(await back(), 1); assert.equal(x.box().value, 'ich');
+});
+
+test('mic: the next word you ask for leaves the line and the cursor as they are', async () => {
+  const x = await talk(); await x.press('Enter'); x.say('κρασί νερό'); go(x.box(), 5); await x.press('Tab'); assert.deepEqual([x.box().value, x.box().selectionStart], ['κρασί νερό', 5]);
+  x.say('ή'); assert.equal(x.box().value, 'κρασί ή νερό');
 });

@@ -5,7 +5,7 @@ Spaced repetition for [Obsidian](https://obsidian.md) canvases, languages and fl
 ![A canvas is recalled in place: cards are covered, one is peeked at, Show uncovers the rest, a missed card is marked and the canvas is rated](images/review.gif)
 
 - **Canvases**: hide the text, recall it, show it, click the cards you missed. Missed cards bring the canvas back sooner.
-- **Languages**: one note per word, for any number of languages at once, and sentences in an order that adds one new thing at a time.
+- **Languages**: whole sentences first, in an order that adds about one new word at a time, then the words in them, then sentences of your own. One note per word, for any number of languages at once.
 - **Facts**: flashcards written in ordinary notes. You choose which to add, and the card stays in your note.
 - **Poems**: one at a time, for their own sake, and learnt by heart if you wish. They stay apart from *Learn*.
 - **Your files stay yours**: the plugin never writes inside a canvas. Your history is a plain text log in your vault.
@@ -20,7 +20,7 @@ Spaced repetition for [Obsidian](https://obsidian.md) canvases, languages and fl
 | [Facts](docs/facts.md) | Writing flashcards in notes, adding them, decks, what happens when a note changes |
 | [Poems](docs/poems.md) | Reading, finding, learning by heart |
 | [Choosing what you study](docs/choosing.md) | Subjects, curricula, plans, drills, flags, hiding |
-| [Languages](docs/languages.md) | Word notes, new words, sentences in order, importing, English vocabulary, words kept from reading |
+| [Languages](docs/languages.md) | Word notes, new words, sentences in order, your own sentences, a language on the side, importing, English vocabulary, words kept from reading |
 | [Browser and search](docs/browser.md) | Every search term, bulk actions |
 | [Settings and scheduling](docs/settings.md) | Where each setting is, how FSRS is used |
 | [Your data](docs/data.md) | Files, sync, backups, what goes online |
@@ -44,6 +44,8 @@ Needs Obsidian 1.8.7 or later. It is made for a computer. Since 0.4.0 it can als
 3. **Sign it off** with the tick in its title bar. It is now a *New card*.
 4. **Press Learn.** Recall what each card says, press **Space** to show it, click the cards you missed, then rate with **1** to **4**.
 5. **Come back tomorrow** and press **Learn** again.
+
+Which key was it? Point at the faint **⌘** on a card, or press **?**.
 
 To learn a language as well, add it in *Settings > Custom SRS > Languages*, then press the **Add a word** icon in the left ribbon. See [Languages](docs/languages.md). The panel also has a page for [Facts](docs/facts.md).
 

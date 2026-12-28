@@ -1,3 +1,34 @@
+/* The keyboard reminder (src/shared/reminder.ts): one faint symbol, and the shortcuts under it. Built into each plugin under
+   its own prefix. Every colour is the theme's. */
+.csrs-keyspot.csrs-keyspot { color: var(--text-faint); transition: color .14s ease, background-color .14s ease; }
+.csrs-keyspot.csrs-keyspot:is(:hover, :focus-visible, [aria-expanded='true']) { color: var(--text-normal); background: color-mix(in srgb, var(--text-normal) 8%, transparent); }
+.csrs-keyspot.csrs-keyspot:focus-visible { outline: 2px solid var(--background-modifier-border-focus); outline-offset: -2px; box-shadow: none; }
+.csrs-keyspot svg { color: inherit; }
+.csrs-keyname { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.csrs-keylist {
+  display: flex; flex-direction: column; gap: 12px; position: absolute; z-index: var(--layer-popover); box-sizing: border-box; width: max-content; min-width: min(216px, 100% - 16px); max-width: calc(100% - 16px); padding: 10px 10px 10px 16px; overflow-y: auto; border-radius: 16px;
+  background: var(--background-primary); border: 1px solid var(--background-modifier-border); box-shadow: var(--shadow-l); font: 13px/20px var(--font-interface); letter-spacing: 0; color: var(--text-normal); text-align: start; cursor: default; user-select: none;
+  animation: csrs-keyopen .16s cubic-bezier(.2, .8, .2, 1);
+}
+.theme-dark .csrs-keylist { background: color-mix(in srgb, var(--text-normal) 6%, var(--background-primary)); }
+@keyframes csrs-keyopen { from { opacity: 0; transform: scale(.97); } }
+.csrs-keylist > * { flex: none; }
+.csrs-keylist dl { display: grid; gap: 4px; margin: 0; }
+.csrs-keylist dl > div, .csrs-keymore { display: flex; align-items: center; justify-content: space-between; gap: 5px; min-height: 22px; }
+/* the air between words and keys: in a narrow pane it goes first, then the words wrap */
+.csrs-keylist dl > div::before, .csrs-keymore::before { content: ''; order: 1; flex: 0 1000 24px; }
+.csrs-keylist dd, .csrs-keymore button { order: 2; }
+.csrs-keylist dt { min-width: 0; margin: 0; font-weight: 400; color: inherit; }
+.csrs-keylist dd { flex: none; display: flex; align-items: center; gap: 3px; margin: 0; }
+.csrs-keylist kbd {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 22px; height: 22px; margin: 0; padding: 0 6px; border: 0; border-radius: 6px; box-shadow: none;
+  background: color-mix(in srgb, var(--text-normal) 8%, transparent); color: inherit; font: 500 12px/1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.csrs-keylist dd span { padding: 0 2px; font-size: 12px; color: var(--text-muted); }
+.csrs-keymore button { flex: none; height: 22px; margin-inline-end: -4px; min-height: 0; padding: 0 6px; border: 0; border-radius: 6px; background: none; box-shadow: none; font: inherit; font-size: 12px; color: var(--text-muted); cursor: pointer; }
+.csrs-keymore button:is(:hover, :focus-visible) { color: var(--text-normal); background: color-mix(in srgb, var(--text-normal) 8%, transparent); }
+@media (prefers-reduced-motion: reduce) { .csrs-keylist { animation: none; } .csrs-keyspot.csrs-keyspot { transition: none; } }
+
 /* Custom SRS.
    COLOUR RULE: the interface uses the vault theme's own colours and nothing else: its background, its
    text, its muted text, its lines and its accent. No setting changes them. Only what stands for something of your own has
@@ -607,6 +638,11 @@ body.is-mobile .csrs-poem-foot { padding-bottom: 12px; }
 .csrs-languages .setting-item-control { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 /* Paths and addresses: wide enough to read. */
 .csrs-languages .setting-item-control input[type="text"]:not(.csrs-input-short):not(.csrs-input-word) { flex: 0 0 auto; width: 230px; max-width: 100%; }
+/* A language has four fields and a bin: its name and how it is learnt stand above them, on the whole width. */
+.csrs-languages .csrs-lang-row { flex-wrap: wrap; row-gap: var(--size-4-2); }
+.csrs-languages .csrs-lang-row .setting-item-info { flex: 1 0 100%; }
+.csrs-languages .csrs-lang-row .setting-item-control { flex: 1 1 100%; justify-content: flex-start; }
+.csrs-languages .csrs-lang-row .extra-setting-button { margin-left: auto; }
 .csrs-lang-empty { padding: var(--size-4-2) 0; }
 
 /* ---- Language cards ----------------
@@ -649,8 +685,7 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .csrs-vcard button.csrs-primary:hover { background: var(--interactive-accent-hover); }
 .csrs-vcard button.csrs-quiet.csrs-quiet { background: transparent; color: var(--text-muted); }
 .csrs-vcard button.csrs-quiet:hover { background: var(--csrs-fill2); color: var(--text-normal); }
-.csrs-hint { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 16px; font-size: var(--csrs-t1); color: var(--text-muted); }
-.csrs-hint > span { display: inline-flex; align-items: center; gap: 6px; }
+.csrs-hint { font-size: var(--csrs-t1); color: var(--text-muted); text-align: center; }
 .csrs-label { display: block; font-size: var(--font-ui-smaller); color: var(--text-muted); margin-bottom: 4px; }
 .csrs-sub { color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.5; margin: 0; }
 
@@ -713,7 +748,7 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .csrs-addlang-list { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; }
 .csrs-addlang-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 10px; align-items: center; }
 .csrs-addlang-en { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.csrs-notes { white-space: pre-wrap; color: var(--text-muted); font-size: var(--font-ui-small); }
+.csrs-notes { text-align: center; white-space: pre-wrap; color: var(--text-muted); font-size: var(--font-ui-small); }
 .csrs-english { text-align: center; }
 .csrs-english p { font-size: 1.1em; }
 .csrs-opinion:not(:empty) { background: var(--background-modifier-hover); border-radius: 12px; padding: 12px 14px; }
@@ -729,6 +764,11 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .is-sentence .csrs-vtop .csrs-vtools { overflow: visible; }
 .csrs-vcard .csrs-vtools button:is(.csrs-vundo, .csrs-vmic, .csrs-vtool):not(.mod-cta, .csrs-rate) { --icon-size: 17px; min-height: 0; width: 32px; height: 32px; margin: -4px -8px -4px -4px; padding: 0; background: transparent; color: var(--text-muted); }
 .csrs-vcard .csrs-vtools button:is(.csrs-vundo, .csrs-vmic, .csrs-vtool):not(.mod-cta, .csrs-rate):hover { background: var(--csrs-fill2); color: var(--text-normal); }
+/* The keyboard reminder (its look is plugins/shared/reminder.css): the last and faintest of the line. */
+.csrs-vcard .csrs-vtools button.csrs-keyspot:not(.mod-cta, .csrs-rate) { --icon-size: 17px; min-height: 0; width: 32px; height: 32px; margin: -4px -8px -4px -4px; padding: 0; border-radius: 9px; background: transparent; color: var(--text-faint); }
+.csrs-vcard .csrs-vtools button.csrs-keyspot:is(:hover, :focus-visible, [aria-expanded='true']):not(.mod-cta, .csrs-rate) { background: color-mix(in srgb, var(--text-normal) 8%, transparent); color: var(--text-normal); }
+.csrs-poem button.csrs-poem-icon.csrs-keyspot { color: var(--text-faint); } .csrs-rbar button.csrs-rbar-icon.csrs-keyspot { color: var(--text-faint); }
+:is(.csrs-poem button.csrs-poem-icon, .csrs-rbar button.csrs-rbar-icon).csrs-keyspot:is(:hover, :focus-visible, [aria-expanded='true']) { background: color-mix(in srgb, var(--text-normal) 8%, transparent); color: var(--text-normal); }
 /* Full while you are heard; muted when off, and while the voice speaks. */
 .csrs-vcard .csrs-vtools button.csrs-vmic.is-listening:not(.mod-cta, .csrs-rate) { color: var(--text-normal); }
 .is-sentence .csrs-session { gap: 0; }
@@ -743,6 +783,34 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .csrs-word { display: inline-flex; flex-direction: column; align-items: center; vertical-align: top; margin: 0 0.03em 14px; }
 :is(.csrs-sounds, .csrs-gloss) { font-family: var(--font-interface); font-size: 14px; line-height: 19px; letter-spacing: 0; white-space: nowrap; }
 .csrs-sounds { color: var(--text-muted); }
+/* A word that can be opened. The mark is there for the pointer only: the sentence stays a sentence. */
+.csrs-word.is-open { cursor: pointer; }
+@media (hover: hover) { .csrs-word.is-open:hover > span:first-child { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; text-decoration-color: var(--text-muted); } }
+/* How often it was seen, of how often it is shown before it is asked. */
+.csrs-new-word { margin-right: 8px; font-size: var(--font-ui-smaller); color: color-mix(in srgb, var(--csrs-new) var(--csrs-ink), var(--text-normal)); }
+.csrs-word.is-new > span:first-child { text-decoration: underline; text-decoration-color: var(--csrs-new); text-decoration-thickness: 2px; text-underline-offset: 0.18em; }
+.csrs-seen, .csrs-new-word { order: -1; } /* Undo keeps its place */
+.csrs-seen { display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; }
+.csrs-seen > span { width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--text-normal) 16%, transparent); }
+.csrs-seen > span.is-full { background: var(--text-muted); }
+/* Help, a word at a time: the words given, and a line for each still missing. */
+.csrs-help { margin-top: 18px; font-family: var(--csrs-serif); font-size: 24px; line-height: 1.4; color: var(--text-normal); }
+.csrs-help-gap { display: inline-block; width: 1.9em; margin: 0 0.1em; border-bottom: 1.5px solid color-mix(in srgb, var(--text-normal) 24%, transparent); }
+/* A word you opened: over the lower part of the card, so the sentence stays in sight. */
+.csrs-vcard.is-sentence { position: relative; }
+.csrs-wordcard { position: absolute; inset: auto 12px 12px; z-index: 2; max-height: 62%; overflow-y: auto; padding: 14px 18px 16px; border-radius: 16px; background: var(--background-primary); border: 1px solid var(--background-modifier-border); box-shadow: var(--shadow-l); text-align: left; animation: csrs-rise 160ms ease-out; }
+@keyframes csrs-rise { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .csrs-wordcard { animation: none; } }
+.csrs-wordcard-top { display: flex; align-items: baseline; gap: 10px; }
+.csrs-wordcard-top > button { margin-left: auto; align-self: center; }
+.csrs-wordcard-head { font-family: var(--csrs-serif); font-size: 26px; line-height: 1.25; }
+.csrs-wordcard-en { margin: 2px 0 12px; font-size: 16px; color: var(--text-normal); }
+/* A sentence you know, with the word in question marked. */
+.csrs-knowns { display: flex; flex-direction: column; gap: 4px; width: 100%; max-width: 32em; }
+.csrs-known { display: flex; align-items: center; gap: 12px; padding: 6px 0; text-align: left; }
+.csrs-known-text { font-family: var(--csrs-serif); font-size: 20px; line-height: 1.35; }
+.csrs-known-en { font-size: 14px; line-height: 1.4; color: var(--text-muted); }
+.csrs-meaning { font-size: 18px; line-height: 1.4; color: var(--text-muted); text-wrap: balance; }
 .csrs-word > span:nth-child(2) { margin-top: 7px; }
 /* What you said otherwise is dotted in the text's own colour: a place to look, not a verdict. */
 .csrs-differs { text-decoration: underline dotted; text-decoration-thickness: 2px; text-underline-offset: 0.28em; }
@@ -756,10 +824,25 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 /* While an older iPhone is asked how tall the text is: the height it was given last does not count. */
 textarea.csrs-line.is-measuring { height: auto !important; }
 .csrs-line-said { max-width: 40ch; border-bottom: 1px solid transparent; color: var(--text-muted); text-wrap: balance; }
+/* A sentence of your own: the word, or the two, over the line you write on; then what you wrote, and what it says. */
+.csrs-make-words { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 10px clamp(28px, 7cqw, 64px); }
+.csrs-make-word { min-width: 0; }
+.csrs-make-words .csrs-say { margin-top: 12px; }
+.csrs-make-words .csrs-say-en { margin-top: 4px; margin-inline: auto; }
+.csrs-make-line { min-height: 1.45em; margin-top: 14px; max-width: 44ch; font-size: 14px; line-height: 1.45; color: var(--text-muted); text-wrap: balance; }
+.csrs-make-line:empty { visibility: hidden; }
+.csrs-make-knowns { width: auto; margin-top: 18px; }
+.csrs-make-would { margin-top: 18px; padding: 12px 20px 10px; border-radius: 14px; background: var(--csrs-fill2); }
+.csrs-make-would .csrs-known-text { margin: 2px 0 4px; }
+.csrs-say-en.is-waiting { opacity: 0.7; }
+.csrs-vcard.is-make .csrs-vfoot button.csrs-make-help { margin-right: auto; }
 /* The row: the voice on the left, on to the next on the right. */
 .is-sentence .csrs-vfoot { flex-wrap: nowrap; justify-content: flex-end; gap: 6px; }
 .csrs-vcard.is-sentence .csrs-vfoot button.csrs-quiet { min-height: 48px; margin-right: 0; padding: 0 14px; font-size: 14px; }
 .csrs-vcard.is-sentence button.csrs-primary { min-width: 156px; }
+/* On the answer the four ratings stand where the button to go on was. */
+.is-sentence .csrs-vfoot .csrs-ratings { flex: 1 1 340px; max-width: 460px; gap: 6px; }
+.csrs-vcard.is-sentence .csrs-ratings button { min-height: 48px; padding: 0 4px; }
 .csrs-sound { position: relative; flex: none; display: flex; align-items: center; margin: 0 auto 0 -12px; }
 .csrs-vcard .csrs-vfoot .csrs-sound button.csrs-hear { width: 48px; padding: 0; justify-content: center; border-radius: 50%; color: var(--text-normal); }
 .csrs-hear svg { width: 21px; height: 21px; }
@@ -841,6 +924,8 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 @container csrs-pane (max-width: 520px) {
   .is-sentence .csrs-vfoot { flex-wrap: wrap; }
   .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { margin-right: -12px; }
+  .is-sentence .csrs-vfoot .csrs-ratings { flex: 1 1 100%; max-width: none; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .csrs-vcard.is-sentence .csrs-rate kbd { display: none; }
 }
 @container csrs-pane (max-width: 380px) { .is-sentence .csrs-later kbd { display: none; } .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { padding: 0 6px; margin-right: -6px; } .csrs-vcard.is-sentence .csrs-vfoot .csrs-sound button.csrs-how { padding: 0 6px; } }
 /* A phone with its keyboard up, or a very low pane: the line you write on stays in view; how it is said waits (its keys work). */
@@ -853,6 +938,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
   .csrs-vcard .csrs-vfoot .csrs-sound button.csrs-how, .csrs-sound-panel { display: none; }
   .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { margin-right: 0; }
   .csrs-vcard.is-sentence button.csrs-primary { min-width: 0; flex: 1 1 auto; }
+  .is-sentence .csrs-vfoot .csrs-ratings { flex: 1 1 auto; } .csrs-vcard.is-sentence .csrs-ratings button { min-height: 40px; }
 }
 /* Short pane: tighter, and the keyboard hint goes first. */
 @container csrs-pane (max-height: 560px) {

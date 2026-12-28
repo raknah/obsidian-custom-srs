@@ -13,6 +13,8 @@ import type CanvasSrsPlugin from './main.ts';
 import { RATING_LABEL, days, minutes, name } from './ui.ts';
 import { gapLabel } from '../core/steps.ts';
 import { FLAGS } from '../core/replay.ts';
+import type { Keys, Row } from '../core/keys.ts';
+import { hotkeysOf, Reminder } from '../shared/reminder.ts';
 
 /** On a phone you tap. Asked when the plugin loads: a device does not change. */
 const TAP = Platform.isMobile ? 'Tap' : 'Click';
@@ -68,6 +70,8 @@ export class ReviewSession {
   private missed = new Set<string>();
   /** The tab this session opened, so End closes it and nothing else. */
   private ownLeaf = false;
+  /** On the bar, so its list lies above it. */
+  private readonly reminder = new Reminder({ prefix: 'csrs', up: true, home: () => this.host!, keys: () => this.keys() });
 
   /**
    * Drill: a temporary deck. A New, learning or due canvas is rated for real; one not yet due is practice,
@@ -146,6 +150,7 @@ export class ReviewSession {
     if (this.leaf && !this.leafAlive()) { void this.end(); return; }
     const host = this.leaf?.view?.containerEl ?? null;
     if (host !== this.host) {
+      this.reminder.close();
       this.unlisten();
       this.host = host;
       this.host?.addEventListener('keydown', this.onKeyBound, true);
@@ -276,6 +281,7 @@ export class ReviewSession {
   async end(): Promise<void> {
     if (this.ended) return;
     this.ended = true;
+    this.reminder.close();
     this.unlisten();
     this.bar?.remove();
     if (this.ownLeaf && this.leafAlive()) this.leaf!.detach();
@@ -327,7 +333,7 @@ export class ReviewSession {
     this.down = null;
     if (!d || e.button !== 0) return;
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || Date.now() - d.t > 500) return;
-    if ((e.target as HTMLElement | null)?.closest('.csrs-rbar')) return;
+    if ((e.target as HTMLElement | null)?.closest('.csrs-rbar, .csrs-keylist')) return;
     if (this.host?.hasClass('csrs-marking')) { this.toggleMissed(e); return; }
     if (!this.host?.hasClass('csrs-recall')) return;
     let best: HTMLElement | null = null;
@@ -368,7 +374,21 @@ export class ReviewSession {
 
   // ---- keys -------------------------------------------------------------------------------------
 
+  /** The keyboard reminder: what `onKey` does now, and the hotkeys you gave the same commands in Obsidian. */
+  private keys(): Keys {
+    const { app, manifest, data } = this.plugin, his = (id: string) => hotkeysOf(app, `${manifest.id}:${id}`);
+    if (this.done) return [[['Done', 'Enter']], [['Close', 'Escape', ...his('end-review')]]];
+    const undo: Row[] = (this.mode === 'learn' ? this.signed : this.rated).length ? [['Undo', 'z', ...his('undo-rating')]] : [];
+    const last: Row[] = [...undo, this.showChanges ? ['Close the changes', 'Escape'] : [this.mode === 'learn' ? 'End reading' : 'End', 'Escape', ...his('end-review')]];
+    if (this.mode === 'learn') return [[['Sign off', 'Enter', ...his('mark-reviewed')], ['Next without marking', 'Shift+ArrowRight']], last];
+    const flag: Row[] = [['Flag', 'Mod+1..7']];
+    if (!this.revealed) return [[['Show', ' ', ...his('reveal')], ...(data.recallView === 'off' ? [] : [['Peek at a card', '~click']] as Row[])], flag, last];
+    const names = this.ratingKeys().map((k) => RATING_LABEL[k]);
+    return [[[names.join(', '), `1..${names.length}`], ...names.map((n): Row => [n, ...his(`rate-${{ Fail: 'again', Pass: 'good' }[n] ?? n.toLowerCase()}`)]), ['Mark a missed card', '~click']], flag, last];
+  }
+
   private onKey(e: KeyboardEvent): void {
+    if (this.reminder.key(e)) return;
     // Cmd (or Ctrl) + 1 to 7 flags the canvas, as in Anki; the same digit again clears it.
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && /^[1-7]$/u.test(e.key) && this.mode === 'review' && !this.done) {
       e.preventDefault(); e.stopPropagation();
@@ -412,8 +432,12 @@ export class ReviewSession {
 
   render(): void {
     const bar = this.bar;
-    const eng = this.plugin.engine;
-    if (!bar || !eng || this.ended) return;
+    if (!bar || !this.plugin.engine || this.ended) return;
+    this.renderBar(bar);
+    this.reminder.draw(() => bar.querySelector<HTMLElement>('.csrs-rbar-tools'), 'csrs-rbar-icon');
+  }
+  private renderBar(bar: HTMLElement): void {
+    const eng = this.plugin.engine!;
     bar.empty();
     const prog = bar.createDiv({ cls: 'csrs-rbar-progress' });
     prog.createDiv({ cls: 'csrs-rbar-progress-fill', attr: { style: `width:${(Math.min(this.i, this.cids.length) / Math.max(1, this.cids.length)) * 100}%` } });

@@ -1,21 +1,24 @@
 /**
- * A sentence session: the course's sentences one after the other, new ones whole, returning ones from their
- * English alone. You say each, may write it or have it written, and one key goes on.
+ * A sentence session: the course's sentences one after the other, whole until you have seen them often enough,
+ * then from their English alone. You say each, may write it or have it written, and one key goes on. An answer has the four
+ * ratings of every card.
  *
- * Keys: Enter goes on (new: met; English: show; answer: Good). Shift+Enter: again later (answer: Again). Cmd+Enter: hear
- * it, never on the English side. Cmd+Z: the last step back, if the box is empty. Esc closes. Space is Enter where there is
- * no box. The microphone (ear.ts) writes into the same line: it hears nothing while the voice speaks, and what you typed
- * yourself stays. A returning sentence said right shows itself; anything else waits for Enter. How often and how fast it is said: `voice.ts`. What you said is compared and shown, never rated and never logged.
+ * Keys: Enter goes on (whole: next; English: show; answer: Good). 1 to 4 rate an answer; Shift+Enter is Again. Tab on the English
+ * side: the next word. Cmd+Enter: hear it, never on the English side. Cmd+Z: the last step back, if the box is empty. Esc closes. Space is Enter where there is
+ * no box. ⌘. stops the microphone for this sentence. The line, by hand and by microphone: said-line.ts. A returning sentence said right shows itself; anything else waits for Enter. How often and how fast it is said: `voice.ts`. What you said is compared and shown, never rated and never logged.
  */
 import { Notice, Platform } from 'obsidian';
 import type { LanguageCards } from './language.ts';
-import { recallOf, scheduleCard } from '../core/language.ts';
+import { paramsOf, recallOf, scheduleCard, showings, type Grade } from '../core/language.ts';
+import { gapLabel, type FsrsParams } from '../core/steps.ts';
 import { compareHeard, saidWhole } from '../core/heard.ts';
-import { Ear, type EarParts } from './ear.ts';
+import type { EarParts } from './ear.ts';
+import { SaidLine } from './said-line.ts';
 import { courseCard, type SoundRules } from '../core/course.ts';
-import { arrange, putBack, RETURN_FIRST, returnAfter, stepsLeft, type Step } from '../core/sentence-steps.ts';
+import { afterShowing, previewSentence, putBack, returnAfter, stepsLeft, whatFollows, type Step } from '../core/sentence-steps.ts';
 import type { Language } from '../core/vocab.ts';
-import { icon, keyButton, letterOf } from './parts.ts';
+import type { Keys, Row } from '../core/keys.ts';
+import { icon, keyButton, letterOf, ratingRow } from './parts.ts';
 
 export interface SentenceHost {
   lc: LanguageCards;
@@ -28,6 +31,9 @@ export interface SentenceHost {
   /** How often and how fast it is said; `again` says it, null where it may not be heard yet. */
   voice(el: HTMLElement, again: (() => void) | null, key: string): void;
   close(): void;
+  /** Every sentence is done: true when something else follows by itself. */
+  after?(): boolean;
+  openNote?(path: string): void;
   /** Your settings for the microphone; `parts` only in tests. */
   mic?: { on(): boolean; shows(): boolean; set(on: boolean): void; parts?: EarParts };
   /** The daily minutes start again from now, and so does the session. */
@@ -40,7 +46,7 @@ const ECHO = 50, SURE = 350;
 /** Until a course says what sounds alike in its language. */
 export const PLAIN: SoundRules = { marks: true, doubled: false, sounds: [], numbers: [] };
 
-interface Shown { text: string; gloss?: string[]; ipa?: string[]; lang: Language; base: string; rules: SoundRules; typed: string }
+interface Shown { text: string; gloss?: string[]; ipa?: string[]; lang: Language; base: string; rules: SoundRules; typed: string; /** The word that is new to you, by its key. */ fresh?: string; /** Which words can be opened, and how. */ words?: (string | null)[]; onWord?(key: string): void }
 /** The sentence, the words you said otherwise underlined, and under each word how it sounds and what it means if the course says so. */
 function sentence(el: HTMLElement, x: Shown, unfinished: boolean): void {
   el.empty();
@@ -56,14 +62,20 @@ function sentence(el: HTMLElement, x: Shown, unfinished: boolean): void {
     to.appendText(x.text.slice(at, end));
   };
   // As large as its length allows: three sizes, each also held by the size of the pane.
-  const long = [...x.text].length, words = !!(x.gloss || x.ipa);
+  const long = [...x.text].length, under = !!(x.gloss || x.ipa), words = under || !!x.words;
   el.toggleClass('is-middle', long > 16 && long <= 32);
   el.toggleClass('is-long', long > 32);
-  el.toggleClass('has-words', words);
+  el.toggleClass('has-words', under);
   if (!words) { write(el, 0, x.text.length); return; }
   [...x.text.matchAll(/\S+/g)].forEach((m, i) => {
     if (i) el.appendText(' ');
-    const word = el.createSpan({ cls: 'csrs-word' });
+    const word = el.createSpan({ cls: 'csrs-word' }), key = x.words?.[i];
+    if (key && key === x.fresh) word.addClass('is-new');
+    if (key && x.onWord) {
+      word.addClass('is-open'); word.setAttr('role', 'button');
+      word.onmousedown = (e) => e.preventDefault(); // the line keeps the cursor
+      word.onclick = () => x.onWord!(key);
+    }
     write(word.createSpan(), m.index, m.index + m[0].length);
     if (x.ipa) word.createSpan({ cls: 'csrs-sounds', text: x.ipa[i], attr: { lang: `${x.lang.code}-fonipa`, dir: 'ltr' } });
     if (x.gloss) word.createSpan({ cls: 'csrs-gloss', text: x.gloss[i], attr: { lang: x.base, dir: 'auto' } });
@@ -71,7 +83,7 @@ function sentence(el: HTMLElement, x: Shown, unfinished: boolean): void {
 }
 
 /** The line you write on, or a dictation writes on for you. It grows with what is written. */
-function box(el: HTMLElement, x: { lang: Language; typed: string; onType(t: string): void }, hint: string): HTMLTextAreaElement {
+export function box(el: HTMLElement, x: { lang: Language; typed: string; onType(t: string): void }, hint: string): HTMLTextAreaElement {
   const ta = el.createEl('textarea', { cls: 'csrs-line', attr: { rows: '1', lang: x.lang.code, dir: x.lang.dir, placeholder: hint, 'aria-label': hint, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', autocomplete: 'off' } });
   ta.value = x.typed;
   // CSS lets it grow; an older iPhone does not know that rule.
@@ -81,11 +93,15 @@ function box(el: HTMLElement, x: { lang: Language; typed: string; onType(t: stri
   return ta;
 }
 
-export interface Asked extends Shown { english: string; shown: boolean; onType(t: string): void }
-/** A returning sentence, here and in Learn: its English and a box, or the answer with what you said under it. */
-export function drawAsk(el: HTMLElement, x: Asked): HTMLTextAreaElement | null {
+interface Asked extends Shown { english: string; shown: boolean; help: number; onType(t: string): void }
+/** A returning sentence: its English and a box, or the answer with what you said under it. `help`: so many of its words are shown before you answer. */
+function drawAsk(el: HTMLElement, x: Asked): HTMLTextAreaElement | null {
   if (!x.shown) {
     el.createDiv({ cls: 'csrs-say-en is-question', text: x.english, attr: { lang: x.base, dir: 'auto' } });
+    if (x.help) {
+      const p = el.createDiv({ cls: 'csrs-help', attr: { lang: x.lang.code, dir: x.lang.dir } });
+      x.text.split(/\s+/).forEach((w, i) => { if (i) p.appendText(' '); if (i < x.help) p.createSpan({ text: w }); else p.createSpan({ cls: 'csrs-help-gap', attr: { 'aria-hidden': 'true' } }); });
+    }
     return box(el, x, `Say it in ${x.lang.name}`);
   }
   el.createDiv({ cls: 'csrs-say-en', text: x.english, attr: { lang: x.base, dir: 'auto' } });
@@ -94,7 +110,21 @@ export function drawAsk(el: HTMLElement, x: Asked): HTMLTextAreaElement | null {
   return null;
 }
 
-interface Past { queue: Step[]; i: number; events: string[]; kind: 'met' | 'asked' | 'later'; card: string }
+/** A sentence you have met with one of its words marked, its English, and its voice: here, and on the cards of words. */
+export function knownSentence(el: HTMLElement, s: { x: { text: string; english: string }; at: number }, lang: Language, base: string, play: (() => void) | null): void {
+  const row = el.createDiv({ cls: 'csrs-known' });
+  if (play) {
+    const b = row.createEl('button', { cls: 'csrs-play is-small', attr: { 'aria-label': 'Hear the sentence' } });
+    b.createSpan({ cls: 'csrs-play-icon' });
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = play;
+  }
+  const t = row.createDiv(), p = t.createDiv({ cls: 'csrs-known-text', attr: { lang: lang.code, dir: lang.dir } });
+  s.x.text.split(/\s+/).forEach((w, i) => { if (i) p.appendText(' '); if (i === s.at) p.createSpan({ cls: 'csrs-mark', text: w }); else p.appendText(w); });
+  if (s.x.english) t.createDiv({ cls: 'csrs-known-en', text: s.x.english, attr: { lang: base, dir: 'auto' } });
+}
+
+interface Past { queue: Step[]; i: number; events: string[]; kind: 'met' | 'seen' | 'asked' | 'brought'; card: string }
 
 export class SentenceSession {
   private readonly h: SentenceHost;
@@ -102,8 +132,11 @@ export class SentenceSession {
   private queue: Step[] = [];
   private i = 0;
   private past: Past[] = [];
-  private typed = '';
   private shown = false;
+  /** Words of the answer you asked for, one at a time. Neither logged nor rated. */
+  private help = 0;
+  /** The word you opened. */
+  private word: string | null = null;
   /** A write is under way, or the course is being read: keys wait. */
   private busy = false;
   private shownAt = 0;
@@ -111,25 +144,14 @@ export class SentenceSession {
   private starts = 0;
   private writing: Promise<unknown> = Promise.resolve();
 
-  private readonly ear: Ear;
-  /** The part of the line that is your: typed, or heard before you typed. Words heard since come after it. */
-  private own = '';
-  private line: HTMLTextAreaElement | null = null;
+  /** What you type and what is heard. */
+  private readonly said: SaidLine;
   private mark: (() => void) | null = null;
   private sure = 0;
-  /** An accent is half typed: nothing may be written into the line. */
-  private accent = false;
-  /** It failed: it is not tried again at every sentence, only when you press it or starts a session. */
-  private deaf = false;
 
   constructor(h: SentenceHost) {
     this.h = h;
-    this.ear = new Ear({
-      text: (t) => this.heard(t),
-      changed: () => this.showMic(),
-      failed: (why) => { this.deaf = true; new Notice(`The microphone is off: ${why.replace(/\.$/u, '')}.`); },
-      slow: () => { new Notice('Speech recognition is getting ready. The first time, macOS downloads the language.'); },
-    }, h.mic?.parts);
+    this.said = new SaidLine({ mic: h.mic, lang: () => (this.now() ? this.lang!.code : null), asks: () => !this.shown, takes: () => !!this.now() && !this.busy, changed: (heard) => this.wrote(heard), hush: () => h.stop() });
   }
 
   get answered(): boolean { return this.past.length > 0; }
@@ -138,45 +160,47 @@ export class SentenceSession {
     const mine = ++this.starts;
     this.lang = lang; this.queue = []; this.i = 0; this.past = []; this.busy = true;
     this.fresh();
-    this.ear.stop(); this.deaf = false; // another language, perhaps
+    this.said.afresh(); // another language, perhaps
     await Promise.all([this.h.lc.readCourse(lang.code), this.writing]); // you may have corrected it, or it has just synced
     if (mine !== this.starts) return;
-    this.queue = arrange(this.h.lc.courseAsks(lang.code), this.h.lc.courseItems(lang.code));
+    this.queue = this.h.lc.courseQueue(lang.code);
     this.busy = false;
     this.arrive();
   }
 
   /** The tab closes, or shows something else. */
-  stop(): void { this.ear.stop(); window.clearTimeout(this.sure); this.starts++; this.queue = []; this.i = 0; this.past = []; this.h.stop(); }
+  stop(): void { this.said.close(); window.clearTimeout(this.sure); this.starts++; this.queue = []; this.i = 0; this.past = []; this.h.stop(); }
 
   /** Nothing said yet to the sentence on screen. */
-  private fresh(): void { window.clearTimeout(this.sure); this.typed = ''; this.own = ''; this.shown = false; this.shownAt = Date.now(); }
-  /** On to the sentence now in turn: draw it, and say it if it is new. */
+  private fresh(): void { window.clearTimeout(this.sure); this.said.next(); this.shown = false; this.help = 0; this.word = null; this.shownAt = Date.now(); }
+  /** On to the sentence now in turn: draw it, and say it if it is shown whole. */
   private arrive(): void {
     const { lc } = this.h;
-    for (let s = this.queue[this.i]; s?.kind === 'ask' && !lc.courseText(s.card); s = this.queue[this.i]) this.queue = this.queue.filter((x) => x !== s); // taken back on another device
+    for (let s = this.queue[this.i]; s && s.kind !== 'meet' && !lc.courseText(s.card); s = this.queue[this.i]) this.queue = this.queue.filter((x) => x !== s); // taken back on another device
     this.fresh();
     const s = this.queue[this.i];
-    this.ear.turn();
-    if (s) this.openMic(); else this.ear.stop();
+    if (s) this.said.open(); else this.said.close();
+    if (!s && this.h.after?.()) return;
     this.h.redraw();
     this.h.refresh();
-    if (s?.kind === 'meet') this.hear(); else this.ear.listen(!!s);
+    if (s && s.kind !== 'ask') this.hear(); else this.said.listen(!!s);
   }
+
+  private params(): FsrsParams { return paramsOf(this.h.lc.settings, 'sentence', this.lang?.code ?? ''); }
 
   progress(): { title: string; detail: string; part: number } | null {
     if (this.i >= this.queue.length) return null;
-    const done = this.past.length, all = done + stepsLeft(this.queue, this.i, this.h.lc.settings.fsrs.sentence);
+    const done = this.past.length, all = done + stepsLeft(this.queue, this.i, this.params());
     return { title: 'Sentences', detail: `${done + 1} of ${all}`, part: done / all };
   }
 
   // ---- drawing ------------------------------------------------------------------------------------
 
   /** What is on screen: the sentence, and whether its own language may be seen and heard yet. */
-  private now(): { text: string; english: string; audio?: string; gloss?: string[]; ipa?: string[]; open: boolean } | null {
+  private now(): { text: string; english: string; audio?: string; gloss?: string[]; ipa?: string[]; words?: (string | null)[]; open: boolean } | null {
     const s = this.queue[this.i];
     if (!s) return null;
-    return s.kind === 'meet' ? { ...s.item, open: true } : { ...this.h.lc.courseText(s.card)!, open: this.shown };
+    return s.kind === 'meet' ? { ...s.item, open: true } : { ...this.h.lc.courseText(s.card, s.swap)!, open: s.kind !== 'ask' || this.shown };
   }
 
   /** Into the card the view has made. */
@@ -185,32 +209,82 @@ export class SentenceSession {
     if (!lang || (this.busy && !this.queue.length)) return;
     card.addClass('is-sentence');
     this.undoButton(card);
-    this.micEl = null;
+    this.said.draw(null);
     if (!x) { this.drawEnd(card, lang); return; }
-    this.micButton(card);
+    this.seenDots(card);
+    if (this.said.can) this.said.draw(this.tools(card));
     const body = card.createDiv({ cls: 'csrs-vbody csrs-session' });
     const rules = lc.courseOf(lang.code)?.rules ?? PLAIN, base = lc.settings.base.code;
     this.mark = null;
-    const type = (t: string) => { this.typed = this.own = t; window.clearTimeout(this.sure); if (this.ear.heard) this.ear.turn(); this.mark?.(); };
-    const meet = this.queue[this.i].kind === 'meet', under = lc.underWords(x);
-    if (meet) {
+    const typed = this.said.text, type = (t: string) => this.said.typed(t);
+    const step = this.queue[this.i], whole = step.kind !== 'ask', under = { ...lc.underWords(x), words: x.words, fresh: step.kind === 'bring' ? step.swap : undefined, onWord: (key: string) => { this.word = this.word === key ? null : key; this.drawWord(card); } };
+    if (whole) {
       body.createDiv({ cls: 'csrs-say-en', text: x.english, attr: { lang: base, dir: 'auto' } });
       const p = body.createDiv({ cls: 'csrs-say', attr: { lang: lang.code, dir: lang.dir } });
-      const show = () => sentence(p, { text: x.text, ...under, lang, base, rules, typed: this.typed }, true);
+      const show = () => sentence(p, { text: x.text, ...under, lang, base, rules, typed: this.said.text }, true);
       show();
       this.mark = show;
       // Only the marks are drawn again: the box keeps its text, its place and what a dictation is writing into it.
-      this.line = box(body, { lang, typed: this.typed, onType: type }, 'Repeat it');
-    } else this.line = drawAsk(body, { ...x, ...under, lang, base, rules, typed: this.typed, shown: this.shown, onType: type });
-    this.accent = false;
-    this.line?.addEventListener('compositionstart', () => { this.accent = true; });
-    this.line?.addEventListener('compositionend', () => { this.accent = false; });
+      this.said.attach(box(body, { lang, typed, onType: type }, 'Repeat it'));
+    } else this.said.attach(drawAsk(body, { ...x, ...under, lang, base, rules, typed, shown: this.shown, help: this.help, onType: type }));
 
     // One row: the voice on the left; on the right what goes on, always in the same place.
     const foot = card.createDiv({ cls: 'csrs-vfoot' });
     if (x.audio) this.h.voice(foot, x.open ? () => this.hear() : null, '⌘↵');
-    if (x.open) keyButton(foot, 'csrs-quiet csrs-later', 'Again later', '⇧↵', () => void this.act(true));
-    keyButton(foot, 'mod-cta csrs-primary', x.open ? 'Next' : 'Show', '↵', () => void this.act(false));
+    if (!x.open) keyButton(foot, 'csrs-quiet csrs-later', 'Next word', '⇥', () => this.nextWord());
+    if (step.kind === 'ask' && x.open) this.ratings(foot, step);
+    else keyButton(foot, 'mod-cta csrs-primary', x.open ? 'Next' : 'Show', '↵', () => void this.act());
+    this.drawWord(card);
+  }
+
+  /** Under each rating what it does: it returns after so many others in this session, or in so many days. */
+  private ratings(foot: HTMLElement, s: Step & { kind: 'ask' }): void {
+    const { lc } = this.h, p = previewSentence(s.schedule, lc.nowIso(), this.params(), lc.state().reviews[s.card] ?? [], this.queue.length - this.i - 1);
+    const when = {} as Record<Grade, string>, more: Partial<Record<Grade, string>> = {};
+    for (const g of [1, 2, 3, 4] as Grade[]) {
+      const x = p[g];
+      when[g] = 'minutes' in x ? gapLabel(x.minutes) : x.after ? `after ${x.after}` : 'next';
+      if ('after' in x) more[g] = g === 1 ? 'You see it whole twice more, then you are asked again' : 'It returns in this session';
+    }
+    ratingRow(foot, when, (g) => void this.act(g), { good: '↵', more });
+  }
+
+  /** One more word of the answer: enough to go on by yourself. After the last one the answer is there. */
+  private nextWord(): void {
+    const s = this.queue[this.i], x = this.now();
+    if (s?.kind !== 'ask' || !x || this.shown || this.busy) return;
+    if (++this.help >= x.text.split(/\s+/).length) { void this.act(); return; }
+    this.h.redraw();
+  }
+
+  /** How often you have seen a sentence that is not asked yet, of how often you will. */
+  private seenDots(card: HTMLElement): void {
+    const s = this.queue[this.i], { lc } = this.h, rec = s.kind === 'see' ? lc.state().sentences[s.card] : null;
+    if (s.kind === 'bring') { this.tools(card)?.createSpan({ cls: 'csrs-new-word', text: 'New word' }); return; }
+    if (s.kind === 'ask' || rec?.asked) return;
+    const n = (rec?.seen ?? 0) + 1, all = rec ? n - 1 + showings(rec, lc.settings.seenFirst) : lc.showingsOf(this.lang!.code, this.now()!.text);
+    if (all < 2) return;
+    const tools = this.tools(card);
+    const dots = tools?.createSpan({ cls: 'csrs-seen', attr: { role: 'img', 'aria-label': `Seen ${n} of ${all} times`, title: 'When every dot is full, you say it from the English' } });
+    for (let i = 0; i < all; i++) dots?.createSpan({ cls: i < n ? 'is-full' : '' });
+  }
+
+  /** A word you opened, over the lower part of the card: what it is, and the sentences you know it from. */
+  private drawWord(card: HTMLElement): void {
+    card.querySelector('.csrs-wordcard')?.remove();
+    const { lc } = this.h, lang = this.lang!, w = this.word ? lc.courseWord(lang.code, this.word) : null, here = this.now();
+    if (!w || !here?.open) return;
+    const box = card.createDiv({ cls: 'csrs-wordcard' }), top = box.createDiv({ cls: 'csrs-wordcard-top' });
+    top.createSpan({ cls: 'csrs-wordcard-head', text: w.head, attr: { lang: lang.code, dir: lang.dir } });
+    if (w.ipa) top.createSpan({ cls: 'csrs-muted', text: `/${w.ipa}/` });
+    const x = top.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': 'Close' } });
+    icon(x, 'x'); x.onclick = () => { this.word = null; this.drawWord(card); };
+    box.createDiv({ cls: 'csrs-wordcard-en', text: w.english, attr: { lang: lc.settings.base.code, dir: 'auto' } });
+    const others = lc.sentencesWith(lang.code, [w.head]).filter((s) => s.x.text !== here.text).slice(0, 3);
+    if (others.length) box.createDiv({ cls: 'csrs-label', text: 'You know it from' });
+    for (const s of others) knownSentence(box, s, lang, lc.settings.base.code, s.x.audio ? () => this.h.play(s.x.audio!) : null);
+    const note = w.note?.concept.path;
+    if (note && this.h.openNote) box.createEl('button', { cls: 'csrs-link', text: 'Open its note' }).onclick = () => this.h.openNote!(note);
   }
 
   /** In the card's top line, once there is something to take back. Cmd+Z does the same. */
@@ -229,65 +303,18 @@ export class SentenceSession {
 
   // ---- the microphone -----------------------------------------------------------------------------
 
-  private micEl: HTMLElement | null = null;
-  private openMic(): void { if (this.lang && !this.deaf && this.h.mic?.on() && this.ear.there) void this.ear.start(this.lang.code); }
   /** The tab is no longer on screen, or is again. */
-  away(hidden: boolean): void {
-    if (hidden) { this.ear.stop(); return; }
-    if (this.ear.on || !this.now()) return;
-    this.openMic();
-    if (this.ear.on) { this.own = this.typed; this.ear.turn(); this.ear.listen(!this.shown); }
-  }
-  /** On and off, beside Undo. Full while you are heard, faint while the voice speaks. */
-  private micButton(card: HTMLElement): void {
-    const tools = this.h.mic && this.ear.there ? this.tools(card) : null;
-    if (!tools) return;
-    const b = this.micEl = tools.createEl('button', { cls: 'csrs-vmic clickable-icon' });
-    b.onmousedown = (e) => e.preventDefault(); // the line keeps the cursor
-    b.onclick = () => this.turnMic();
-    this.showMic();
-  }
-  private showMic(): void {
-    const b = this.micEl;
-    if (!b) return;
-    b.empty();
-    icon(b, this.ear.on ? 'mic' : 'mic-off');
-    b.toggleClass('is-listening', this.ear.listening);
-    b.setAttr('aria-pressed', String(this.ear.on));
-    b.setAttr('aria-label', this.ear.on ? 'Microphone on' : 'Microphone off');
-  }
-  private turnMic(): void {
-    const on = !this.ear.on;
-    this.h.mic!.set(on);
-    if (!on) { this.ear.stop(); return; }
-    this.deaf = false;
-    this.own = this.typed;
-    this.h.stop(); // the voice, so that it is not taken for your
-    this.ear.turn();
-    void this.ear.start(this.lang!.code);
-    this.ear.listen(!this.shown);
-    this.showMic();
-  }
+  away(hidden: boolean): void { this.said.away(hidden); }
 
-  /** What was heard since you last typed, whole each time. It never touches what you typed. */
-  private heard(t: string): void {
-    const s = this.queue[this.i], x = this.now(), course = this.h.lc.courseOf(this.lang?.code ?? '');
-    if (!s || !x || this.busy || this.accent) return;
-    const all = this.own && t && !/\s$/u.test(this.own) ? `${this.own} ${t}` : this.own + t;
-    if (all === this.typed) return;
-    this.typed = all;
+  /** The line says something else, by your hand or as it was heard. */
+  private wrote(heard: boolean): void {
+    const s = this.queue[this.i], x = this.now();
     window.clearTimeout(this.sure);
+    if (!s || !x) return;
     if (s.kind === 'ask' && this.shown) { this.h.redraw(); return; } // the last words, after Enter
-    const ta = this.line;
-    if (ta) {
-      const at = ta.selectionStart, atEnd = at >= ta.value.length;
-      ta.value = all;
-      const to = atEnd ? all.length : Math.min(at, all.length);
-      ta.setSelectionRange(to, to);
-    }
     this.mark?.();
     // Right, and nothing more for a moment: it shows itself. A pause to think is no answer, so anything else waits for you.
-    if (s.kind === 'ask' && this.h.mic?.shows() && saidWhole(x.text, all, this.lang!.code, course?.rules ?? PLAIN)) this.sure = window.setTimeout(() => { if (this.queue[this.i] === s && !this.shown) void this.act(false); }, SURE);
+    if (heard && s.kind === 'ask' && this.h.mic?.shows() && saidWhole(x.text, this.said.text, this.lang!.code, this.h.lc.courseOf(this.lang!.code)?.rules ?? PLAIN)) this.sure = window.setTimeout(() => { if (this.queue[this.i] === s && !this.shown) void this.act(); }, SURE);
   }
 
   private drawEnd(card: HTMLElement, lang: Language): void {
@@ -296,8 +323,9 @@ export class SentenceSession {
     const line = (t: string) => body.createEl('p', { cls: 'csrs-sub', text: t });
     body.createDiv({ cls: 'csrs-head', text: this.past.length ? 'Sentences done' : 'No sentences now' });
     if (this.past.length) {
-      const met = new Set(this.past.filter((p) => p.kind === 'met').map((p) => p.card)), back = new Set(this.past.filter((p) => p.kind === 'asked' && !met.has(p.card)).map((p) => p.card));
-      line([met.size ? `${met.size} new` : '', back.size ? `${back.size} returning` : ''].filter(Boolean).join(', '));
+      const of = (k: Past['kind']) => new Set(this.past.filter((p) => p.kind === k).map((p) => p.card));
+      const met = of('met'), asked = of('asked'), brought = this.past.filter((p) => p.kind === 'brought').length, seen = [...of('seen')].filter((c) => !met.has(c) && !asked.has(c)).length;
+      line([met.size ? `${met.size} new` : '', brought ? `${brought} new ${brought === 1 ? 'word' : 'words'} in one you know` : '', seen ? `${seen} seen again` : '', asked.size ? `${asked.size} from memory` : ''].filter(Boolean).join(', '));
     }
     if (!course) line(`There is no course for ${lang.name} yet. It is read from ${lc.coursePath(lang)}.`);
     else if (!course.items.length) line(`${lc.coursePath(lang)} could not be read: ${course.problems[0] ?? 'it has no sentences'}.`);
@@ -316,27 +344,27 @@ export class SentenceSession {
     const x = this.now(), s = this.queue[this.i], mine = this.starts;
     if (!x?.open) return;
     // After it you repeat a new sentence; an answer is only heard.
-    const then = () => { if (mine === this.starts && s === this.queue[this.i] && !this.shown) this.ear.listen(true); };
+    const then = () => { if (mine === this.starts && s === this.queue[this.i] && !this.shown) this.said.listen(true); };
     if (!x.audio) { then(); return; }
-    this.ear.listen(false);
+    this.said.listen(false);
     this.h.play(x.audio, () => window.setTimeout(then, ECHO));
   }
 
   // ---- going on -----------------------------------------------------------------------------------
 
-  /** Enter, or Shift+Enter (`later`). */
-  private async act(later: boolean): Promise<void> {
+  /** On to the answer, or from it with a rating; Enter is Good. */
+  private async act(g: Grade = 3): Promise<void> {
     const s = this.queue[this.i];
     if (!s || this.busy) return;
-    if (s.kind === 'ask' && !this.shown) { window.clearTimeout(this.sure); this.shown = true; this.ear.settle(); this.ear.listen(false); this.h.redraw(); this.hear(); return; }
+    if (s.kind === 'ask' && !this.shown) { window.clearTimeout(this.sure); this.shown = true; this.said.ear.settle(); this.said.listen(false); this.h.redraw(); this.hear(); return; }
+    if (s.kind !== 'ask' && g !== 3) return; // nothing was asked: it comes back anyway
     this.h.stop();
-    if (s.kind === 'meet' && later) { this.goOn('later', courseCard(this.lang!.code, s.item.id), [], s, RETURN_FIRST); return; }
-    const { lc } = this.h, code = this.lang!.code;
-    await this.write('Not saved', () => s.kind === 'meet' ? lc.meetSentence(code, s.item) : lc.review(s.card, later ? 1 : 3, Date.now() - this.shownAt, recallOf(s.schedule, lc.today())), (evs) => {
-      const p = lc.settings.fsrs.sentence, events = evs.map((e) => e.id);
-      if (s.kind === 'meet') { const card = courseCard(code, s.item.id); this.goOn('met', card, events, { kind: 'ask', card, schedule: scheduleCard(lc.today(), [], p) }, RETURN_FIRST); return; }
-      const schedule = scheduleCard(s.schedule.start, lc.state().reviews[s.card] ?? [], p);
-      this.goOn('asked', s.card, events, { ...s, schedule }, returnAfter(schedule));
+    const { lc } = this.h, code = this.lang!.code, card = s.kind === 'meet' ? courseCard(code, s.item.id) : s.card;
+    await this.write('Not saved', () => s.kind === 'meet' ? lc.meetSentence(code, s.item) : s.kind === 'see' ? lc.seeSentence(code, card) : s.kind === 'bring' ? lc.bringWord(code, card, s.swap) : lc.review(card, g, Date.now() - this.shownAt, recallOf(s.schedule, lc.today()), s.swap), (evs) => {
+      const { seenFirst } = lc.settings, st = lc.state(), rec = st.sentences[card];
+      const schedule = scheduleCard(s.kind === 'meet' ? lc.today() : s.schedule.start, st.reviews[card] ?? [], this.params()), after = returnAfter(schedule, g);
+      const back = s.kind !== 'ask' || (rec && showings(rec, seenFirst)) ? rec && afterShowing(rec, seenFirst, lc.today(), schedule) : after === null ? null : { step: { kind: 'ask' as const, card, schedule }, after };
+      this.goOn(s.kind === 'meet' ? 'met' : s.kind === 'see' ? 'seen' : s.kind === 'bring' ? 'brought' : 'asked', card, evs.map((e) => e.id), whatFollows(s, back ?? null, g >= 3, schedule));
     });
   }
 
@@ -354,9 +382,9 @@ export class SentenceSession {
     then(x);
   }
 
-  private goOn(kind: Past['kind'], card: string, events: string[], back: Step, after: number | null): void {
+  private goOn(kind: Past['kind'], card: string, events: string[], back: { step: Step; after: number } | null): void {
     this.past.push({ queue: this.queue, i: this.i, events, kind, card });
-    if (after !== null) this.queue = putBack(this.queue, this.i, back, after);
+    if (back) this.queue = putBack(this.queue, this.i, back.step, back.after);
     this.i++;
     this.arrive();
   }
@@ -374,17 +402,29 @@ export class SentenceSession {
 
   // ---- keys ---------------------------------------------------------------------------------------
 
+  /** For the keyboard reminder: what `key` does now. `voice`: the keys of the voice. */
+  keys(voice: Row[]): Keys {
+    const s = this.queue[this.i], x = this.now(), undo: Row[] = this.past.length || this.said.undoes ? [['Undo', 'Mod+z']] : [], last: Row[] = [...undo, ['Close', 'Escape']];
+    if (!s || !x) return [last];
+    const on: Row[] = s.kind !== 'ask' ? [['Next', 'Enter']] : x.open ? [['Good', 'Enter'], ['Again', 'Shift+Enter'], ['Again, Hard, Good, Easy', '1..4']] : [['Show', 'Enter'], ['Next word', 'Tab']];
+    return [on, [...(x.open && x.audio ? [['Hear it', 'Mod+Enter']] as Row[] : []), ...voice], this.said.keys(), last];
+  }
+
   key(e: KeyboardEvent): void {
     if (e.isComposing || e.altKey) return; // the Enter that ends an accent is not your
     const t = e.target as HTMLElement | null, writing = t?.tagName === 'TEXTAREA', cmd = e.metaKey || e.ctrlKey;
-    if (cmd && letterOf(e) === 'z' && !e.shiftKey) { if (!this.past.length || (writing && this.own)) return; void this.undo(); }
+    if (this.said.key(e)) { /* its own */ }
+    else if (cmd && letterOf(e) === 'z' && !e.shiftKey) { if (!this.past.length || (writing && this.said.line.his)) return; void this.undo(); }
     else if (e.key === 'Enter') {
       if (t?.tagName === 'BUTTON' && !cmd && !e.shiftKey && !e.repeat) return; // the button you went to with Tab
-      if (!e.repeat) { if (cmd) this.hear(); else void this.act(e.shiftKey); }
+      if (!e.repeat) { if (cmd) this.hear(); else void this.act(e.shiftKey ? 1 : 3); }
     }
     else if (cmd) return;
+    else if (/^[1-4]$/u.test(e.key) && !writing && this.shown && this.queue[this.i]?.kind === 'ask') { if (!e.repeat) void this.act(Number(e.key) as Grade); }
+    else if (e.key === 'Tab' && !e.shiftKey && t?.tagName !== 'BUTTON' && this.queue[this.i]?.kind === 'ask' && !this.shown) { if (!e.repeat) this.nextWord(); }
+    else if (e.key === 'Escape' && this.word) { this.word = null; this.h.redraw(); }
     else if (e.key === 'Escape') this.h.close();
-    else if (e.key === ' ' && !writing && t?.tagName !== 'BUTTON') { if (!e.repeat) void this.act(false); }
+    else if (e.key === ' ' && !writing && t?.tagName !== 'BUTTON') { if (!e.repeat) void this.act(); }
     else return;
     e.preventDefault();
   }

@@ -2,7 +2,7 @@
 // Stubs, not Obsidian: this proves what happens when keys are pressed, not how it looks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adapter, doc, notices, page, type El } from './adapter.ts';
+import { adapter, notices, page, type El } from './adapter.ts';
 import { noteVault, plain } from './note-vault.ts';
 
 const FILE_AT = 'l/greek-course.json', CARD = 's:el:c-1';
@@ -13,7 +13,7 @@ const COURSE = { lang: 'el', marks: false, doubled: true, sounds: [['ς', 'σ'],
 
 async function greek(files: Record<string, string> = {}, vocab: Record<string, unknown> = {}) {
   const w = noteVault({ [FILE_AT]: JSON.stringify(COURSE), ...files });
-  w.p.data.vocab = { courseFile: 'l/{language}-course.json', ...vocab };
+  w.p.data.vocab = { courseFile: 'l/{language}-course.json', seenFirst: 1, ...vocab }; // most of these are about what comes after the showings (tests/seen-session.test.ts)
   await w.look();
   return w;
 }
@@ -89,12 +89,12 @@ test('session: one new sentence, answered well: met, Good, Good, done', async ()
   await s.press('Enter'); assert.equal(w.events.length, 3); // nothing left to answer
 });
 
-test('session: Shift+Enter is Again and the sentence comes back; on a new one it is shown whole again, nothing logged', async () => {
+test('session: Shift+Enter is "not yet" and the sentence is shown whole again; on a new one it does nothing', async () => {
   const w = await greek({}, one), s = await run(w), shift = { shiftKey: true };
   await s.press('Enter', shift); assert.equal(w.events.length, 0); assert.match(text(s.el), WATER);
   await s.press('Enter'); await s.press('Enter', shift); assert.match(text(s.el), WATER); assert.equal(w.events.length, 1); // front: only shows
   await s.press('Enter', shift);
-  assert.equal(w.events.at(-1).data.rating, 1); assert.doesNotMatch(text(s.el), /νερό/); assert.match(text(s.el), /I drink water\./);
+  assert.equal(w.events.at(-1).data.rating, 1); assert.match(text(s.el), WATER); assert.match(text(s.el), /Next/);
 });
 
 test('session: what you typed is marked, never graded or logged', async () => {
@@ -172,7 +172,7 @@ test('session: nothing to do says why: no file, a broken one, all met, or the re
 
 test('session: sentences behind the daily minutes are named, with a way to go on', async () => {
   const w = await greek({}, { newSentences: 0, dailyMinutes: 0 });
-  await w.p.engine.logOther(['1', '2', '3'].flatMap((id) => [{ type: 'sentence.met', unit: null, data: { card: `s:el:c-${id}`, lang: 'el', text: id, english: id } }, ...[3, 3].map((rating) => ({ type: 'vocab.review', unit: null, data: { card: `s:el:c-${id}`, rating } }))]));
+  await w.p.engine.logOther(['1', '2', '3'].flatMap((id) => [{ type: 'sentence.met', unit: null, data: { card: `s:el:c-${id}`, lang: 'el', text: id, english: id } }, ...[3, 3].map((rating) => ({ type: 'vocab.review', unit: null, data: { card: `s:el:c-${id}`, rating, seen: 1 } }))]));
   w.p.engine.today = () => '2027-03-01'; w.p.engine.nowIso = () => '2027-03-01T12:00:00'; await w.look();
   const s = await run(w); await s.press('Enter'); await s.press('Enter');
   assert.match(text(s.el), /2 more wait behind your daily minutes/); s.el.button('Keep going').fire('click'); assert.deepEqual(s.calls, ['keep going']);
@@ -187,21 +187,11 @@ const { sentencesPage, languagesPage } = adapter<Record<string, (v: unknown, el:
 async function learn(w: Awaited<ReturnType<typeof greek>>) {
   const el = page(), rated: number[] = [];
   Object.assign(w.p, { flagName: () => '', refreshPanel() {} });
-  const v = Object.assign(Object.create(VocabView.prototype), { plugin: w.p, contentEl: el, mode: 'review', history: [], queue: w.lc.todayWork().queue, i: 0, revealed: false, said: '', picks: new Map(), own: { reset() {} }, voice: { draw() {}, key: () => false, leave() {}, start() {}, stop() {} }, rate: async (g: number) => { rated.push(g); } });
+  const v = Object.assign(Object.create(VocabView.prototype), { reminder: { draw() {}, key: () => false }, plugin: w.p, contentEl: el, mode: 'review', history: [], queue: w.lc.todayWork().queue, i: 0, revealed: false, said: '', picks: new Map(), own: { reset() {} }, make: { reset() {}, leave() {} }, voice: { draw() {}, keys: () => [], key: () => false, leave() {}, start() {}, stop() {} }, rate: async (g: number) => { rated.push(g); } });
   v.draw();
   const press = (key: string, more = {}) => v.onKey({ key, code: key, target: el.querySelector('textarea') ?? el, preventDefault() {}, stopPropagation() {}, ...more });
   return { v, el, press, rated };
 }
-
-test('Learn: a course sentence is asked from its English, answered with Enter or Shift+Enter, and keeps the four ratings', async () => {
-  const w = await greek(); await w.lc.meetSentence('el', w.lc.courseItems('el')[0]);
-  const s = await learn(w);
-  assert.match(text(s.el), /I drink water\./); assert.doesNotMatch(text(s.el), /νερό/);
-  s.press('Enter', { isComposing: true }); assert.doesNotMatch(text(s.el), /νερό/);
-  s.el.querySelector('textarea')!.type('πίνω κρασί'); s.press('Enter');
-  assert.match(text(s.el), /Hard/); assert.deepEqual(s.el.querySelectorAll('.csrs-differs').map((x) => x.text), ['νερό']);
-  s.press('Enter'); s.press('Enter', { shiftKey: true }); s.press('2'); assert.deepEqual(s.rated, [3, 1, 2]);
-});
 
 test('Learn: a sentence you saved yourself is asked as before', async () => {
   const w = await greek(); await w.lc.saveSentence(EL, 'Τρώω ψωμί.', 'mine');
@@ -210,14 +200,14 @@ test('Learn: a sentence you saved yourself is asked as before', async () => {
 
 async function panel(w: Awaited<ReturnType<typeof greek>>, draw = sentencesPage) {
   const el = page(), opened: unknown[] = [];
-  Object.assign(w.p, { running: () => null, wordsNow: () => w.lc.todayWork(), wordMinutes: (n: number) => n / 5, heldBack: () => ({ words: 0, canvases: 0 }), openVocab: (...x: unknown[]) => { opened.push(x); }, data: { ...w.p.data, panel: { lang: 'el' } } });
+  Object.assign(w.p, { running: () => null, wordsNow: () => w.lc.todayWork(), wordMinutes: (n: number) => n / 5, languageMinutes: () => 4, heldBack: () => ({ words: 0, canvases: 0 }), openVocab: (...x: unknown[]) => { opened.push(x); }, data: { ...w.p.data, panel: { lang: 'el' } } });
   draw({ plugin: w.p, head() {}, push() {} }, el);
   return { el, opened };
 }
 
 test('Sentences page: what the session holds, and Start', async () => {
   const w = await greek({}, { newSentences: 2 }); await w.lc.meetSentence('el', w.lc.courseItems('el')[0]);
-  const s = await panel(w); assert.match(text(s.el), /1 returning, 1 new/);
+  const s = await panel(w); assert.match(text(s.el), /1 new, 1 from memory/);
   s.el.querySelector('.csrs-primary')!.fire('click'); assert.deepEqual(s.opened, [['sentences', 'el']]);
   assert.match(text(s.el), /New sentences a day/);
 });
@@ -242,10 +232,10 @@ test('Languages page: the way to the sentences is there before any word is met',
 /** Five due cards a day, twelve older German ones waiting, three Greek course sentences due. */
 async function backlog() {
   const w = await greek({}, { dailyMinutes: 1, newSentences: 0 });
-  const add = (card: string, lang: string, type: string, n: number) => [{ type, unit: null, data: { card, lang, text: card, english: 'x', source: 'mine' } }, ...Array.from({ length: n }, () => ({ type: 'vocab.review', unit: null, data: { card, rating: 3 } }))];
+  const add = (card: string, lang: string, type: string, n: number) => [{ type, unit: null, data: { card, lang, text: card, english: 'x', source: 'mine' } }, ...Array.from({ length: n }, () => ({ type: 'vocab.review', unit: null, data: { card, rating: 3, seen: 1 } }))];
   await w.p.engine.logOther([...Array.from({ length: 12 }, (_, i) => add(`s:de:${i}`, 'de', 'sentence.saved', 2)), ...['1', '2', '3'].map((id) => add(`s:el:c-${id}`, 'el', 'sentence.met', 2))].flat());
   // Answered once more, later: the Greek ones are the least overdue.
-  for (const id of ['1', '2', '3']) w.events.push({ ...plain(w.events.at(-1)), id: `Z${id}`, ts: '2026-12-27T12:00:00+00:00', data: { card: `s:el:c-${id}`, rating: 3 } });
+  for (const id of ['1', '2', '3']) w.events.push({ ...plain(w.events.at(-1)), id: `Z${id}`, ts: '2026-12-27T12:00:00+00:00', data: { card: `s:el:c-${id}`, rating: 3, seen: 1 } });
   w.p.engine.today = () => '2027-06-01'; w.p.engine.nowIso = () => '2027-06-01T12:00:00';
   await w.look();
   return w;
@@ -253,7 +243,6 @@ async function backlog() {
 
 test('session: older words of another language do not keep the sentences away, and the daily minutes still hold', async () => {
   const w = await backlog();
-  assert.equal(w.lc.todayWork().queue.filter((q: any) => q.lang === 'el').length, 0); // what Learn would ask
   assert.deepEqual([w.lc.courseAsks('el').length, w.lc.courseHeld('el')], [3, 0]);
   await w.p.engine.logOther([0, 1, 2, 3].map((i) => ({ type: 'vocab.review', unit: null, data: { card: `s:de:${i}`, rating: 3 } })));
   for (const e of w.events.slice(-4)) e.ts = '2027-06-01T11:00:00+00:00';
@@ -261,21 +250,10 @@ test('session: older words of another language do not keep the sentences away, a
   assert.deepEqual([w.lc.courseAsks('el').length, w.lc.courseHeld('el')], [1, 2]);
 });
 
-test('Learn: a course sentence can be undone from any keyboard, from inside its empty box too; Esc leaves the box, not the tab', async () => {
-  const w = await greek(); await w.lc.meetSentence('el', w.lc.courseItems('el')[0]);
-  const s = await learn(w); let undone = 0, closed = 0; Object.assign(s.v, { undo: async () => { undone++; }, leaf: { detach() { closed++; } } });
-  const box = () => s.el.querySelector('textarea')!, z = { code: 'KeyZ', metaKey: true };
-  box().type('π'); s.press('ζ', z); assert.equal(undone, 0);
-  box().type(''); s.press('ζ', z); assert.equal(undone, 1);
-  box().focus(); s.press('Escape'); assert.equal(closed, 0); assert.notEqual(doc.activeElement, box());
-  s.press('Enter'); s.press('ζ', { code: 'KeyZ' }); assert.equal(undone, 2);
-  s.press('Escape'); assert.equal(closed, 1);
-});
-
 test('Sentences page: a course file that has gone is named, and what was met can still be asked', async () => {
   const w = await greek(); await w.lc.meetSentence('el', w.lc.courseItems('el')[0]); w.disk.delete(FILE_AT); await w.look();
-  const t = text((await panel(w)).el); assert.match(t, /1 returning/); assert.match(t, /l\/greek-course\.json was not found/); assert.doesNotMatch(t, /Learn a few first/);
-  assert.match(text((await panel(w, languagesPage)).el), /1 returning/);
+  const t = text((await panel(w)).el); assert.match(t, /1 from memory/); assert.match(t, /l\/greek-course\.json was not found/); assert.doesNotMatch(t, /Learn a few first/);
+  assert.match(text((await panel(w, languagesPage)).el), /1 from memory/);
 });
 
 test('the vault: a course file that arrives or is completed later is read then; other files are not', async () => {
@@ -304,7 +282,7 @@ test('session: started again while a sentence is being saved, it goes on from th
 
 test('session: Enter on a button presses that button and nothing else; held down it does nothing', async () => {
   const w = await greek({}, one), s = await run(w); await s.press('Enter'); await s.press('Enter');
-  const target = s.el.querySelectorAll('button').find((b) => /Again later/.test(text(b)))!;
+  const target = s.el.querySelectorAll('button').find((b) => /Again/.test(text(b)))!;
   assert.equal((await s.press('Enter', { target })).prevented, false); assert.equal(w.events.length, 1);
   assert.equal((await s.press('Enter', { target, repeat: true })).prevented, true);
 });
@@ -341,9 +319,8 @@ test('session: word by word can be turned off, and a sentence without it looks a
   const s = await run(await greek({}, one)); assert.deepEqual(under(s.el), []); assert.match(text(s.el), WATER);
 });
 
-test('Learn and the Sentences page: word by word on the answer, and the way to turn it off', async () => {
+test('Sentences page: the way to turn word by word off', async () => {
   const w = await greek(glossed()); await w.lc.meetSentence('el', w.lc.courseItems('el')[0]);
-  const s = await learn(w); assert.deepEqual(under(s.el), []); s.press('Enter'); assert.deepEqual(under(s.el), ['I drink', 'water']);
   assert.match(text((await panel(w)).el), /Word by word/);
 });
 
@@ -356,7 +333,6 @@ test('session: the pronunciation stands between a word and its meaning, wherever
   assert.deepEqual(words((await run(await greek(files, { ...one, wordSounds: false }))).el), ['Πίνω|I drink', 'νερό.|water']);
   assert.deepEqual(words((await run(await greek(files, { ...one, wordSounds: false, wordByWord: false }))).el), []);
   const w = await greek(files); await w.lc.meetSentence('el', w.lc.courseItems('el')[0]);
-  const l = await learn(w); assert.doesNotMatch(text(l.el), /neˈɾo/); l.press('Enter'); assert.deepEqual(words(l.el), all);
   assert.match(text((await panel(w)).el), /Pronunciation/); assert.doesNotMatch(text((await panel(await greek(glossed()))).el), /Pronunciation/);
 });
 
@@ -364,13 +340,4 @@ test('session: the controls of the voice stand on every side of a sentence with 
   const s = await run(await greek(withSound(), one)); assert.equal(typeof s.voiced.at(-1), 'function'); s.voiced.at(-1)!(); assert.equal(s.played.length, 2);
   await s.press('Enter'); assert.equal(s.voiced.at(-1), null); await s.press('Enter'); assert.equal(typeof s.voiced.at(-1), 'function');
   assert.equal((await run(await greek({}, one))).voiced.length, 0);
-});
-
-test('Learn: a course sentence has the same controls and keys', async () => {
-  const w = await greek(withSound()); await w.lc.meetSentence('el', w.lc.courseItems('el')[0]);
-  Object.assign(w.lc, { resourceUrl: () => 'a.m4a' });
-  const s = await learn(w); const drawn: unknown[] = [], keys: string[] = [], said: unknown[] = [];
-  Object.assign(s.v, { voice: { draw: (_: El, again: unknown) => { drawn.push(again); }, key: (e: { key: string }) => { keys.push(e.key); return e.key === 'ArrowDown'; }, leave() {}, stop() {}, start(url: string, sentence: boolean) { said.push([url, sentence]); } } });
-  s.v.draw(); assert.equal(drawn.at(-1), null); s.press('ArrowDown', { metaKey: true }); assert.deepEqual(keys, ['ArrowDown']);
-  s.press('Enter'); assert.equal(typeof drawn.at(-1), 'function'); assert.deepEqual(said, [['a.m4a', true]]); // as a sentence: as often and as fast as you set it
 });

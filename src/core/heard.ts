@@ -6,7 +6,7 @@ import type { SoundRules } from './course.ts';
 import { words } from './vocab.ts';
 
 /** How a word sounds, as far as the language's rules say: two words with the same key are not told apart. */
-function soundKey(word: string, code: string, r: SoundRules): string {
+export function soundKey(word: string, code: string, r: SoundRules): string {
   let x = word.normalize('NFC').toLocaleLowerCase(code);
   if (!r.marks) x = x.normalize('NFD').replace(/\p{M}/gu, '');
   for (const [from, to] of r.sounds) x = x.replaceAll(from, to);

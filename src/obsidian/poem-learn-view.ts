@@ -9,13 +9,13 @@ import type CanvasSrsPlugin from './main.ts';
 import { glossOf, meaningLines, setWhen, wordsOf, type Poem } from '../core/poems.ts';
 import { stepsOf, type PoemCard, type PoemItem } from '../core/poem-learn.ts';
 import { previewRatings, recallOf, scheduleCard, type Grade } from '../core/language.ts';
-import { gapLabel } from '../core/steps.ts';
-import { kbd, letterOf, strip } from './parts.ts';
+import { gapLabels, kbd, letterOf, ratingRow, strip } from './parts.ts';
 import { gaps, languageName, written } from './poem-view.ts';
 import { PoemVoice } from './poem-voice.ts';
+import type { Keys, Row } from '../core/keys.ts';
+import { Reminder } from '../shared/reminder.ts';
 
 export const POEM_LEARN_VIEW = 'csrs-poem-learn';
-const GRADES: { g: Grade; label: string }[] = [{ g: 1, label: 'Again' }, { g: 2, label: 'Hard' }, { g: 3, label: 'Good' }, { g: 4, label: 'Easy' }];
 const WORD: Record<string, string> = { new: 'New', learning: 'Learning', due: 'Due' };
 /** meet: all of it is there. letters: the first of each word. asked: nothing is. shown: said, and to be rated. */
 type Stage = 'meet' | 'letters' | 'asked' | 'shown';
@@ -36,6 +36,7 @@ export class PoemLearnView extends ItemView {
   private history: { i: number; events: string[]; added: PoemItem | null }[] = [];
   /** At the end: the line you may give a moment to, and what you have written so far. */
   private moment: { card: PoemCard; text: string } | null = null;
+  private readonly reminder = new Reminder({ prefix: 'csrs', home: () => this.containerEl, keys: () => this.keys() });
 
   constructor(leaf: WorkspaceLeaf, plugin: CanvasSrsPlugin) { super(leaf); this.plugin = plugin; this.voice = new PoemVoice(this.app ?? plugin.app); }
   getViewType(): string { return POEM_LEARN_VIEW; }
@@ -50,7 +51,7 @@ export class PoemLearnView extends ItemView {
     this.contentEl.tabIndex = 0;
     this.draw();
   }
-  async onClose(): Promise<void> { this.hush(); this.queue = []; window.setTimeout(() => this.plugin.refreshPanel(), 0); }
+  async onClose(): Promise<void> { this.reminder.close(); this.hush(); this.queue = []; window.setTimeout(() => this.plugin.refreshPanel(), 0); }
 
   /** `only`: one poem. `extra`: new sentences beyond the day's. */
   begin(only: string | null, extra = 0): void {
@@ -78,6 +79,10 @@ export class PoemLearnView extends ItemView {
   // ---- drawing --------------------------------------------------------------------------------------------
 
   private draw(fresh = false): void {
+    this.drawPage(fresh);
+    this.reminder.draw(() => this.contentEl.querySelector<HTMLElement>('.csrs-poem-learn-top'), 'csrs-poem-icon');
+  }
+  private drawPage(fresh: boolean): void {
     const el = this.contentEl;
     el.empty();
     window.setTimeout(() => { const a = el.ownerDocument.activeElement; if (!a || !el.contains(a)) el.focus({ preventScroll: true }); }, 0);
@@ -150,14 +155,8 @@ export class PoemLearnView extends ItemView {
       return;
     }
     listen();
-    const eng = this.plugin.engine!, fsrs = this.lessons.settings.fsrs, prev = previewRatings(q.schedule, eng.nowIso(), fsrs, this.lessons.reviewsOf(q.card)), row = el.createDiv({ cls: 'csrs-ratings' });
-    for (const { g, label } of GRADES) {
-      const b = row.createEl('button', { cls: `csrs-rate is-${label.toLowerCase()}` });
-      b.createSpan({ cls: 'csrs-rate-label', text: label });
-      b.createSpan({ cls: 'csrs-rate-days', text: gapLabel(prev[g]) });
-      if (this.key('1')) b.createEl('kbd', { text: String(g) });
-      b.onclick = () => void this.rate(g);
-    }
+    const eng = this.plugin.engine!, fsrs = this.lessons.settings.fsrs, prev = previewRatings(q.schedule, eng.nowIso(), fsrs, this.lessons.reviewsOf(q.card));
+    ratingRow(el, gapLabels(prev), (g) => void this.rate(g), { keys: !!this.key('1') });
   }
 
   // ---- the end --------------------------------------------------------------------------------------------
@@ -269,7 +268,20 @@ export class PoemLearnView extends ItemView {
     });
   }
 
+  /** The keyboard reminder: what `onKey` does now, and nothing else. */
+  private keys(): Keys {
+    const q = this.queue[this.i], p = q && this.poem(q), { stage } = this;
+    if (!this.begun) return [];
+    const last: Row[] = [...(this.history.length ? [['Undo', 'z']] as Row[] : []), ['Close', 'Escape']];
+    if (!q) return [last];
+    const hear: Row[] = p && this.voice.can(p) ? [[this.speaking ? 'Stop' : 'Listen', 'l']] : [], note: Row = ['Open the note', 'o'];
+    if (stage === 'meet') return [[['Cover it', ' '], ...hear], [note], last];
+    if (stage === 'shown') return [[['Good', ' '], ['Again, Hard, Good, Easy', '1..4'], ...hear], [note], last];
+    return [[['Show', ' '], ...(stage === 'asked' ? [['First letters', 'h']] as Row[] : q.bucket === 'new' && q.card.kind === 'line' ? [['Look again', 'h']] as Row[] : [])], [note], last];
+  }
+
   private onKey(e: KeyboardEvent): void {
+    if (this.reminder.key(e)) return;
     const t = e.target as HTMLElement | null, q = this.queue[this.i];
     if (!this.begun || e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.isComposing || t?.closest('textarea, input, .modal')) return;
     const k = letterOf(e);

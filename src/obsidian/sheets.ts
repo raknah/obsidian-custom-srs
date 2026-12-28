@@ -8,7 +8,8 @@ import { plural } from './page-canvases.ts';
 import { resume, saveVocab, setNow, shownLanguage } from './page-languages.ts';
 import { pickDrill, PRESETS, type Order } from './drill-modal.ts';
 import { canvasSearchRows } from './browser.ts';
-import { inWordSet, wordSetsOf } from '../core/vocab.ts';
+import { makesNow } from '../core/language.ts';
+import { asideOf, inWordSet, wordSetsOf } from '../core/vocab.ts';
 import type { StudyPlan } from '../core/plans.ts';
 
 export interface SheetParts {
@@ -192,8 +193,9 @@ export function languageSheet(v: SrsView, s: SheetParts): void {
   const g = group(s.body);
   for (const l of p.vocabSettings().languages.filter((x) => x.code)) {
     const on = l.code === shown?.code, x = w?.perLanguage[l.code];
-    const n = x ? x.new + x.learning + x.due + (w.next[l.code]?.length ?? 0) : 0;
-    const r = row(g, { title: l.name || l.code, sub: l.now ? (n ? plural(n, 'card') + ' now' : 'Nothing waiting') : 'Paused: every word keeps its schedule', lead: radio(on), role: 'radio', checked: on, end: 'act', key: `lang ${l.code}`,
+    const n = x ? x.new + x.learning + x.due + (w.next[l.code]?.length ?? 0) + (w.meet[l.code]?.length ?? 0) + makesNow(w, l.code) : 0;
+    const side = asideOf(p.vocabSettings(), l.code) ? 'On the side, ' : '', much = n ? `${plural(n, 'card')} now` : side ? 'nothing due' : 'Nothing waiting';
+    const r = row(g, { title: l.name || l.code, sub: l.now ? `${side}${much}` : 'Paused: every word keeps its schedule', lead: radio(on), role: 'radio', checked: on, end: 'act', key: `lang ${l.code}`,
       on: () => { if (!l.now) { resume(v, l.code); return; } p.data.panel = { ...p.data.panel, lang: l.code }; void p.saveSettings(); v.closeSheet(); } });
     rowAction(r, `${l.now ? 'Pause' : 'Resume'} ${l.name}`, l.now ? 'pause' : 'play', () => setNow(v, l.code, !l.now));
   }

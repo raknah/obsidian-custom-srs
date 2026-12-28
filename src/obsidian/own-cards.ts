@@ -45,6 +45,8 @@ export class OwnCards {
   /** Draws the comment and the button again without touching the text box you are typing in. */
   private update: (() => void) | null = null;
   act: (() => void) | null = null;
+  /** What `act` does now, as its button says. */
+  get does(): string { return this.comment?.of === this.text.trim() && this.text.trim() ? 'Keep it' : 'Check it'; }
 
   constructor(h: OwnHost) { this.h = h; }
 
@@ -86,7 +88,7 @@ export class OwnCards {
       const t = this.text.trim(), k = this.comment?.of === t ? this.comment : null;
       go.disabled = !t;
       go.empty();
-      go.createSpan({ text: k ? 'Keep it' : 'Check it' });
+      go.createSpan({ text: this.does });
       kbd(go, '↵');
       this.say(line, k, w);
     };

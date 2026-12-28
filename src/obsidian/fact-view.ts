@@ -9,13 +9,14 @@ import { FLAGS } from '../core/replay.ts';
 import type { FactItem } from '../core/facts.ts';
 import type { NoteCard } from '../core/notecards.ts';
 import { previewRatings, recallOf, scheduleCard, type Grade } from '../core/language.ts';
-import { gapLabel } from '../core/steps.ts';
-import { kbd, keyButton, letterOf, strip } from './parts.ts';
+import { stepOver } from '../core/steps.ts';
+import { gapLabels, keyButton, letterOf, ratingRow, strip } from './parts.ts';
+import type { Keys, Row } from '../core/keys.ts';
+import { Reminder } from '../shared/reminder.ts';
 
 export const FACT_VIEW = 'csrs-facts';
 /** What follows the last fact: the canvases, when Learn was pressed on Today. */
 export type Then = { label: string; detail: string; run: () => void } | null;
-const GRADES: { g: Grade; label: string }[] = [{ g: 1, label: 'Again' }, { g: 2, label: 'Hard' }, { g: 3, label: 'Good' }, { g: 4, label: 'Easy' }];
 const WORD: Record<string, string> = { new: 'New', learning: 'Learning', due: 'Due' };
 /** Answers longer than this, or of several lines, are set like a page and not like a headline. */
 const SHORT = 160;
@@ -36,6 +37,7 @@ export class FactView extends ItemView {
   /** What the note said when the card was drawn: a note saved again without a change draws nothing anew. */
   private drawnAs = '';
   private drawing: Component | null = null;
+  private readonly reminder = new Reminder({ prefix: 'csrs', home: () => this.containerEl, keys: () => this.keys() });
 
   constructor(leaf: WorkspaceLeaf, plugin: CanvasSrsPlugin) { super(leaf); this.plugin = plugin; }
   getViewType(): string { return FACT_VIEW; }
@@ -50,7 +52,7 @@ export class FactView extends ItemView {
     this.contentEl.tabIndex = 0;
     this.draw();
   }
-  async onClose(): Promise<void> { this.forget(); this.queue = []; window.setTimeout(() => this.plugin.refreshPanel(), 0); }
+  async onClose(): Promise<void> { this.reminder.close(); this.forget(); this.queue = []; window.setTimeout(() => this.plugin.refreshPanel(), 0); }
   private forget(): void { if (this.drawing) { this.removeChild(this.drawing); this.drawing = null; } }
 
   begin(deck: string | null, then: Then): void {
@@ -71,6 +73,11 @@ export class FactView extends ItemView {
   // ---- drawing ------------------------------------------------------------------------------------
 
   private draw(): void {
+    this.drawCard();
+    const el = this.contentEl;
+    this.reminder.draw(() => el.querySelector<HTMLElement>('.csrs-vtools') ?? el.querySelector<HTMLElement>('.csrs-vtop')?.createSpan({ cls: 'csrs-vtools' }) ?? null);
+  }
+  private drawCard(): void {
     const el = this.contentEl;
     this.forget();
     el.empty();
@@ -101,18 +108,9 @@ export class FactView extends ItemView {
     const page = c.back.length > SHORT || c.back.includes('\n');
     this.markdown(body.createDiv({ cls: `csrs-fact-a markdown-rendered${page ? ' is-long' : ''}` }), c.back, c.path);
     const prev = previewRatings(q.schedule, this.plugin.engine.nowIso(), this.fc.settings.fsrs, this.fc.state().reviews[q.fact] ?? []);
-    const row = card.createDiv({ cls: 'csrs-ratings' });
-    for (const { g, label } of GRADES) {
-      const b = row.createEl('button', { cls: `csrs-rate is-${label.toLowerCase()}` });
-      b.createSpan({ cls: 'csrs-rate-label', text: label });
-      b.createSpan({ cls: 'csrs-rate-days', text: gapLabel(prev[g]) });
-      b.createEl('kbd', { text: String(g) });
-      b.onclick = () => void this.rate(g);
-    }
-    if (!Platform.isMobile) this.hint(card, [['Space', 'good'], ['O', 'open note'], ['X', 'set aside'], ['Z', 'undo'], ['Esc', 'close']]);
+    ratingRow(card, gapLabels(prev), (g) => void this.rate(g));
   }
   private markdown(el: HTMLElement, text: string, path: string): void { void MarkdownRenderer.render(this.app, text, el, path, this.drawing!).catch(() => el.setText(text)); }
-  private hint(card: HTMLElement, keys: [string, string][]): void { const h = card.createDiv({ cls: 'csrs-hint' }); for (const [k, what] of keys) { const s = h.createSpan(); kbd(s, k); s.createSpan({ text: what }); } }
 
   private tools(top: HTMLElement, q: FactItem, c: NoteCard): void {
     const t = top.createSpan({ cls: 'csrs-vtools' });
@@ -129,6 +127,7 @@ export class FactView extends ItemView {
   /** A card with only words and buttons. */
   private closing(el: HTMLElement, title: string, ...lines: string[]): HTMLElement {
     const card = el.createDiv({ cls: 'csrs-vcard' });
+    if (this.begun) card.createDiv({ cls: 'csrs-vtop' }).createSpan({ text: 'Facts' });
     const body = card.createDiv({ cls: 'csrs-vbody' }).createDiv({ cls: 'csrs-finish' });
     if (this.answers) setIcon(body.createDiv({ cls: 'csrs-done-icon' }), 'check');
     body.createDiv({ cls: 'csrs-head is-small', text: title });
@@ -151,7 +150,7 @@ export class FactView extends ItemView {
   // ---- answering ------------------------------------------------------------------------------------
 
   private reveal(): void { if (this.revealed || !this.queue[this.i]) return; this.revealed = true; this.turning = true; this.draw(); this.turning = false; }
-  private next(): void { this.i++; this.revealed = false; this.shownAt = Date.now(); }
+  private next(): void { this.i++; this.queue = stepOver(this.queue, this.i, (x) => (x.bucket === 'learning' ? x.schedule.dueAt : null), Date.now()); this.revealed = false; this.shownAt = Date.now(); }
 
   /** One thing at a time: a second press while something is being written does nothing. */
   private async once(what: string, task: () => Promise<void>): Promise<void> {
@@ -203,7 +202,16 @@ export class FactView extends ItemView {
     });
   }
 
+  /** The keyboard reminder: what `onKey` does now, and nothing else. */
+  private keys(): Keys {
+    if (!this.begun) return [];
+    const last: Row[] = [...(this.history.length ? [['Undo', 'z']] as Row[] : []), ['Close', 'Escape']];
+    if (!this.queue[this.i]) return [this.then ? [[this.then.label, 'Enter']] : [], last];
+    return [this.revealed ? [['Good', ' '], ['Again, Hard, Good, Easy', '1..4']] : [['Show', ' ']], [['Open the note', 'o'], ['Set aside', 'x'], ['Flag', 'Mod+1..7']], last];
+  }
+
   private onKey(e: KeyboardEvent): void {
+    if (this.reminder.key(e)) return;
     const q = this.queue[this.i], t = e.target as HTMLElement | null;
     if (!this.begun || (t && /^(TEXTAREA|INPUT|SELECT)$/u.test(t.tagName))) return;
     if ((e.metaKey || e.ctrlKey) && !e.altKey && /^[1-7]$/u.test(e.key) && q) {

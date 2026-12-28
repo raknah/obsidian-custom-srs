@@ -6,7 +6,7 @@ import { courseCard, courseNext, parseCourse } from '../src/core/course.ts';
 import { languageToday, replayLanguage, scheduleCard } from '../src/core/language.ts';
 import { DEFAULT_VOCAB, type VocabSettings } from '../src/core/vocab.ts';
 
-const S: VocabSettings = { ...DEFAULT_VOCAB, languages: [{ code: 'el', name: 'Greek', dir: 'ltr', now: true }] };
+const S: VocabSettings = { ...DEFAULT_VOCAB, seenFirst: 1, languages: [{ code: 'el', name: 'Greek', dir: 'ltr', now: true }] };
 let n = 0;
 const ev = (type: string, ts: string, data: Record<string, unknown>): SrsEvent =>
   ({ v: 1, id: `01J${String(++n).padStart(23, '0')}`, ts: `${ts}T09:00:00+02:00`, dev: 'test', type, unit: null, data });
@@ -49,7 +49,7 @@ test('course: a met sentence is a new sentence card at once, two Goods graduate 
   const m = met('1', 'Πίνω νερό.', '2026-12-26'), card = courseCard('el', '1');
   const work = languageToday(replayLanguage([m]), [], S, '2026-12-26');
   assert.deepEqual(work.queue.map((q) => [q.card, q.kind, q.bucket, q.sentence?.source, q.sentence?.english]), [[card, 'sentence', 'new', 'course', 'x']]);
-  const r = () => ev('vocab.review', '2026-12-26', { card, rating: 3 });
+  const r = () => ev('vocab.review', '2026-12-26', { card, rating: 3, seen: 1 });
   const st = replayLanguage([m, r(), r()]);
   assert.equal(scheduleCard('2026-12-26', st.reviews[card]).state, 'review');
   assert.equal(replayLanguage([m, ev('vocab.undone', '2026-12-26', { events: [m.id] })]).sentences[card], undefined);
