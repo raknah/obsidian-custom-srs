@@ -85,9 +85,9 @@ Requests to Wikimedia, Tatoeba and Openverse name the program as `CustomSRS-Obsi
 
 - The computer's name, used to name this device's history file, which is inside your vault and syncs with it.
 - The clipboard, when you run that command.
-- Two optional helper programs from the author's own computer. They are not part of this download. The plugin looks for them in *Library/Application Support/Custom SRS* in your home folder and runs them if they are there.
-  - *word-meaning* gets the word and asks the Mac's own dictionary. It uses no network.
-  - *sentence-ear* writes down what you say in a sentence session. It uses **the microphone**, only with the microphone switched on in the session (off by default, and without this program there is no button for it), and the speech is recognised on the Mac. If macOS does not have the language's speech model yet, it downloads it from Apple.
+- Two optional programs that are not part of this download. The plugin looks for them in *Library/Application Support/Custom SRS* in your home folder and runs them if they are there.
+  - *word-meaning*, from the author's own computer, gets the word and asks the Mac's own dictionary. It uses no network.
+  - *sentence-ear*, [the microphone](languages.md#speak-instead-of-typing), writes down what you say in a sentence session. It uses **the microphone**, only with the microphone switched on in the session (off by default, and without this program there is no button for it), and the speech is recognised on the Mac. If macOS does not have the language's speech model yet, it downloads it from Apple.
 - Files you pick or drop yourself.
 
 ## Uninstalling

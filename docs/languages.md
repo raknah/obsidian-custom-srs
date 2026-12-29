@@ -11,6 +11,7 @@
 - [Basic words](#basic-words)
 - [Sentences](#sentences)
 - [Sentences in order](#sentences-in-order)
+- [Speak instead of typing](#speak-instead-of-typing)
 - [Your own sentences](#your-own-sentences)
 - [A language on the side](#a-language-on-the-side)
 - [More words in English](#more-words-in-english)
@@ -135,7 +136,7 @@ With a **course file** you learn from whole sentences, in an order where each ad
 
 ![Greek sentences are shown whole with the sound and meaning of each word, then asked from the English, and one returns with a new word in it](../images/sentences.gif)
 
-The film was made before sentences had four ratings. Its microphone and voice are not part of the download.
+The film was made before sentences had four ratings. Its microphone is [added separately](#speak-instead-of-typing), and its voice is not part of the download.
 
 - **A new sentence** is shown whole a few times before you are asked: its English, and the sentence with the sound and meaning of each word under it. Repeat it aloud. You can also write it. **Enter** goes on. The dots at the top count: twice for a sentence made of words you have met, once more for each new word, at most five times, and three in a day.
 - **Then only the English is shown.** Say it first. **Tab** gives you the next word if you are stuck. **Enter** shows the sentence and puts dots under what you wrote differently.
@@ -173,6 +174,16 @@ For another language, write a file of the same shape:
 Each sentence needs an `id` of its own and either a `word` or a `structure` in `adds`. `gloss` and `ipa` are optional, with one entry for each word. `"marks": true` means that accents and umlauts count when your text is compared. `"names": ["Anna"]` lists words that are never marked.
 
 A course can also bring its words, so that they get cards: `words` in a sentence names the dictionary form behind each word (or `null`), and `lexicon` at the top of the file says what each of those is. `swaps` in a sentence holds its versions with another word, each written out whole. The Greek file shows all three.
+
+## Speak instead of typing
+
+On a Mac with Apple silicon and macOS 26 you can say your sentences. This needs one small program besides the plugin. Paste this into Terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/raknah/custom-srs-microphone/main/install.sh | sh
+```
+
+Then start a lesson with sentences and press the microphone at the top right. What you say appears in the line, and a sentence said right shows itself. Your speech is recognised on your Mac and goes nowhere else. [Its page](https://github.com/raknah/custom-srs-microphone#readme) has the keys, the source, and how to remove it.
 
 ## Your own sentences
 
