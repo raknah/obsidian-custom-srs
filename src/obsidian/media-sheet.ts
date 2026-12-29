@@ -12,7 +12,7 @@ import type { Concept, Language } from '../core/vocab.ts';
 import { obsidianHttp } from './language.ts';
 import { plainEnglish } from '../core/new-word.ts';
 import { addCredits, PicturePicker, typeOf, type SavedPicture } from './picture-picker.ts';
-import { kbd } from './parts.ts';
+import { AS_TYPED, kbd } from './parts.ts';
 
 /** A list of recordings with ticks: the thing's sounds, or one language's recordings. */
 interface Sounds { found: MediaCandidate[]; chosen: Set<MediaCandidate>; busy: boolean; message: string; box: HTMLElement | null }
@@ -125,7 +125,7 @@ export class MediaModal extends Modal {
     box.dataset.lang = l.code;
     const row = box.createDiv({ cls: 'csrs-sheet-ipa' });
     row.createSpan({ cls: 'csrs-muted', text: 'IPA' });
-    p.ipaEl = row.createEl('input', { type: 'text', cls: 'csrs-ipa', attr: { 'aria-label': `IPA, ${l.name}`, placeholder: 'looking…', spellcheck: 'false' } });
+    p.ipaEl = row.createEl('input', { type: 'text', cls: 'csrs-ipa', attr: { 'aria-label': `IPA, ${l.name}`, placeholder: 'looking…', ...AS_TYPED } });
     p.ipaEl.value = p.ipa;
     p.ipaEl.oninput = () => { p.ipa = p.ipaEl!.value; this.drawFoot(); };
     p.ipaNoteEl = row.createSpan({ cls: 'csrs-muted csrs-small' });

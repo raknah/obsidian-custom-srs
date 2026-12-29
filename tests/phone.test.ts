@@ -185,15 +185,15 @@ test('the phone does not write while its own log cannot be read', async () => {
 import { adapter, obsidian, page, TFile } from './adapter.ts';
 
 /** Custom SRS on a phone: there is no Node (tests/adapter.ts refuses fs, os and path), and files go through Obsidian. */
-async function onPhone(run: (p: any, d: ReturnType<typeof disk>, saved: any[]) => Promise<void>, settings: unknown = { folder: '.srs', logSeen: true }) {
+async function onPhone(run: (p: any, d: ReturnType<typeof disk>, saved: any[]) => Promise<void>, settings: unknown = { folder: '.srs', logSeen: true }, local: Record<string, unknown> = {}) {
   Object.assign(obsidian.Platform, { isMobile: true, isPhone: true, isIosApp: true });
   try {
-    const Main = adapter<{ default: new (app: unknown) => any }>('src/obsidian/main.ts').default, d = disk(), local: Record<string, unknown> = {}, saved: any[] = [];
+    const Main = adapter<{ default: new (app: unknown) => any }>('src/obsidian/main.ts').default, d = disk(), saved: any[] = [];
     const p = new Main({
       vault: { adapter: d, getFiles: () => [new TFile(A.path)], getMarkdownFiles: () => [], cachedRead: async () => JSON.stringify(A.json), on: () => ({}), getAbstractFileByPath: () => null }, metadataCache: { on: () => ({}) },
       workspace: { onLayoutReady() {}, on: () => ({}), getLeavesOfType: () => [] }, loadLocalStorage: (k: string) => local[k] ?? null, saveLocalStorage: (k: string, v: unknown) => { local[k] = v; },
     });
-    p.loadData = async () => settings; p.saveData = async (x: unknown) => { saved.push(JSON.parse(JSON.stringify(x))); };
+    p.loadData = async () => (typeof settings === 'function' ? settings() : settings) && JSON.parse(JSON.stringify(typeof settings === 'function' ? settings() : settings)); p.saveData = async (x: unknown) => { saved.push(JSON.parse(JSON.stringify(x))); };
     p.paintWindow = () => {}; p.refresh = () => {};
     await run(p, d, saved);
   } finally { Object.assign(obsidian.Platform, { isMobile: false, isPhone: false, isIosApp: false }); }
@@ -271,4 +271,155 @@ test('an answer to a fact or to a poem is a last answer too, undone or not, as f
     w.sync(phone, mac, /iphone/); await m.pull();
     assert.deepEqual(m.others(), [{ name: 'iPhone', at: r.ts }], kind);
   }
+});
+
+// ---- two devices at once: nothing both of them write ------------------------------------------------------
+
+const J = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The events of a type in a phone's own log. */
+const told = (d: ReturnType<typeof disk>, dev: string, type: string): any[] => (d.files.get(`.srs/log.${dev}.jsonl`) ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === type);
+
+test('a phone never writes data.json: what is changed there goes through its own log, and the computer takes it over', async () => {
+  const w = devices(), mac = new MemStore(), m = w.mk(mac, 'surface-0001'), local: Record<string, unknown> = {};
+  await m.open([A]);
+  let file: any = { folder: '.srs', logSeen: true, vocab: { listenTimes: 3, dailyMinutes: 20 }, recallView: 'off' };
+  let events: any[] = [], dev = '';
+  await onPhone(async (p, d, saved) => {
+    d.dirs.add('.srs'); for (const [f, t] of mac.files) d.files.set(f, t);
+    await p.onload(); await p.start(); dev = p.device;
+    p.data.vocab = { ...p.data.vocab, listenTimes: 1, mic: true }; p.data.panel = { lang: 'el' }; await p.saveSettings(); await pause(5);
+    assert.deepEqual(saved, []); // the shared file is left alone
+    events = told(d, dev, 'settings.changed');
+    assert.deepEqual(J(p.engine.state.findings), []); // and no page warns of it
+    assert.deepEqual(events.map((e) => e.data.changes), [[{ path: ['vocab', 'listenTimes'], was: 3, now: 1 }]]); // the language shown and the microphone are this device's own
+  }, () => file, local);
+  // Started again before the computer has been on: nothing is forgotten.
+  await onPhone(async (p) => {
+    await p.onload();
+    assert.deepEqual([p.data.vocab.listenTimes, p.data.vocab.mic, p.data.panel.lang, p.data.vocab.dailyMinutes], [1, true, 'el', 20]);
+  }, () => file, local);
+  // The computer: once, and not over what was changed there meanwhile.
+  const { takeChanges } = adapter<any>('src/core/settings-relay.ts');
+  file.vocab.dailyMinutes = 30;
+  const next = takeChanges(file, events, 'surface-0001');
+  assert.deepEqual(J(next.vocab), { listenTimes: 1, dailyMinutes: 30 });
+  assert.equal(takeChanges(next, events, 'surface-0001'), null);
+  assert.equal(takeChanges({ ...file, vocab: { listenTimes: 5 } }, events, 'surface-0001').vocab.listenTimes, 5);
+  // Taken over there and changed again there: the phone follows.
+  file = { ...J(next), vocab: { listenTimes: 2, dailyMinutes: 30 } };
+  await onPhone(async (p) => { await p.onload(); assert.deepEqual([p.data.vocab.listenTimes, p.data.panel.lang], [2, 'el']); }, () => file, local);
+});
+
+test('a sentence kept on the phone is a card at once; its line in the shared note is written by the computer, once', async () => {
+  const note = '# German sentences\n\n- Das ist gut.\n', v = noteVault({ 'w/Hund.md': word('Hund'), 'l/german.md': note });
+  await v.look();
+  v.p.engine.keeps = false;
+  const de = { code: 'de', name: 'German', dir: 'ltr' };
+  assert.equal(await v.lc.saveSentence(de, 'Der Hund schläft heute.', 'mine', 'The dog is asleep today.'), true);
+  assert.equal(v.disk.get('l/german.md'), note);
+  const mine = () => Object.values(v.lc.state().sentences).filter((x: any) => x.text === 'Der Hund schläft heute.');
+  assert.equal(mine().length, 1);
+  await v.restart(); assert.equal(mine().length, 1); // no line yet does not mean it was deleted
+  assert.equal(await v.lc.sentenceEnglish(de, 'Der Hund schläft heute.'), 'The dog is asleep today.');
+  v.p.engine.keeps = true;
+  await v.restart(); await v.lc.writeWaiting(); await v.lc.writeWaiting();
+  assert.equal(v.disk.get('l/german.md')!.split('Der Hund schläft heute.').length, 2);
+  assert.match(v.disk.get('l/german.md')!, /Das ist gut/);
+  assert.equal(mine().length, 1);
+  // From now on it is a line like any other: deleted there, the card is gone.
+  v.disk.set('l/german.md', note); await v.look();
+  assert.equal(mine().length, 0);
+});
+
+test('a second copy of a word note that iCloud made is no second word, and is shown in Vault check', async () => {
+  const v = noteVault({ 'w/Hund.md': word('Hund') });
+  await v.look(); await v.study('w/Hund.md', 2);
+  v.disk.set('w/Hund 2.md', word('Hund', 'x: 1\n')); v.disk.set('w/Katze 2.md', word('Katze'));
+  const n = v.events.length; await v.look();
+  assert.deepEqual(v.events.slice(n).map((e) => e.data.path), ['w/Katze 2.md']);
+  assert.deepEqual(J(v.lc.check().copies), ['w/Hund 2.md']);
+  assert.equal(v.reviews('w/Hund.md'), 2);
+});
+
+test('a session left open follows the other device: what was answered there is not asked again', () => {
+  const { VocabView } = adapter<{ VocabView: { prototype: any } }>('src/obsidian/vocab-view.ts');
+  let drawn = 0;
+  const q = (card: string) => ({ card, lang: 'de', bucket: 'due', schedule: {} });
+  const v = Object.assign(Object.create(VocabView.prototype), { mode: 'review', i: 1, queue: [q('a'), q('b'), q('c'), { meet: true, concept: 'k', lang: 'el' }, q('d')], revealed: false, begun: true, history: [{}], next() {}, draw() { drawn++; } });
+  v.elsewhere({ cards: new Set(['a', 'c']), met: new Set(['k:el']) });
+  assert.deepEqual([v.queue.map((x: any) => x.card ?? x.concept), drawn], [['a', 'b', 'd'], 0]); // the card on screen stays as it is
+  v.revealed = true; v.elsewhere({ cards: new Set(['b']), met: new Set() });
+  assert.equal(v.queue.length, 3); // you have seen its answer: you may rate it
+  v.revealed = false; v.elsewhere({ cards: new Set(['b']), met: new Set() });
+  assert.deepEqual([v.queue.map((x: any) => x.card), drawn], [['a', 'd'], 1]);
+});
+
+test('coming back to the app reads the other logs even when they look unchanged; a session with words does not keep them out', async () => {
+  const w = devices(), mac = new MemStore(), m = w.mk(mac, 'surface-0001');
+  await m.open([A]); await m.markReviewed(A.path);
+  await onPhone(async (p, d) => {
+    d.dirs.add('.srs'); for (const [f, t] of mac.files) d.files.set(f, t);
+    await p.onload(); await p.start();
+    await m.rate(A.path, 'easy', 1000);
+    const log = '.srs/log.surface-0001.jsonl', stat = d.stat; let asked = 0;
+    d.stat = async () => ({ type: 'file', ctime: 0, mtime: 1, size: 1 }) as any; // iOS may show the old file until it is read
+    const read = d.read; d.read = async (f: string) => { if (f === log) asked++; return read(f); };
+    p.running = () => ({ title: 'New words' });
+    await pause(20); asked = 0; // the look at start-up is over
+    await p.pull(true); const first = asked; assert.ok(first >= 1);
+    d.files.set(log, mac.files.get(log)!); await p.pull(true);
+    assert.equal(p.engine.canvasOf(A.path).reviews.length, 1);
+    d.stat = stat;
+  });
+});
+
+test('a phone whose settings are still in iCloud waits for them and then starts by itself', async () => {
+  const w = devices(), mac = new MemStore(), m = w.mk(mac, 'surface-0001'); await m.open([A]);
+  let file: any = null;
+  await onPhone(async (p, d, saved) => {
+    d.dirs.add('.srs'); for (const [f, t] of mac.files) d.files.set(f, t);
+    await p.onload(); await p.start();
+    assert.equal(p.engine, null); assert.ok(p.loadError);
+    await p.settingsHere(); assert.equal(p.engine, null);
+    file = { folder: '.srs', logSeen: true }; await p.settingsHere();
+    assert.ok(p.engine); assert.equal(p.loadError, null); assert.deepEqual(saved, []);
+  }, () => file);
+});
+
+test('the computer takes over what a phone changed as soon as its log comes: written once, and used at once', async () => {
+  const Main = adapter<{ default: { prototype: any } }>('src/obsidian/main.ts').default, { SharedFile } = adapter<any>('src/core/settings-merge.ts');
+  let disk: any = { folder: '.srs', vocab: { listenTimes: 3 } }, writes = 0, waiting = 0;
+  const e = { id: '1', dev: 'iphone-11a5', type: 'settings.changed', data: { key: 'K1', changes: [{ path: ['vocab', 'listenTimes'], was: 3, now: 1 }, { path: ['folder'], was: '.srs', now: 'x' }] } };
+  const events: any[] = [];
+  const p = Object.assign(Object.create(Main.prototype), { app: { workspace: { getLeavesOfType: () => [] } }, device: 'surface-0001', languages: { readAgainSoon() {}, writeWaiting: async () => { waiting++; } }, session: null, paintCustomColors() {}, refresh() {}, serial: async (f: () => unknown) => f(),
+    file: new SharedFile(async () => J(disk), async (d: unknown) => { writes++; disk = J(d); }),
+    engine: { events, keeps: true, arrived: [], pull: async () => { if (events.length) return 0; events.push(e); p.engine.arrived = [e]; return 1; } } });
+  p.data = await p.file.load();
+  await p.pull(); await p.pull();
+  assert.deepEqual(disk, { folder: '.srs', vocab: { listenTimes: 1 }, synced: { 'iphone-11a5': 'K1' } });
+  assert.deepEqual([p.data.vocab.listenTimes, writes, waiting], [1, 1, 1]);
+});
+
+test('a small page: the panel is a whole page on a phone and stays in the sidebar on a computer; explanations stay on the computer', async () => {
+  const Main = adapter<{ default: { prototype: any } }>('src/obsidian/main.ts').default, { row } = adapter<any>('src/obsidian/parts.ts');
+  const root = { id: 'root' }, side = { id: 'side' };
+  const go = async (phone: boolean, open: 'drawer' | 'page' | null, atEmpty: boolean) => {
+    obsidian.Platform.isMobile = obsidian.Platform.isPhone = phone;
+    try {
+      const did: string[] = [], leaf = (name: string, where: unknown, type = 'x') => ({ name, getRoot: () => where, detach: () => did.push(`${name} closed`), setViewState: async () => { did.push(`${name} filled`); }, view: { getViewType: () => type } });
+      const mine = open && leaf(open, open === 'page' ? root : side);
+      const workspace = { rootSplit: root, getLeavesOfType: () => (mine ? [mine] : []), getMostRecentLeaf: () => leaf('here', root, atEmpty ? 'empty' : 'markdown'), getLeaf: () => leaf('new tab', root), getRightLeaf: () => leaf('sidebar', side), revealLeaf: async (l: { name: string }) => { did.push(`${l.name} shown`); } };
+      await Main.prototype.openView.call({ app: { workspace } });
+      return did;
+    } finally { obsidian.Platform.isMobile = obsidian.Platform.isPhone = false; }
+  };
+  assert.deepEqual(await go(true, 'drawer', false), ['drawer closed', 'new tab filled', 'new tab shown']);
+  assert.deepEqual(await go(true, null, true), ['here filled', 'here shown']); // an empty tab is used, not left behind
+  assert.deepEqual(await go(true, 'page', false), ['page shown']);
+  assert.deepEqual(await go(false, null, true), ['sidebar filled', 'sidebar shown']);
+  assert.deepEqual(await go(false, 'drawer', true), ['drawer shown']);
+  const texts = (phone: boolean) => { obsidian.Platform.isPhone = phone; try { const el = page(); row(el, { title: 'New word', hint: 'One you came across' }); row(el, { title: 'Words', sub: '10 met', hint: 'x' }); return el.all().map((e: any) => e.text).filter(Boolean); } finally { obsidian.Platform.isPhone = false; } };
+  assert.deepEqual(texts(true), ['New word', 'Words', '10 met']);
+  assert.deepEqual(texts(false), ['New word', 'One you came across', 'Words', '10 met']);
 });

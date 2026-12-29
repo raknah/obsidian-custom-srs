@@ -207,7 +207,7 @@ export function languageSheet(v: SrsView, s: SheetParts): void {
     if (study.on) rowAction(r, `Pause ${base.name}`, 'pause', () => setNow(v, base.code, false));
   }
   const m = group(s.body);
-  row(m, { title: 'Add a language', sub: 'Your words and pictures carry over', lead: 'plus', end: 'out', on: () => p.openSettings('languages') });
+  row(m, { title: 'Add a language', hint: 'Your words and pictures carry over', lead: 'plus', end: 'out', on: () => p.openSettings('languages') });
 }
 
 export function setSheet(v: SrsView, s: SheetParts): void {

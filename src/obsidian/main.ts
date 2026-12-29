@@ -3,14 +3,15 @@
  * Reads canvases through the vault API and never writes one. Its own files live in a hidden `.srs/` (DEFAULT).
  */
 import { embeddedNotes } from '../core/embed.ts';
-import { FileSystemAdapter, FileView, Menu, Notice, Platform, Plugin, TAbstractFile, TFile, TFolder, normalizePath, setIcon, type WorkspaceLeaf } from 'obsidian';
+import { FileSystemAdapter, FileView, Menu, Notice, Platform, Plugin, TAbstractFile, TFile, TFolder, normalizePath, setIcon, requireApiVersion, type WorkspaceLeaf } from 'obsidian';
 import { Engine } from '../core/engine.ts';
 import { logPlace, SerialQueue, SrsFiles } from '../core/files.ts';
 import { deviceOfLogFile, LOG_FILE_RX, validDevice } from '../core/log.ts';
 import { folderRenameOf, movePath, moveVocabFolders, renameInList, renameInSubjects } from '../core/folders.ts';
 import type { Scope } from '../core/groups.ts';
 import type { VaultCanvas } from '../core/integrity.ts';
-import { SharedFile } from '../core/settings-merge.ts';
+import { isObject, SharedFile, type Change, type Json } from '../core/settings-merge.ts';
+import { keep, keptFrom, takeChanges, trimmed, withKept, type Kept } from '../core/settings-relay.ts';
 import { VaultStore } from './vault-store.ts';
 import { DEFAULT_EXAM, DEFAULT_SCOPE } from './scope.ts';
 import { SrsView, VIEW_TYPE } from './view.ts';
@@ -36,7 +37,7 @@ import { WordDesk } from './words-api.ts';
 import { VocabView, VOCAB_VIEW, type Mode, type VocabStart } from './vocab-view.ts';
 import { DrillModal } from './drill-modal.ts';
 import { FLAGS } from '../core/replay.ts';
-import { makesNow, type LanguageToday } from '../core/language.ts';
+import { answeredIn, makesNow, type LanguageToday } from '../core/language.ts';
 import { AddLanguageModal, BasicWordsModal, ImportModal } from './vocab-modals.ts';
 import { MediaModal } from './media-sheet.ts';
 import { NewWordModal } from './new-word-modal.ts';
@@ -111,6 +112,8 @@ const DEFAULT_DATA: PluginData = { folder: HIDDEN_FOLDER };
  *  with the first log. A vault set up before 2026-12-23 has no such record and keeps the fallbacks it has always had. */
 const FRESH_DATA: Readonly<PluginData> = { folder: HIDDEN_FOLDER, subjects: GENERAL_SUBJECTS, scope: { haem: [], path: [], epi: [] }, scheduler: { examDate: null } };
 const DEVICE_KEY = 'canvas-srs-device';
+/** On a phone: settings of its own, and those told to the computer (settings-relay.ts). */
+const KEPT_KEY = 'canvas-srs-settings';
 
 export default class CanvasSrsPlugin extends Plugin {
   data: PluginData = { ...DEFAULT_DATA };
@@ -122,7 +125,49 @@ export default class CanvasSrsPlugin extends Plugin {
   /** data.json was there when the plugin loaded. */
   private hadSettings = true;
   private queue = new SerialQueue();
-  private file = new SharedFile(() => this.loadData(), (d) => this.saveData(d));
+  private file = new SharedFile(() => this.readSettings(), (d) => this.writeSettings(d),
+    // Beside a computer a phone never writes the file both read: iCloud would keep only one of two copies.
+    () => (Platform.isMobile && this.engine?.keeps === false ? (c) => this.passOn(c) : null));
+  private kept(): Kept { return keptFrom(this.app.loadLocalStorage(KEPT_KEY)); }
+  private keepHere(k: Kept): void { this.app.saveLocalStorage(KEPT_KEY, k.here.length || k.passed.length ? k : null); }
+  private savedDevice(): string { return (this.app.loadLocalStorage(DEVICE_KEY) as string | null) ?? ''; }
+  private async readSettings(): Promise<unknown> {
+    const d: unknown = await this.loadData();
+    return Platform.isMobile && isObject(d) ? withKept(d, this.kept(), this.savedDevice()) : d;
+  }
+  private async writeSettings(d: unknown): Promise<void> {
+    if (!Platform.isMobile) { await this.saveData(d); return; }
+    const last = this.kept().passed.at(-1)?.key; // they are in what is written now
+    await this.saveData(last && isObject(d) ? { ...d, synced: { ...(isObject(d.synced) ? d.synced : {}), [this.savedDevice()]: last } } : d);
+    this.keepHere({ here: [], passed: [] });
+  }
+  /** On a phone: kept here at once, and told to the computer in this phone's log. */
+  private passOn(changes: Change[]): void {
+    const eng = this.engine!;
+    this.keepHere(keep(this.kept(), changes, () => eng.newId()));
+    this.tellSettings();
+  }
+  /** What is kept and not in the log yet, because a write failed or Obsidian was closed, is logged now. */
+  private tellSettings(): void {
+    const eng = this.engine;
+    if (!eng || eng.readOnly || !this.kept().passed.length) return;
+    void this.serial(async () => {
+      const said = new Set(eng.events.filter((e) => e.type === 'settings.changed').map((e) => e.data.key));
+      const left = this.kept().passed.filter((p) => !said.has(p.key));
+      if (left.length) await eng.logOther(left.map((p) => ({ type: 'settings.changed', unit: null, data: { key: p.key, changes: p.changes } })));
+    }).catch((e: Error) => console.error('Custom SRS: settings not logged, tried again at the next start', e));
+  }
+  /** The computer writes what a phone changed into data.json; the phone forgets what has been taken over. */
+  private async takeSettings(): Promise<void> {
+    const eng = this.engine;
+    if (!eng) return;
+    if (Platform.isMobile && !eng.keeps) { this.keepHere(trimmed(this.kept(), this.data, this.device)); this.tellSettings(); return; }
+    const next = takeChanges(this.data, eng.events, this.device);
+    if (!next) return;
+    const was = this.replaceSettings(next);
+    await this.saveSettings();
+    this.settingsChanged(was);
+  }
   private openCanvases = new Set<string>();
   /** The title-bar tick on each canvas view, recoloured to show whether that canvas is signed off. */
   private actions = new WeakMap<object, HTMLElement>();
@@ -454,7 +499,7 @@ export default class CanvasSrsPlugin extends Plugin {
   flagMenu(evt: MouseEvent, current: string | null, pick: (color: string | null) => void): void {
     const m = new Menu();
     FLAGS.forEach((c, i) => m.addItem((it) => {
-      it.setTitle(`${this.flagName(c)}  ⌘${i + 1}`).setIcon('flag').setChecked(current === c).onClick(() => pick(c));
+      it.setTitle(Platform.isMobile ? this.flagName(c) : `${this.flagName(c)}  ⌘${i + 1}`).setIcon('flag').setChecked(current === c).onClick(() => pick(c));
       (it as unknown as { dom?: HTMLElement }).dom?.addClass(`csrs-flag-${c}`);
     }));
     if (current) { m.addSeparator(); m.addItem((it) => it.setTitle('No flag').setIcon('flag-off').onClick(() => pick(null))); }
@@ -501,6 +546,24 @@ export default class CanvasSrsPlugin extends Plugin {
 
   // ---- start-up --------------------------------------------------------------------------------
 
+  /** On a phone, stopped because the settings are still in iCloud: once they are here it starts by itself. */
+  async settingsHere(): Promise<void> {
+    if (this.engine || this.hadSettings || !this.logChoice) return;
+    const saved = await this.file.load<Partial<PluginData>>();
+    if (!saved) return;
+    this.hadSettings = true; this.logChoice = null; this.loadError = null;
+    this.data = { ...DEFAULT_DATA, ...saved };
+    await this.start();
+  }
+  /** On a phone: logs that are still in iCloud are given a moment (DEFAULT 20 s), so that the first screen counts right. */
+  private async logsHere(store: VaultStore): Promise<void> {
+    for (let i = 0; i < 20; i++) {
+      const away = (await store.away(this.data.folder)).filter((n) => LOG_FILE_RX.test(n));
+      if (!away.length) return;
+      await new Promise((r) => window.setTimeout(r, 1000));
+    }
+  }
+
   private async start(): Promise<void> {
     try {
       const adapter = this.app.vault.adapter;
@@ -508,6 +571,7 @@ export default class CanvasSrsPlugin extends Plugin {
       const mac = !Platform.isMobile && adapter instanceof FileSystemAdapter ? await import('./store.ts') : null;
       this.device = this.deviceId(mac ? mac.computerName() : Platform.isIosApp ? (Platform.isPhone ? 'iphone' : 'ipad') : Platform.isPhone ? 'phone' : 'tablet');
       const store = mac ? new mac.FsStore((adapter as FileSystemAdapter).getBasePath()) : new VaultStore(adapter);
+      if (store instanceof VaultStore) await this.logsHere(store);
       // Never a new, empty log beside your history: when the log is not where it should be, stop and ask (logPlace).
       const holdsLog = async (d: string) => (await store.list(d)).some((n) => deviceOfLogFile(n) !== null);
       const here = (await store.list(this.data.folder)).some((n) => LOG_FILE_RX.test(n)), elsewhere: string[] = [];
@@ -533,12 +597,13 @@ export default class CanvasSrsPlugin extends Plugin {
       engine.keepGoingFrom = typeof from === 'string' ? from : null;
       await this.queue.run(() => engine.open(vault));
       this.engine = engine;
-      if (files.hasLog && !this.data.logSeen) { this.data.logSeen = true; delete this.data.newLog; await this.saveSettings(); }
+      if (files.hasLog && !this.data.logSeen && engine.keeps) { this.data.logSeen = true; delete this.data.newLog; await this.saveSettings(); }
       // Listen from here on, then look once more: a canvas renamed, made or deleted while the vault was being read
       // would otherwise be missed until the next start.
       this.registerVaultEvents();
       this.catchUp(vault);
       await this.moveWordSettingsToLog(engine);
+      await this.takeSettings();
       this.languages = new LanguageCards(this);
       this.facts = new FactNotes(this);
       this.lessons = new PoemLessons(this);
@@ -562,7 +627,8 @@ export default class CanvasSrsPlugin extends Plugin {
     } catch (e) {
       this.loadError = `Custom SRS could not start: ${(e as Error).message}`;
       console.error(e);
-      new Notice(this.loadError, 0);
+      if (Platform.isMobile && this.logChoice && !this.hadSettings) this.registerInterval(window.setInterval(() => void this.settingsHere(), 5000));
+      else new Notice(this.loadError, 0);
     }
     this.refresh();
   }
@@ -744,17 +810,20 @@ export default class CanvasSrsPlugin extends Plugin {
         if (v instanceof FileView && typeof v.addAction === 'function' && !this.actions.has(v)) {
           try {
             // Obsidian puts each new action first: flag, then cap, then tick reads tick, cap, flag from left to right.
-            const flag = v.addAction('flag', 'Flag (Custom SRS)', (evt) => {
-              const p = v.file?.path;
-              const eng = this.engine;
-              if (p && eng) this.flagMenu(evt, eng.flagOf(p), (c) => this.run(() => eng.setFlag([p], c)));
-            });
-            this.flagActions.set(v, flag);
-            const cap = v.addAction('graduation-cap', 'Curricula (Custom SRS)', (evt) => {
-              const p = v.file?.path;
-              if (p) this.curriculumMenuAt(evt, p);
-            });
-            this.capActions.set(v, cap);
+            // A phone has room for the tick beside its own button: the other two are in that button's menu.
+            if (!Platform.isPhone) {
+              const flag = v.addAction('flag', 'Flag (Custom SRS)', (evt) => {
+                const p = v.file?.path;
+                const eng = this.engine;
+                if (p && eng) this.flagMenu(evt, eng.flagOf(p), (c) => this.run(() => eng.setFlag([p], c)));
+              });
+              this.flagActions.set(v, flag);
+              const cap = v.addAction('graduation-cap', 'Curricula (Custom SRS)', (evt) => {
+                const p = v.file?.path;
+                if (p) this.curriculumMenuAt(evt, p);
+              });
+              this.capActions.set(v, cap);
+            }
             const el = v.addAction('check-circle', 'Sign off (Custom SRS)', () => {
               const p = v.file?.path;
               if (p) this.toggleReviewed(p);
@@ -862,6 +931,7 @@ export default class CanvasSrsPlugin extends Plugin {
     if (by === 'frontmatter') menu.addItem((i) => i.setTitle('Custom SRS: Hidden by frontmatter (remove srs: hide to show)').setIcon('eye-off').setDisabled(true));
     else menu.addItem((i) => i.setTitle(by ? 'Custom SRS: Show in SRS' : 'Custom SRS: Hide from SRS').setIcon(by ? 'eye' : 'eye-off')
       .onClick(() => this.run(() => this.engine!.setExcluded(path, !by), by ? 'Shown in Custom SRS' : 'Hidden from Custom SRS')));
+    if (Platform.isPhone) menu.addItem((i) => i.setTitle('Custom SRS: Flag').setIcon('flag').onClick((e) => { const eng = this.engine!; this.flagMenu(e as MouseEvent, eng.flagOf(path), (f) => this.run(() => eng.setFlag([path], f))); }));
     menu.addSeparator();
     this.curriculumItems(menu, path, 'Custom SRS: in ');
   }
@@ -935,9 +1005,14 @@ export default class CanvasSrsPlugin extends Plugin {
 
   /** Open Obsidian's settings at this plugin, at one of its sections. */
   openSettings(section: string | null = null): void {
-    const s = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): unknown } }).setting;
+    const s = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): unknown; openPagePath?(tab: string, path: string[]): unknown } }).setting;
     if (!s) return;
     s.open();
+    // Where Obsidian draws the sections as pages of its own, it also opens them; if it cannot, the list of sections is shown.
+    if (requireApiVersion('1.13.0')) {
+      if (section && requireApiVersion('1.14.0') && s.openPagePath) s.openPagePath(this.manifest.id, [section]); else s.openTabById(this.manifest.id);
+      return;
+    }
     s.openTabById(this.manifest.id);
     this.settingTab?.go(section);
   }
@@ -962,8 +1037,16 @@ export default class CanvasSrsPlugin extends Plugin {
 
   async openView(): Promise<SrsView | null> {
     const { workspace } = this.app;
-    let leaf = workspace.getLeavesOfType(VIEW_TYPE)[0];
-    if (!leaf) {
+    let leaf: WorkspaceLeaf | undefined = workspace.getLeavesOfType(VIEW_TYPE)[0];
+    // On a phone a whole page: the drawer leaves a strip of the note beside it and puts its own three rows of buttons around it.
+    if (Platform.isPhone) {
+      if (leaf && leaf.getRoot() !== workspace.rootSplit) { leaf.detach(); leaf = undefined; }
+      if (!leaf) {
+        const at = workspace.getMostRecentLeaf(workspace.rootSplit);
+        leaf = at?.view.getViewType() === 'empty' ? at : workspace.getLeaf('tab');
+        await leaf.setViewState({ type: VIEW_TYPE, active: true });
+      }
+    } else if (!leaf) {
       leaf = workspace.getRightLeaf(false) ?? workspace.getLeaf(true);
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
@@ -976,14 +1059,19 @@ export default class CanvasSrsPlugin extends Plugin {
 
   /** Obsidian: data.json came from another device. */
   async onExternalSettingsChange(): Promise<void> {
+    let was = this.data;
+    await this.file.changed(this.data, (next) => { was = this.replaceSettings(next); });
+    this.settingsChanged(was);
+  }
+  /** The same object goes on: an open settings page holds it, and a save may be waiting with it. Returns what it was. */
+  private replaceSettings(next: Json): PluginData {
+    const now = this.data, was = { ...now };
+    for (const k of Object.keys(now)) delete (now as unknown as Record<string, unknown>)[k];
+    Object.assign(now, DEFAULT_DATA, next);
+    return was;
+  }
+  private settingsChanged(was: PluginData): void {
     const now = this.data, eng = this.engine;
-    let was = now;
-    // The same object goes on: an open settings page holds it, and a save may be waiting with it.
-    await this.file.changed(now, (next) => {
-      was = { ...now };
-      for (const k of Object.keys(now)) delete (now as unknown as Record<string, unknown>)[k];
-      Object.assign(now, DEFAULT_DATA, next);
-    });
     const moved = now.folder !== was.folder;
     // The log is still being written to its old place, if that is there: a restart sorts it out, a guess could split it.
     if (moved) new Notice('Custom SRS: the log folder was moved on another device. Restart Obsidian to follow it.', 0);
@@ -995,18 +1083,42 @@ export default class CanvasSrsPlugin extends Plugin {
     this.refresh();
   }
 
-  /** What other devices answered meanwhile; not while you are in the middle of a review. */
-  async pull(): Promise<void> {
+  /**
+   * What other devices answered and changed meanwhile. Not while canvases are being reviewed, whose groups could change;
+   * an open session with words, facts or poems goes on without the cards answered elsewhere. `anew`: you have just come back.
+   */
+  async pull(anew = false): Promise<void> {
     const eng = this.engine;
-    if (!eng || this.pulling || this.session || this.running()) return;
+    if (!eng || this.pulling || this.session) return;
     this.pulling = true;
-    try { if (await this.serial(() => eng.pull())) this.refresh(); } catch (e) { console.error('Custom SRS: other devices', e); } finally { this.pulling = false; }
+    try {
+      if (await this.file.stale()) await this.onExternalSettingsChange();
+      if (!await this.serial(() => eng.pull(anew))) return;
+      const there = answeredIn(eng.arrived, this.device);
+      for (const leaf of [VOCAB_VIEW, FACT_VIEW, POEM_LEARN_VIEW].flatMap((t) => this.app.workspace.getLeavesOfType(t))) {
+        const v = leaf.view;
+        if (v instanceof VocabView || v instanceof FactView || v instanceof PoemLearnView) v.elsewhere(there);
+      }
+      await this.takeSettings();
+      await this.languages?.writeWaiting();
+      this.refresh();
+    } catch (e) { console.error('Custom SRS: other devices', e); } finally { this.pulling = false; }
   }
   private pulling = false;
+  private soon: number[] = [];
   /** iCloud brings files whenever it likes: looked for when you come back to Obsidian, and once a minute (DEFAULT) while you are here. */
   private watchDevices(): void {
     const look = (): void => { if (document.visibilityState !== 'hidden') void this.pull(); };
-    this.registerDomEvent(document, 'visibilitychange', look);
+    // On a phone iCloud fetches the newest files only once the app is in front, a few seconds after (DEFAULT 4, 12, 30 s).
+    const back = (): void => {
+      if (document.visibilityState === 'hidden') return;
+      void this.pull(true);
+      for (const s of this.soon) window.clearTimeout(s);
+      this.soon = [4, 12, 30].map((s) => window.setTimeout(look, s * 1000));
+    };
+    this.register(() => { for (const s of this.soon) window.clearTimeout(s); });
+    this.registerDomEvent(document, 'visibilitychange', Platform.isMobile ? back : look);
+    if (Platform.isMobile) back();
     this.registerDomEvent(window, 'focus', look);
     this.registerInterval(window.setInterval(look, 60_000));
   }

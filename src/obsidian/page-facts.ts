@@ -51,9 +51,9 @@ export function factsPage(v: SrsView, el: HTMLElement): void {
   }
 
   const g = group(el);
-  if (found.length) row(g, { title: 'Found in your notes', sub: 'Not asked until you add them', trail: num(found.length), lead: 'search', on: () => { v.unticked = null; v.push('found'); } });
-  if (aside.length) row(g, { title: 'Left out', sub: 'Never asked, until you bring them back', trail: num(aside.length), lead: 'archive', on: () => v.push('left-out') });
-  if (lost.length) row(g, { title: 'Not in your notes any more', sub: 'Their history is kept', trail: num(lost.length), lead: 'unlink', on: () => v.push('lost') });
+  if (found.length) row(g, { title: 'Found in your notes', hint: 'Not asked until you add them', trail: num(found.length), lead: 'search', on: () => { v.unticked = null; v.push('found'); } });
+  if (aside.length) row(g, { title: 'Left out', hint: 'Never asked, until you bring them back', trail: num(aside.length), lead: 'archive', on: () => v.push('left-out') });
+  if (lost.length) row(g, { title: 'Not in your notes any more', hint: 'Their history is kept', trail: num(lost.length), lead: 'unlink', on: () => v.push('lost') });
   if (!g.childElementCount) g.parentElement!.remove();
 
   if (added) {

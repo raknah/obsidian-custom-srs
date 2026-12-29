@@ -3,7 +3,7 @@
  * logs meetings, reviews and reveals, and writes to a note only when you press a button that says so.
  * All state is folded from the log (language.ts); this class only caches what it read from the vault.
  */
-import { Notice, TFile, TFolder, getFrontMatterInfo, normalizePath, parseYaml, requestUrl, type App } from 'obsidian';
+import { Notice, Platform, TFile, TFolder, getFrontMatterInfo, normalizePath, parseYaml, requestUrl, type App } from 'obsidian';
 import type CanvasSrsPlugin from './main.ts';
 import { paramsOf,
   bareWord, bareWords, browseLanguage, freshWords, showingsFor, type CourseSources,
@@ -38,6 +38,9 @@ export const within = <T>(p: Promise<T>, s: number): Promise<T> => {
   const late = new Promise<T>((_, no) => { timer = window.setTimeout(() => no(new Error(`no answer in ${s} s`)), s * 1000); });
   return Promise.race([p, late]).finally(() => window.clearTimeout(timer));
 };
+
+/** Can a model answer on this device at all? On a phone an address like 127.0.0.1 is the phone itself, which has none. */
+export const modelHere = (endpoint: string): boolean => !Platform.isMobile || !/^\s*(https?:\/\/)?(localhost|127\.|0\.0\.0\.0|\[?::1)/iu.test(endpoint);
 
 /** The model for words: your choice, else the first the server lists that is not made for translating. '' when none answers. */
 export async function wordModel(llm: { endpoint: string; model: string; wordModel: string }): Promise<string> {
@@ -339,7 +342,9 @@ export class LanguageCards {
         await new Promise((r) => window.setTimeout(r, this.settleFor));
         const eng = this.plugin.engine;
         if (this.closed || !eng || eng.readOnly) return;
+        await this.writeWaiting();
         await this.followSentenceNotes();
+        this.leaveCopies();
         // Every note known by its words and none gone: nothing can need logging, so no file is touched (the usual case).
         const st = this.folded();
         const asRead = ([p, c]: [string, { concept: Concept }]) => { const r = st.concepts[st.paths[p]]; return !!r && Object.entries(c.concept.headwords).every(([k, l]) => JSON.stringify(r.headwords[k]) === JSON.stringify(l)); };
@@ -389,8 +394,21 @@ export class LanguageCards {
   /** Questions you were told of since start-up: each is announced once. */
   private told = new Set<string>();
 
+  /** iCloud's second copy of a word note (`Hund 2.md` beside `Hund.md`, the same words): no other word. Its text may be the newer. */
+  private copies: string[] = [];
+  private leaveCopies(): void {
+    const st = this.folded();
+    this.copies = this.copies.filter((p) => this.app.vault.getAbstractFileByPath(p));
+    for (const [p, c] of [...this.concepts]) {
+      const first = this.concepts.get(p.replace(/ \d{1,2}\.md$/, '.md'));
+      if (!first || first === c || st.paths[p] || JSON.stringify(first.concept.headwords) !== JSON.stringify(c.concept.headwords)) continue;
+      this.concepts.delete(p);
+      if (!this.copies.includes(p)) this.copies.push(p);
+    }
+  }
+
   /** For Vault check: words whose note cannot be matched without you, and studied notes that no longer read as word notes. */
-  check(): { questions: WordQuestion[]; unreadable: string[] } { return this.asked; }
+  check(): { questions: WordQuestion[]; unreadable: string[]; copies: string[] } { return { ...this.asked, copies: this.copies }; }
 
   private askAgain(): void {
     if (!this.plugin.engine?.keeps) return;
@@ -473,7 +491,7 @@ export class LanguageCards {
       for (const [path, lines] of this.sentenceLines) {
         const codes = new Set(langs.filter((l) => this.sentencePath(l) === path).map((l) => l.code));
         const r = followSentences(Object.values(this.folded().sentences).filter((s) => codes.has(s.lang) && s.source !== 'course'), lines, seen[path] ?? null);
-        for (const c of r.gone) gone.add(c);
+        for (const c of r.gone) if (!this.folded().waits[c]) gone.add(c); // saved on a phone: its line is still to come
         if (!this.plugin.engine!.keeps) continue;
         if (r.changed.length) await this.plugin.engine!.logOther(r.changed.map((x) => ({ type: 'sentence.changed', unit: null, data: { ...x } })));
         seen[path] = r.memory;
@@ -904,12 +922,37 @@ export class LanguageCards {
     }
   }
 
+  /**
+   * The note of saved sentences is one file for all devices, and two of them adding a line at once would lose one. So a
+   * phone beside a computer only logs the sentence; its line is written here, on the computer, when that log has come.
+   */
+  private writingWaiting = false;
+  async writeWaiting(): Promise<void> {
+    const eng = this.plugin.engine;
+    if (!eng?.keeps || eng.readOnly || this.closed || this.writingWaiting) return;
+    this.writingWaiting = true;
+    try {
+      for (const w of Object.values(this.folded().waits)) {
+        const lang = this.settings.languages.find((l) => l.code === w.lang);
+        if (!lang) continue; // no longer in your settings: it waits until it is
+        await this.readSentences(this.sentencePath(lang));
+        const there = (this.sentenceLines.get(this.sentencePath(lang)) ?? []).some((l) => plainSentence(l.text) === w.text);
+        // One that cannot be written now stays in waiting and is tried again.
+        try { if (!there) await this.writeSentence(lang, sentenceLine(w.text, w.source === 'generated' ? 'generated' : 'mine', w.english || undefined)); }
+        catch (e) { console.error(`Custom SRS: sentence not written to ${this.sentencePath(lang)} yet`, e); continue; }
+        await this.log([{ type: 'sentence.written', unit: null, data: { card: w.card } }]);
+      }
+    } finally { this.writingWaiting = false; }
+  }
+
   /** Save a sentence: a line in the language's sentence note, and a card in the log. Same sentence twice = one card. */
   async saveSentence(lang: Language, typed: string, source: 'generated' | 'mine', english?: string): Promise<boolean> {
     const text = plainSentence(typed);
     const { card, known } = sentenceCardFor(this.folded(), lang.code, text);
     if (known && !this.lineless.has(card)) { new Notice('That sentence is already a card.'); return false; }
-    await this.writeSentence(lang, sentenceLine(text, source, english));
+    const here = this.plugin.engine!.keeps;
+    if (here) await this.writeSentence(lang, sentenceLine(text, source, english));
+    else await this.log([{ type: 'sentence.waits', unit: null, data: { card, lang: lang.code, text, source, ...(english ? { english } : {}) } }]);
     if (!known) await this.log([{ type: 'sentence.saved', unit: null, data: { card, lang: lang.code, text, source } }]);
     await this.followSentenceNotes(); // the line is seen from now on; if it had been deleted, the card is back with its history
     if (known) this.plugin.refresh();
@@ -930,14 +973,16 @@ export class LanguageCards {
   async makeSentence(lang: Language, x: ToMake, typed: string, english: string): Promise<{ events: string[]; back: () => Promise<void> }> {
     const text = plainSentence(typed), { card, known } = sentenceCardFor(this.folded(), lang.code, text), path = this.sentencePath(lang);
     const written = !known || this.lineless.has(card), line = sentenceLine(text, 'mine', english || undefined);
-    if (written) await this.writeSentence(lang, line);
+    const here = this.plugin.engine!.keeps;
+    if (written && here) await this.writeSentence(lang, line);
     const evs = await this.log([
+      ...(written && !here ? [{ type: 'sentence.waits', unit: null, data: { card, lang: lang.code, text, source: 'mine', ...(english ? { english } : {}) } }] : []),
       ...(known ? [] : [{ type: 'sentence.saved', unit: null, data: { card, lang: lang.code, text, source: 'mine', english } }]),
       { type: 'vocab.wrote', unit: { kind: 'concept', id: x.concept }, data: { lang: lang.code, chars: text.length, card, ...(x.beside ? { beside: x.beside } : {}) } },
     ]);
     await this.followSentenceNotes();
     return { events: evs.map((e) => e.id), back: async () => {
-      if (!written) return;
+      if (!written || !here) return;
       await this.editNote(path, (t) => { const ls = t.split('\n'), at = ls.lastIndexOf(line); return at < 0 ? t : [...ls.slice(0, at), ...ls.slice(at + 1)].join('\n'); });
       await this.readSentences(path);
       await this.followSentenceNotes();
@@ -955,9 +1000,10 @@ export class LanguageCards {
 
   /** The English of saved sentences, read from the sentence note (for the back of a sentence card). */
   async sentenceEnglish(lang: Language, text: string): Promise<string | null> {
-    const f = this.app.vault.getAbstractFileByPath(this.sentencePath(lang));
+    const f = this.app.vault.getAbstractFileByPath(this.sentencePath(lang)), want = plainSentence(text);
+    const waits = Object.values(this.folded().waits).find((w) => w.lang === lang.code && w.text === want);
+    if (waits?.english) return waits.english;
     if (!(f instanceof TFile)) return null;
-    const want = plainSentence(text);
     return parseSentenceNote(await this.app.vault.cachedRead(f)).find((s) => plainSentence(s.text) === want)?.english ?? null;
   }
 

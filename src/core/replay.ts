@@ -122,7 +122,7 @@ export function replay(all: readonly SrsEvent[]): SrsState {
     st.events.total++;
     st.events.last_id = e.id;
     st.events.by_type[e.type] = (st.events.by_type[e.type] ?? 0) + 1;
-    if (/^(concept|vocab|sentence)\./.test(e.type)) continue; // language cards: folded by language.ts
+    if (/^(concept|vocab|sentence|settings)\./.test(e.type)) continue; // language cards: folded by language.ts; a phone's settings: settings-relay.ts
     if (!KNOWN_TYPES.has(e.type)) { st.events.ignored++; continue; }
     const cid = e.unit?.kind === 'canvas' ? e.unit.id : null;
 

@@ -21,7 +21,7 @@ async function settings(section: string) {
   const eng = new Engine({ files: new SrsFiles(new MemStore(), '.srs', 'mac'), scope: { haem: [], path: [], epi: [] }, subjects: GENERAL_SUBJECTS, now: () => (now += 1000), offset: () => 120, newCid: () => `c_${++n}` });
   await eng.open([]);
   const p: any = { engine: eng, data: {}, saveSettings: async () => {}, refresh() {}, languages: null, run: (t: () => Promise<unknown>) => { queue = queue.then(t); }, vocabSettings: () => ({ ...DEFAULT_VOCAB, ...p.data.vocab }) };
-  const tab = new SrsSettingTab({}, p); tab[section](tab.containerEl);
+  const tab = new SrsSettingTab({}, p); tab.page = section; tab.update();
   const field = (name: string, at = 0): El => tab.containerEl.all().find((e: El) => e.dataset.setting === name).querySelectorAll('input')[at];
   /** Typed, and the field left; `wait: false`: the next one follows before the log is written. */
   const put = async (name: string, v: string, o: { at?: number; wait?: boolean } = {}) => { const f = field(name, o.at); f.value = v; f.fire('change'); if (o.wait !== false) { await queue; await rest(1); } };
@@ -29,7 +29,7 @@ async function settings(section: string) {
 }
 
 test('a number changed and changed back on the same page is saved both times', async () => {
-  const s = await settings('learnSection'), name = 'Minutes for due canvases';
+  const s = await settings('learn'), name = 'Minutes for due canvases';
   await s.put(name, '45'); assert.equal(s.eng.settings.daily.capMinutes, 45);
   await s.put(name, '60'); assert.equal(s.eng.settings.daily.capMinutes, 60);
   await s.put(name, '60'); await s.put(name, '30', { wait: false }); await s.put(name, '60');
@@ -38,14 +38,14 @@ test('a number changed and changed back on the same page is saved both times', a
 });
 
 test('an exam date set by mistake and emptied again is gone', async () => {
-  const s = await settings('learnSection');
+  const s = await settings('learn');
   await s.put('Exam date', '2027-01-10'); assert.equal(s.eng.settings.scheduler.examDate, '2027-01-10');
   await s.put('Exam date', ''); assert.equal(s.eng.settings.scheduler.examDate, null);
   await s.put('Exam date', ''); assert.equal(s.logged().length, 2);
 });
 
 test('an emptied field is not 0: the value in force comes back, and you are told', async () => {
-  const s = await settings('learnSection'), name = 'Learn ahead (minutes)';
+  const s = await settings('learn'), name = 'Learn ahead (minutes)';
   await s.put(name, '15'); await s.put(name, ' ');
   assert.equal(s.eng.settings.scheduler.learnAhead, 15); assert.equal(s.field(name).value, '15'); assert.equal(notices.length, 1);
   await s.put(name, '0'); assert.equal(s.eng.settings.scheduler.learnAhead, 0, 'a 0 he types is one');

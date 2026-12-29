@@ -19,7 +19,7 @@ test('a slip in the properties of a note: its copy gets no history, and Vault ch
   const w = vault({ 'v/apple.md': word('der Apfel') }); await w.look(); await w.study('v/apple.md', 2);
   w.disk.set('v/apple 1.md', word('der Apfel')); w.disk.set('v/apple.md', word('der Apfel').replace('cards: vocab', 'card: vocab')); await w.look();
   assert.equal(w.reviews('v/apple 1.md'), 0);
-  assert.deepEqual(plain(w.lc.check()), { questions: [], unreadable: ['v/apple.md'] });
+  assert.deepEqual(plain(w.lc.check()), { questions: [], unreadable: ['v/apple.md'], copies: [] });
   w.disk.set('v/apple.md', word('der Apfel')); await w.look();
   assert.equal(w.reviews('v/apple.md'), 2); assert.deepEqual(plain(w.lc.check().unreadable), []);
 });

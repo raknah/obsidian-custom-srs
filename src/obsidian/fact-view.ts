@@ -3,12 +3,12 @@
  * maths, code, pictures and links look as in the note. The keys are those of the words: Space shows, then rates Good;
  * 1 to 4 rate; O opens the note; X sets the card aside; Z undoes; Cmd+1 to 7 flags; Esc closes.
  */
-import { ItemView, MarkdownRenderer, Component, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
+import { ItemView, type Menu, MarkdownRenderer, Component, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
 import type CanvasSrsPlugin from './main.ts';
 import { FLAGS } from '../core/replay.ts';
 import type { FactItem } from '../core/facts.ts';
 import type { NoteCard } from '../core/notecards.ts';
-import { previewRatings, recallOf, scheduleCard, type Grade } from '../core/language.ts';
+import { previewRatings, recallOf, scheduleCard, type Elsewhere, type Grade, without } from '../core/language.ts';
 import { keepsSlipping, stepOver } from '../core/steps.ts';
 import { gapLabels, keyButton, letterOf, ratingRow, slipping, strip } from './parts.ts';
 import type { Keys, Row } from '../core/keys.ts';
@@ -66,6 +66,11 @@ export class FactView extends ItemView {
     return { title: 'Learning facts', detail: `${this.i + 1} of ${this.queue.length}${this.then ? `, ${this.then.detail}` : ''}`, part: this.i / this.queue.length };
   }
 
+  elsewhere(there: Elsewhere): void {
+    const now = this.queue[this.i];
+    this.queue = without(this.queue, this.i, this.revealed, (x) => there.cards.has(x.fact));
+    if (this.queue[this.i] !== now) { this.shownAt = Date.now(); this.draw(); }
+  }
   /** The plugin has read the notes again: the card on screen follows its note. */
   factsChanged(): void { const q = this.queue[this.i]; if (!q ? !this.queue.length : this.textOf(q) !== this.drawnAs) this.draw(); }
   private textOf(q: FactItem): string { const c = this.fc.cardOf(q.fact) ?? q.card; return JSON.stringify([c.front, c.back]); }
@@ -80,6 +85,7 @@ export class FactView extends ItemView {
   private drawCard(): void {
     const el = this.contentEl;
     this.forget();
+    this.offers = null;
     el.empty();
     window.setTimeout(() => { const a = el.ownerDocument.activeElement; if (!a || !el.contains(a) || a === el.ownerDocument.body) el.focus({ preventScroll: true }); }, 0);
     if (!this.plugin.facts || !this.plugin.engine) { el.createDiv({ cls: 'csrs-v-empty', text: 'Custom SRS is starting…' }); return; }
@@ -113,10 +119,26 @@ export class FactView extends ItemView {
   }
   private markdown(el: HTMLElement, text: string, path: string): void { void MarkdownRenderer.render(this.app, text, el, path, this.drawing!).catch(() => el.setText(text)); }
 
+  /** On a phone what a card offers beside its answer is in Obsidian's own menu at the top: one such button on the screen. */
+  onPaneMenu(menu: Menu, source: string): void {
+    if (Platform.isPhone && source === 'more-options' && this.offers) { this.offers(menu); menu.addSeparator(); }
+    super.onPaneMenu(menu, source);
+  }
+  private offers: ((m: Menu) => void) | null = null;
   private tools(top: HTMLElement, q: FactItem, c: NoteCard): void {
     const t = top.createSpan({ cls: 'csrs-vtools' });
     const small = (id: string, label: string, act: (e: MouseEvent) => void, cls = 'csrs-vtool') => { const b = t.createEl('button', { cls: `${cls} clickable-icon`, attr: { 'aria-label': label } }); setIcon(b, id); b.onclick = act; };
     if (Platform.isMobile && this.history.length) small('undo-2', 'Undo', () => void this.undo());
+    if (Platform.isPhone) { // as on a word card
+      const flag = this.fc.flagOf(q.fact);
+      if (flag) setIcon(t.createSpan({ cls: `csrs-vflag has-flag csrs-flag-${flag}`, attr: { role: 'img', 'aria-label': `Flag: ${this.plugin.flagName(flag)}` } }), 'flag');
+      this.offers = (m) => {
+        m.addItem((i) => i.setTitle('Open the note').setIcon('file-text').onClick(() => void this.plugin.openNoteAt(c.path, c.line, true)));
+        m.addItem((i) => i.setTitle(flag ? 'Change the flag' : 'Flag').setIcon('flag').onClick((e) => this.plugin.flagMenu(e as MouseEvent, flag, (x) => void this.flag(q, x))));
+        m.addItem((i) => i.setTitle('Don’t ask this again').setIcon('archive').onClick(() => void this.setAside()));
+      };
+      return;
+    }
     t.createSpan({ cls: `csrs-state is-${q.bucket}`, text: WORD[q.bucket] });
     small('file-text', 'Open the note (O)', () => void this.plugin.openNoteAt(c.path, c.line, true));
     small('archive', 'Set aside: do not ask this again (X)', () => void this.setAside());

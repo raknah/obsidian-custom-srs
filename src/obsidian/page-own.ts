@@ -2,11 +2,12 @@
  * The page of the base language you study from within, and what lies under it: Find a word, Still looking,
  * Words you know. No page names a language: the base language's own name is used.
  */
-import { Notice } from 'obsidian';
+import { Notice, Platform } from 'obsidian';
 import type { SrsView } from './view.ts';
 import { counts, group, groupNote, icon, keepGoing, primary, row, rowAction, secondary, stepper, tick, tomorrowLine } from './parts.ts';
 import { minutes } from './ui.ts';
 import { languageForecast } from '../core/language.ts';
+import { modelHere } from './language.ts';
 import { findPrompt, parseFound, searchWords, wordKey, type Found } from '../core/own-words.ts';
 import type { Language, StudySettings, WordSet } from '../core/vocab.ts';
 import { poemsRow, saveVocab } from './page-languages.ts';
@@ -57,7 +58,7 @@ export function ownPage(v: SrsView, el: HTMLElement, l: Language): void {
     box.createDiv({ cls: 'csrs-r-sub', text: 'Describe a feeling or a state in rough words. Get the words that fit, and how they differ.' });
     secondary(box, 'Find a word', 'search', () => { v.finding = emptyFinding(); v.push('find'); });
     const open = state.looking[l.code] ?? [];
-    if (open.length) row(f, { title: 'Still looking', sub: 'No word fitted yet', trail: String(open.length), lead: 'repeat', on: () => v.push('looking') });
+    if (open.length) row(f, { title: 'Still looking', hint: 'No word fitted yet', trail: String(open.length), lead: 'repeat', on: () => v.push('looking') });
   }
 
   const c = group(el, 'New words come from');
@@ -68,7 +69,7 @@ export function ownPage(v: SrsView, el: HTMLElement, l: Language): void {
     if (y.on) left += y.all - y.met;
     row(c, { title: y.name, sub: y.kind === 'own' ? 'Always first' : '', trail: `${y.met} of ${y.all}`, lead: tick(y.on), role: 'checkbox', checked: y.on, end: 'act', key: `set ${y.id}`, on: () => save(g.sets.map((z) => (z.id === y.id ? { ...z, on: !z.on } : z))) });
   }
-  row(c, { title: 'New word', sub: 'One you came across, or jargon', lead: 'plus', end: 'act', on: () => p.ownWord() });
+  row(c, { title: 'New word', hint: 'One you came across, or jargon', lead: 'plus', end: 'act', on: () => p.ownWord() });
   const notes = [any && !left ? 'Every word in the ticked sets is met.' : '', g.skipped ? `${g.skipped} more ${g.skipped === 1 ? 'is' : 'are'} in your notes already, so Learn leaves ${g.skipped === 1 ? 'it' : 'them'} out. Find a word still offers ${g.skipped === 1 ? 'it' : 'them'}.` : ''].filter(Boolean);
   if (notes.length) groupNote(c, notes.join(' '));
 
@@ -80,7 +81,7 @@ export function ownPage(v: SrsView, el: HTMLElement, l: Language): void {
 
   const m = group(el);
   stepper(row(m, { title: 'New words a day', end: 'none' }), 'New words a day', s.study.newPerDay, 0, 1, (k) => saveStudy(v, { newPerDay: k }));
-  stepper(row(m, { title: 'Minutes a day', sub: 'For cards that come back', end: 'none' }), 'Minutes a day', s.study.minutes, 1, 5, (k) => saveStudy(v, { minutes: k }));
+  stepper(row(m, { title: 'Minutes a day', hint: 'For cards that come back', end: 'none' }), 'Minutes a day', s.study.minutes, 1, 5, (k) => saveStudy(v, { minutes: k }));
   poemsRow(v, el);
 }
 
@@ -98,7 +99,7 @@ export function findPage(v: SrsView, el: HTMLElement): void {
   ta.oninput = () => { f.text = ta.value; free(); };
   ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); if (!go.disabled) go.click(); } };
   free();
-  if (f.state === 'idle') { if (!f.text) window.setTimeout(() => { if (ta.isConnected && !ta.ownerDocument.activeElement?.closest('.csrs-own-field')) ta.focus({ preventScroll: true }); }, 30); return; }
+  if (f.state === 'idle') { if (!f.text && !Platform.isMobile) window.setTimeout(() => { if (ta.isConnected && !ta.ownerDocument.activeElement?.closest('.csrs-own-field')) ta.focus({ preventScroll: true }); }, 30); return; }
   if (f.state === 'asking') { el.createDiv({ cls: 'csrs-quiet-line', text: 'The model on this computer is reading your description. Usually under 10 seconds, up to a minute the first time. You can go on with something else.' }); return; }
 
   if (f.wait) { const a = el.createDiv({ cls: 'csrs-quiet-line' }); icon(a.createSpan(), 'info'); a.createSpan({ text: f.wait }); }
@@ -143,7 +144,7 @@ async function find(v: SrsView): Promise<void> {
     got = items.length || /^\W*none\b/i.test(reply) ? { items, from: 'model' } : { items: searchWords(list, text, s.base.code), from: 'search', wait: 'The model answered with no word from your list, so this is a plain search.' };
   } catch (e) {
     console.warn('Custom SRS: find a word', e);
-    got = { items: searchWords(list, text, s.base.code), from: 'search', wait: 'The model on this computer is not answering, so this is a plain search: it finds shared words, not meaning. Start the model server (LM Studio) and try again for more.' };
+    got = { items: searchWords(list, text, s.base.code), from: 'search', wait: modelHere(s.llm.endpoint) ? 'The model on this computer is not answering, so this is a plain search: it finds shared words, not meaning. Start the model server (LM Studio) and try again for more.' : 'The model is on your computer, so this is a plain search: it finds shared words, not meaning.' };
   }
   if (v.finding !== f) return; // a new search took its place
   Object.assign(f, got, { state: 'done' });

@@ -82,10 +82,10 @@ export function todayPage(v: SrsView, el: HTMLElement): void {
   if (next || check || drill || speak || offer) {
     const g = group(el, n ? 'When you’re ready' : 'If you want more');
     if (drill && !p.session?.drill) row(g, { title: 'Continue drill', sub: drill.label, trail: `${drill.cids.length} left`, lead: 'zap', end: 'out', on: () => void p.startDrill(drill.cids, drill.label, drill.query).catch((e: Error) => console.error(e)) });
-    if (speak) row(g, { title: 'Practise sentences', sub: 'From the words you’ve met', lead: 'message-square', on: () => { if (!p.languages!.foreign.some((l) => l.code === p.data.panel?.lang)) p.data.panel = { ...p.data.panel, lang: p.languages!.foreign[0].code }; v.push('sentences', undefined, 'languages'); } });
+    if (speak) row(g, { title: 'Practise sentences', hint: 'From the words you’ve met', lead: 'message-square', on: () => { if (!p.languages!.foreign.some((l) => l.code === p.data.panel?.lang)) p.data.panel = { ...p.data.panel, lang: p.languages!.foreign[0].code }; v.push('sentences', undefined, 'languages'); } });
     if (next) readNextRow(v, g, next);
     if (check) row(g, { title: 'Check Claude’s work', trail: String(check), lead: 'inbox', on: () => v.push('check', undefined, 'canvases') });
-    if (offer) row(g, { title: 'Found in your notes', sub: 'Flashcards not added yet', trail: found.toLocaleString('en'), lead: 'file-text', on: () => { v.unticked = null; v.push('found', undefined, 'facts'); } });
+    if (offer) row(g, { title: 'Found in your notes', hint: 'Flashcards not added yet', trail: found.toLocaleString('en'), lead: 'file-text', on: () => { v.unticked = null; v.push('found', undefined, 'facts'); } });
   }
 
   week(v, el, c.canvasMinutes, c.wordMinutes, c.factMinutes);

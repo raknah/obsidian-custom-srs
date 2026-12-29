@@ -492,7 +492,7 @@ export function parseConcept(path: string, text: string, fm: Record<string, unkn
 }
 
 /** A sentence of a book and, at its end, the link to the page it stands on. Any other link belongs to the sentence. */
-const PAGE_LINK = /^(.*\S)\s+(\[\[[^[\]]+\.pdf#[^[\]]*\]\])$/i;
+const PAGE_LINK = /^(.*\S)\s+(\[\[[^[\]]+\.(?:pdf|epub)#[^[\]]*\]\])$/i;
 
 /**
  * The base-language section of a word studied from within: IPA, meaning, sentences (marked *mine*, *generated* or *read*),

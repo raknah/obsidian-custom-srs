@@ -2,7 +2,7 @@
 // What the real recogniser makes of a voice is in ear-helper.test.ts; that Obsidian's own microphone works, only you can see.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adapter, notices, page, type El } from './adapter.ts';
+import { adapter, doc, notices, obsidian, page, type El } from './adapter.ts';
 import { noteVault } from './note-vault.ts';
 
 const { SentenceSession } = adapter<{ SentenceSession: new (h: unknown) => any }>('src/obsidian/sentence-session.ts');
@@ -153,3 +153,35 @@ test('mic: the next word you ask for leaves the line and the cursor as they are'
   const x = await talk(); await x.press('Enter'); x.say('κρασί νερό'); go(x.box(), 5); await x.press('Tab'); assert.deepEqual([x.box().value, x.box().selectionStart], ['κρασί νερό', 5]);
   x.say('ή'); assert.equal(x.box().value, 'κρασί ή νερό');
 });
+
+// ---- on a phone: the keyboard and its own dictation, only when you ask -------------------------------------------------
+
+async function onPhone(run: () => Promise<void>) { obsidian.Platform.isMobile = true; try { await run(); } finally { obsidian.Platform.isMobile = false; } }
+
+test('phone: every sentence comes with the keyboard away; the button opens it for this one and puts it away again', () => onPhone(async () => {
+  const x = await talk({ there: false, n: 2 }), key = () => x.el.querySelector('.csrs-dictate')!, open = () => doc.activeElement === x.box();
+  assert.equal(x.mic(), null); assert.ok(!open()); assert.equal(key().getAttribute('aria-label'), 'Dictate or write');
+  key().onclick(); assert.ok(open()); assert.equal(key().getAttribute('aria-label'), 'Put the keyboard away');
+  key().onclick(); await wait(); assert.ok(!open()); assert.equal(key().getAttribute('aria-label'), 'Dictate or write');
+  key().onclick(); x.box().type('πίνω'); assert.deepEqual(differs(x.el), []);
+  await x.press('Enter'); assert.ok(!open()); assert.equal(x.box().value, ''); // the next sentence
+  assert.deepEqual(x.set, []); // no lasting switch
+}));
+
+test('phone: one more word keeps the keyboard and what you have; the answer has no button', () => onPhone(async () => {
+  const x = await talk({ there: false }); await x.press('Enter'); assert.ok(x.english());
+  x.el.querySelector('.csrs-dictate')!.onclick(); x.box().type('πίνω');
+  x.el.querySelector('.csrs-later')!.onclick(); await wait();
+  assert.equal(x.box().value, 'πίνω'); assert.equal(doc.activeElement, x.box());
+  await x.press('Enter'); assert.ok(!x.english()); assert.equal(x.el.querySelector('.csrs-dictate'), null);
+}));
+
+test('at the computer the line has the cursor by itself and there is no such button', async () => {
+  const x = await talk({ there: false }); assert.equal(doc.activeElement, x.box()); assert.equal(x.el.querySelector('.csrs-dictate'), null);
+});
+
+test('phone: a model at an address of the computer itself is not there; one elsewhere is, and at the computer both are', () => onPhone(async () => {
+  const { modelHere } = adapter<{ modelHere(e: string): boolean }>('src/obsidian/language.ts');
+  for (const e of ['http://127.0.0.1:1234', 'http://localhost:1234', 'localhost:1234', 'http://[::1]:1234']) assert.equal(modelHere(e), false, e);
+  assert.equal(modelHere('http://192.168.1.20:1234'), true); obsidian.Platform.isMobile = false; assert.equal(modelHere('http://127.0.0.1:1234'), true);
+}));

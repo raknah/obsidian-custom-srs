@@ -395,7 +395,6 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-p
 .csrs-state.is-reviewed, .csrs-state.is-queued { color: color-mix(in srgb, var(--csrs-signed) var(--csrs-ink), var(--text-normal)); } .csrs-state.is-changed { color: color-mix(in srgb, var(--csrs-changed) var(--csrs-ink), var(--text-normal)); } .csrs-state.is-missing { color: color-mix(in srgb, var(--csrs-missing) var(--csrs-ink), var(--text-normal)); }
 .csrs-state.is-new { color: color-mix(in srgb, var(--csrs-new) var(--csrs-ink), var(--text-normal)); } .csrs-state.is-learning { color: color-mix(in srgb, var(--csrs-learning) var(--csrs-ink), var(--text-normal)); } .csrs-state.is-due { color: color-mix(in srgb, var(--csrs-due) var(--csrs-ink), var(--text-normal)); }
 .csrs-status { cursor: pointer; }
-.csrs-subject-settings { padding-left: var(--size-4-3); border-left: 1px solid var(--csrs-hairline); }
 
 /* ---- the review bar, docked on the canvas ------------------------------------------ */
 .csrs-reviewing { position: relative; }
@@ -643,7 +642,6 @@ body.is-mobile .csrs-poem-foot { padding-bottom: 12px; }
 .csrs-languages .csrs-lang-row .setting-item-info { flex: 1 0 100%; }
 .csrs-languages .csrs-lang-row .setting-item-control { flex: 1 1 100%; justify-content: flex-start; }
 .csrs-languages .csrs-lang-row .extra-setting-button { margin-left: auto; }
-.csrs-lang-empty { padding: var(--size-4-2) 0; }
 
 /* ---- Language cards ----------------
    Theme variables only, so the cards follow any theme. Serif for the target language, interface font for
@@ -848,6 +846,11 @@ textarea.csrs-line.is-measuring { height: auto !important; }
 .csrs-sound { position: relative; flex: none; display: flex; align-items: center; margin: 0 auto 0 -12px; }
 .csrs-vcard .csrs-vfoot .csrs-sound button.csrs-hear { width: 48px; padding: 0; justify-content: center; border-radius: 50%; color: var(--text-normal); }
 .csrs-hear svg { width: 21px; height: 21px; }
+/* On a phone: the keyboard with its microphone, or away with it. Beside the voice, in reach of the thumb. */
+.csrs-vcard.is-sentence .csrs-vfoot button.csrs-dictate.csrs-quiet { flex: none; width: 48px; padding: 0; justify-content: center; border-radius: 50%; color: var(--text-normal); }
+.csrs-dictate svg { width: 21px; height: 21px; }
+.csrs-vcard.is-make .csrs-vfoot button.csrs-dictate.csrs-quiet { margin: 0 auto 0 -12px; }
+.csrs-vcard.is-make .csrs-vfoot .csrs-dictate ~ button.csrs-make-help { margin-right: 0; }
 .csrs-vcard .csrs-sound button:disabled { opacity: 0.3; background: transparent; }
 .csrs-vcard .csrs-vfoot .csrs-sound button.csrs-how { padding: 0 10px; font-variant-numeric: tabular-nums; }
 .csrs-vcard button.csrs-quiet.csrs-how[aria-expanded='true'] { background: var(--csrs-fill2); color: var(--text-normal); }
@@ -925,11 +928,12 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 @container csrs-pane (max-height: 720px) { .csrs-collage.is-back { --csrs-pic: 21cqh; } .csrs-vbody { gap: 8px; } }
 @container csrs-pane (max-width: 520px) {
   .is-sentence .csrs-vfoot { flex-wrap: wrap; }
+  .csrs-vcard.is-sentence:not(.is-make) .csrs-vfoot button.csrs-dictate:has(+ .csrs-primary) { margin-right: -12px; }
   .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { margin-right: -12px; }
   .is-sentence .csrs-vfoot .csrs-ratings { flex: 1 1 100%; max-width: none; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .csrs-vcard.is-sentence .csrs-rate kbd { display: none; }
 }
-@container csrs-pane (max-width: 380px) { .is-sentence .csrs-later kbd { display: none; } .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { padding: 0 6px; margin-right: -6px; } .csrs-vcard.is-sentence .csrs-vfoot .csrs-sound button.csrs-how { padding: 0 6px; } }
+@container csrs-pane (max-width: 380px) { .csrs-vcard.is-make .csrs-vfoot button.csrs-make-help.csrs-quiet { padding: 0 6px; } .is-sentence .csrs-later kbd { display: none; } .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { padding: 0 6px; margin-right: -6px; } .csrs-vcard.is-sentence .csrs-vfoot .csrs-sound button.csrs-how { padding: 0 6px; } }
 /* A phone with its keyboard up, or a very low pane: the line you write on stays in view; how it is said waits (its keys work). */
 @container csrs-pane (max-height: 480px) {
   .csrs-vcard.is-sentence { gap: 6px; padding-top: 12px; padding-bottom: 12px; }
@@ -939,9 +943,12 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
   .is-sentence .csrs-vfoot { flex-wrap: nowrap; }
   .csrs-vcard .csrs-vfoot .csrs-sound button.csrs-how, .csrs-sound-panel { display: none; }
   .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { margin-right: 0; }
+  .csrs-vcard.is-sentence:not(.is-make) .csrs-vfoot button.csrs-dictate:has(+ .csrs-primary) { margin-right: 0; }
   .csrs-vcard.is-sentence button.csrs-primary { min-width: 0; flex: 1 1 auto; }
   .is-sentence .csrs-vfoot .csrs-ratings { flex: 1 1 auto; } .csrs-vcard.is-sentence .csrs-ratings button { min-height: 40px; }
 }
+/* The narrowest phones with the keyboard up: another word is asked for once it is away. */
+@container csrs-pane (max-width: 340px) and (max-height: 480px) { .csrs-vcard.is-make .csrs-vfoot button.csrs-later { display: none; } }
 /* Short pane: tighter, and the keyboard hint goes first. */
 @container csrs-pane (max-height: 560px) {
   .csrs-vcard { gap: 6px; }
@@ -1126,6 +1133,25 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .csrs-settings-card-desc { font-size: var(--font-ui-small); color: var(--text-muted); line-height: 1.4; overflow-wrap: anywhere; }
 .csrs-settings-card-now { margin-top: auto; padding-top: 4px; font-size: var(--font-ui-smaller); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* From Obsidian 1.13 on the cards are its own list of pages: the same grid, out of its rows. */
+.csrs-settings-cards .setting-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: var(--size-4-3); background: none; border: 0; border-radius: 0; }
+.csrs-settings-cards .setting-items .setting-item.mod-navigable { flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; padding: var(--size-4-4); border-radius: 14px; background: var(--csrs-fill); }
+.csrs-settings-cards .setting-items .setting-item.mod-navigable:hover { background: var(--csrs-fill2); }
+.csrs-settings-cards .setting-items .setting-item.mod-navigable::before { content: none; }
+.csrs-settings-cards .setting-item-info { position: relative; flex: 0 0 auto; margin: 0; }
+.csrs-settings-cards .setting-item-name { min-height: 20px; padding-inline-start: 30px; font-weight: var(--font-semibold); font-size: var(--font-ui-medium); overflow-wrap: anywhere; }
+.csrs-settings-cards .setting-item-description { padding-top: 6px; line-height: 1.4; overflow-wrap: anywhere; }
+.csrs-settings-cards .csrs-settings-card-icon { position: absolute; top: 0; inset-inline-start: 0; }
+.csrs-settings-cards .setting-item.mod-navigable .setting-item-control { flex: 0 0 auto; max-width: 100%; margin-top: auto; padding-top: 4px; justify-content: flex-start; }
+.csrs-settings-cards .setting-item-value { min-width: 0; font-size: var(--font-ui-smaller); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csrs-settings-cards .setting-item-value:empty, .csrs-settings-cards .setting-item-chevron { display: none; }
+/* A sentence or tabs between the boxes of settings, and a text in the place of a row. */
+.csrs-settings-plain .setting-items { background: none; border: 0; }
+.csrs-settings .setting-items .setting-item.csrs-settings-free { display: block; }
+.csrs-settings-plain .setting-items .setting-item.csrs-settings-free { padding: 0; }
+.csrs-settings-plain .setting-items .setting-item.csrs-settings-free::before { content: none; }
+.csrs-settings-plain + .setting-group { margin-top: 0; }
+
 .csrs-settings-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-2) var(--size-4-4); margin-bottom: var(--size-4-2); }
 .csrs-settings-back { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px 4px 6px; height: auto; font-size: var(--font-ui-small); }
 .csrs-settings-back svg { width: 16px; height: 16px; }
@@ -1138,14 +1164,17 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 
 /* Segmented control: the card types in Card types and FSRS. Wraps rather than overflowing. */
 .csrs-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; margin-bottom: var(--size-4-3); border-radius: 12px; background: var(--csrs-fill); }
-.csrs-seg-btn { height: 32px; padding: 0 14px; border-radius: 9px; background: transparent; box-shadow: none; font-size: var(--font-ui-small); color: var(--text-muted); }
-.csrs-seg-btn.is-active { background: var(--csrs-raised); color: var(--text-normal); box-shadow: var(--csrs-lift); }
+.csrs-seg .csrs-seg-btn { height: 32px; padding: 0 14px; border-radius: 9px; background: transparent; box-shadow: none; font-size: var(--font-ui-small); color: var(--text-muted); }
+.csrs-seg .csrs-seg-btn.is-active { background: var(--csrs-raised); color: var(--text-normal); box-shadow: var(--csrs-lift); }
 /* The weights take a full-width row under their description: 21 numbers must be readable. */
 .csrs-weights { flex-wrap: wrap; align-items: flex-start; }
 .csrs-weights .setting-item-info { flex: 1 1 100%; margin-inline-end: 0; }
 .csrs-weights .setting-item-control { flex: 1 1 100%; justify-content: flex-start; align-items: flex-start; flex-wrap: nowrap; margin-top: var(--size-4-2); }
 .csrs-weights textarea.csrs-weights-input { flex: 1 1 auto; width: 100%; min-height: 4.6em; resize: vertical; font-family: var(--font-monospace); font-size: var(--font-ui-smaller); line-height: 1.5; }
 /* Every number or short value in settings gets the same width, so the column lines up. */
+/* A long description beside it would squeeze a box to a few letters; in a narrow window the box gives way to 35 %. */
+.csrs-settings .setting-item-control:has(> textarea:not(.csrs-weights-input)) { min-width: 35%; }
+.csrs-settings .setting-item-control textarea:not(.csrs-weights-input) { width: 16em; min-width: 0; max-width: 100%; }
 .csrs-settings .setting-item-control input.csrs-num-field { width: 8.5em; text-align: right; font-variant-numeric: tabular-nums; }
 /* The seven names line up whatever the flag is called. */
 .csrs-settings .csrs-flag-row .setting-item-control { flex: 0 1 62%; }
@@ -1209,6 +1238,12 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .is-phone:is(.is-floating-nav, .auto-full-screen) .csrs-rbar { bottom: calc(var(--view-bottom-spacing) + 10px); }
 .is-phone:is(.is-floating-nav, .auto-full-screen) .csrs-b-body { padding-bottom: calc(var(--view-bottom-spacing) + 10px); }
 .is-phone .csrs-rbar { width: calc(100% - 20px); }
+/* A window stands above the keyboard: Obsidian leaves it in the middle of the screen, half under it. */
+.is-phone .modal-container:has(> .modal[class*='csrs-']) { bottom: var(--keyboard-height, 0px); padding: var(--safe-area-inset-top) 0 max(0px, calc(var(--safe-area-inset-bottom) - var(--keyboard-height, 0px))); box-sizing: border-box; }
+.is-phone .modal-container > .modal[class*='csrs-'] { max-height: 100%; }
+/* Below 16 px iOS enlarges the page when a field is touched. */
+.is-mobile .csrs-vcard .csrs-textarea.is-memory { font-size: 16px; }
+.is-mobile .csrs-vcard .csrs-memory-actions button.csrs-link.csrs-link { min-height: 44px; padding: 2px 14px; }
 /* A finger needs 44 px. */
 .is-mobile .csrs-rbar button.csrs-rbar-icon, .is-mobile .csrs-vcard .clickable-icon { min-width: 44px; height: 44px; justify-content: center; }
 .is-mobile .csrs-rbar button.csrs-rbar-show { height: 44px; }
@@ -1218,6 +1253,30 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .is-phone .csrs-newword-modal .csrs-add-bar select { height: 44px; }
 .is-mobile .csrs-newword-modal :is(input, textarea, select) { font-size: 16px; }
 .is-mobile .csrs-newword-modal .csrs-add-next { width: 44px; height: 44px; top: 50%; transform: translateY(-50%); }
+
+/* A small page carries one thing at a time: the screen itself is the card and the frame of the page's decision. */
+.is-phone:is(.is-floating-nav, .auto-full-screen) .canvas-srs.view-content { --csrs-foot: var(--view-bottom-spacing) !important; }
+.is-phone .canvas-srs.view-content { padding-bottom: 0; } /* the page runs on under Obsidian's bar, as notes do */
+.is-phone .canvas-srs .csrs-page { padding-bottom: calc(var(--csrs-foot, 0px) + 28px); }
+.is-phone .canvas-srs .csrs-dock { padding-bottom: calc(var(--csrs-foot, 0px) + 8px); }
+.is-phone .canvas-srs .csrs-page, .is-phone .canvas-srs .csrs-nav { padding-left: 16px; padding-right: 16px; }
+.is-phone .csrs-scroll { scrollbar-gutter: auto; }
+.is-phone .csrs-hero { margin: 0; padding: 4px 0; border: 0; outline: 0; }
+.is-phone .csrs-big:not(:has(.csrs-big-unit)) { font-size: var(--csrs-t4); line-height: 26px; letter-spacing: -0.01em; }
+.is-phone .csrs-vocab:not(.csrs-poem).view-content { padding-top: 6px; }
+.is-phone .csrs-vocab .csrs-vcard, .is-phone .csrs-vocab .csrs-vcard.is-sentence { height: 100%; padding: 14px 4px 0; border: 0; border-radius: 0; background: transparent; }
+.is-phone .csrs-vcard > .csrs-strip { left: 4px; right: 4px; height: 3px; border-radius: 3px; }
+.is-phone .csrs-vcard .csrs-vtop { min-height: 36px; }
+.is-phone .csrs-vcard .csrs-vtools { display: flex; align-items: center; gap: 4px; overflow: visible; }
+.is-phone .csrs-vcard .csrs-vtools button.clickable-icon.clickable-icon:not(.mod-cta, .csrs-rate) { width: 44px; min-width: 44px; height: 44px; margin: -4px 0; padding: 0; background: transparent; color: var(--text-muted); }
+.is-phone .csrs-vcard .csrs-vtools button.clickable-icon.clickable-icon:last-child { margin-right: -12px; }
+.is-phone .csrs-vcard .csrs-vtools:empty { display: none; }
+/* The four ratings in one row, in the order of the thumb's sweep. */
+.is-phone :is(.csrs-vcard, .csrs-poem-learn) .csrs-ratings { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.is-phone :is(.csrs-vcard, .csrs-poem-learn) .csrs-ratings button.csrs-rate { min-height: 52px; padding: 0 2px; border-color: transparent; }
+/* The browser: names get the room, and an empty lower half is given to the list. */
+.is-phone .csrs-b-detail:not(:has(.csrs-b-title)) { display: none; }
+.is-phone .csrs-b-table td.is-main { max-width: 54vw; }
 
 /* ---- facts: the question, then the answer under a hairline. Set by Obsidian, so maths and code are as in the note. ---- */
 .csrs-fact-q, .csrs-fact-a { width: 100%; font-family: var(--csrs-serif); text-wrap: pretty; overflow-wrap: anywhere; }

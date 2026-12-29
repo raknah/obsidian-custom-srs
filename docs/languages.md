@@ -185,6 +185,8 @@ curl -fsSL https://raw.githubusercontent.com/raknah/custom-srs-microphone/main/i
 
 Then start a lesson with sentences and press the microphone at the top right. What you say appears in the line, and a sentence said right shows itself. Your speech is recognised on your Mac and goes nowhere else. [Its page](https://github.com/raknah/custom-srs-microphone#readme) has the keys, the source, and how to remove it.
 
+**On a phone** you need nothing extra. The keyboard stays away until you press the microphone in the bottom row; then dictate with the phone's own keyboard, in the language you have set on it, or type. The same button puts the keyboard away.
+
 ## Your own sentences
 
 Once you have known a word, and a sentence with it, for about a week, *Learn* ends with *Make a sentence with …*, three a day. It needs a course with words, so for now this is Greek. What you leave comes first the next day.

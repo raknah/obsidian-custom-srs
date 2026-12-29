@@ -94,6 +94,7 @@ export class MakeCards {
     this.say = body.createDiv({ cls: 'csrs-make-line', attr: { role: 'status' } });
     this.tell(this.line);
     if (this.help) this.known(body, l ? [k, l] : [k]);
+    this.said.drawKeyboard(foot);
     if (!this.help) keyButton(foot, 'csrs-quiet csrs-make-help', 'Remind me', Platform.isMobile ? '' : '⇥', () => this.remind());
     keyButton(foot, 'csrs-quiet csrs-later', 'Another word', Platform.isMobile ? '' : '⇧⇥', () => this.other());
     keyButton(foot, 'mod-cta csrs-primary', 'Check', '↵', () => this.check());

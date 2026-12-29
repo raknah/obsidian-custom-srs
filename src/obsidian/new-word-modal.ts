@@ -13,6 +13,7 @@ import { hasGreek } from '../core/greek-search.ts';
 import type { WordHit } from '../core/word-search.ts';
 import { obsidianHttp, wordModel, within } from './language.ts';
 import { PicturePicker } from './picture-picker.ts';
+import { AS_TYPED } from './parts.ts';
 
 const LAST_LANG = 'csrs-new-word-language';
 const RECENT = 'csrs-new-word-recent';
@@ -86,7 +87,7 @@ export class NewWordModal extends Modal {
     this.code = all.includes(this.code) ? this.code : last && all.includes(last) ? last : (mine.find((l) => l.now) ?? mine[0]).code;
 
     const bar = el.createDiv({ cls: 'csrs-add-bar' });
-    this.box = bar.createEl('input', { type: 'text', cls: 'csrs-add-box', attr: { 'aria-label': 'Word', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', enterkeyhint: 'search' } });
+    this.box = bar.createEl('input', { type: 'text', cls: 'csrs-add-box', attr: { 'aria-label': 'Word', ...AS_TYPED, enterkeyhint: 'search' } });
     this.box.value = this.typed;
     this.box.oninput = () => this.onType();
     this.box.onkeydown = (e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.isComposing) { e.preventDefault(); void this.look(); } };
@@ -113,7 +114,7 @@ export class NewWordModal extends Modal {
   private setLanguage(code: string): void {
     this.code = code; this.lang.value = code; this.asked = '';
     this.app.saveLocalStorage(LAST_LANG, code);
-    this.box.placeholder = code === 'el' ? 'A Greek word, in Greek or Latin letters' : `A word in ${this.name(code)}`;
+    this.box.placeholder = code === 'el' ? (Platform.isPhone ? 'Greek or Latin letters' : 'A Greek word, in Greek or Latin letters') : `A word in ${this.name(code)}`;
     void this.plugin.wordSearch(code); // the word list is read now, not at the first letter
     this.offerLearn();
   }
@@ -172,6 +173,7 @@ export class NewWordModal extends Modal {
     window.clearTimeout(this.timer);
     const typed = this.box.value.trim(), s = this.plugin.vocabSettings(), lc = this.plugin.languages;
     if (!typed || this.saving || !lc) return;
+    if (Platform.isMobile) this.box.blur(); // the keyboard would cover what comes
     if (hasGreek(typed) && this.code !== 'el' && s.languages.some((l) => l.code === 'el')) this.setLanguage('el');
     const code = this.code, turn = ++this.turn;
     const search = await this.plugin.wordSearch(code); // kept by the plugin, and new again once the notes changed
@@ -298,7 +300,7 @@ export class NewWordModal extends Modal {
     for (const l of shown) {
       const r = c.rows[l.code], f = more.createDiv({ cls: 'csrs-add-field' });
       f.createSpan({ text: shown.length > 1 ? `${l.name} IPA` : 'IPA' });
-      const i = f.createEl('input', { type: 'text', attr: { 'aria-label': `${l.name} IPA`, spellcheck: 'false' } });
+      const i = f.createEl('input', { type: 'text', attr: { 'aria-label': `${l.name} IPA`, ...AS_TYPED } });
       this.ipaBoxes.set(l.code, i);
       i.value = r.ipa; i.disabled = r.hasIpa; i.oninput = () => { r.ipa = i.value; this.drawFoot(); };
     }
@@ -316,14 +318,15 @@ export class NewWordModal extends Modal {
     }
     this.foot = el.createDiv({ cls: 'csrs-newword-foot' });
     this.drawFoot();
-    if (focus) { const f = el.querySelector<HTMLInputElement>(c.concept ? '.csrs-add-example' : '.csrs-add-english'); f?.focus(); if (!c.concept) f?.select(); }
+    if (focus && Platform.isMobile) this.box.blur();
+    else if (focus) { const f = el.querySelector<HTMLInputElement>(c.concept ? '.csrs-add-example' : '.csrs-add-english'); f?.focus(); if (!c.concept) f?.select(); }
   }
 
   private drawRow(el: HTMLElement, l: Language, c: Card, first: boolean, label: boolean): void {
     const r = c.rows[l.code], box = el.createDiv({ cls: 'csrs-add-lang' }), p = r.proposal;
     if (label) box.createDiv({ cls: 'csrs-label', text: l.name });
     const head = box.createDiv({ cls: 'csrs-add-head' });
-    const w = head.createEl('input', { type: 'text', cls: 'csrs-add-word', attr: { lang: l.code, dir: l.dir, 'aria-label': `${l.name} word`, placeholder: 'with its article', spellcheck: 'false' } });
+    const w = head.createEl('input', { type: 'text', cls: 'csrs-add-word', attr: { lang: l.code, dir: l.dir, 'aria-label': `${l.name} word`, placeholder: 'with its article', ...AS_TYPED } });
     w.value = r.word; w.readOnly = r.has; w.oninput = () => { r.word = w.value; keep(); this.drawFoot(); };
     if (first) this.drawEnglish(head, c);
     if (p?.options.length && p.source !== 'typed') {
@@ -332,7 +335,7 @@ export class NewWordModal extends Modal {
     }
     if (r.has && !first) return; // your other languages are shown, and asked for nothing
     const ex = box.createDiv({ cls: 'csrs-add-sentence' });
-    const t = ex.createEl('input', { type: 'text', cls: 'csrs-add-example', attr: { lang: l.code, dir: l.dir, 'aria-label': `${l.name} example`, placeholder: r.has && c.concept?.sections[l.code]?.sentences.length ? 'Another example' : 'An example sentence', spellcheck: 'false' } });
+    const t = ex.createEl('input', { type: 'text', cls: 'csrs-add-example', attr: { lang: l.code, dir: l.dir, 'aria-label': `${l.name} example`, placeholder: r.has && c.concept?.sections[l.code]?.sentences.length ? 'Another example' : 'An example sentence', ...AS_TYPED } });
     const e = ex.createEl('input', { type: 'text', attr: { 'aria-label': 'The example in English', placeholder: 'In English' } });
     t.value = r.example; e.value = r.english;
     /** The sound and the example found for a word go when you write another in its place, and come back with it. What you typed yourself stays. */
@@ -354,7 +357,7 @@ export class NewWordModal extends Modal {
   }
 
   private drawEnglish(head: HTMLElement, c: Card): void {
-    const e = head.createEl('input', { type: 'text', cls: 'csrs-add-english', attr: { 'aria-label': `${this.plugin.vocabSettings().base.name} name`, placeholder: `In ${this.plugin.vocabSettings().base.name}` } });
+    const e = head.createEl('input', { type: 'text', cls: 'csrs-add-english', attr: { autocapitalize: 'off', 'aria-label': `${this.plugin.vocabSettings().base.name} name`, placeholder: `In ${this.plugin.vocabSettings().base.name}` } });
     e.value = c.english; e.readOnly = !!c.concept;
     e.oninput = () => { c.english = e.value; c.touched.add('english'); this.drawFoot(); };
   }

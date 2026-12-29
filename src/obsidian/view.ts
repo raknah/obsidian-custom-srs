@@ -3,7 +3,7 @@
  * sheets that decide what counts, and a bar at the foot while a session runs. Built for the narrow right sidebar.
  * Each page is drawn by its own file; this one only moves between them and keeps scroll, focus and typing across redraws.
  */
-import { ItemView, Menu, type WorkspaceLeaf } from 'obsidian';
+import { ItemView, Menu, Platform, type WorkspaceLeaf } from 'obsidian';
 import type CanvasSrsPlugin from './main.ts';
 import { RATING_LABEL, name } from './ui.ts';
 import { icon, meter, pressable } from './parts.ts';
@@ -123,7 +123,7 @@ export class SrsView extends ItemView {
     const key = was?.getAttribute('data-k') ?? null;
     const typed = was?.instanceOf(HTMLInputElement) || was?.instanceOf(HTMLTextAreaElement) ? { v: was.value, a: was.selectionStart, b: was.selectionEnd } : null;
     el.empty();
-    this.scroller = null; this.sheetBody = null;
+    this.scroller = null; this.sheetBody = null; this.offers = null;
     const eng = this.plugin.engine;
     if (!eng) { el.createDiv({ cls: 'csrs-empty', text: this.plugin.loadError ?? 'Loading the log and the canvases…' }); return; }
     if (!this.tabs().some(([t]) => t === this.tab)) this.tab = 'today';
@@ -242,6 +242,13 @@ export class SrsView extends ItemView {
 
   // ---- what pages share ---------------------------------------------------------------------------
 
+  /** On a phone what a page offers is in Obsidian's own menu at the top: one such button on the screen. */
+  onPaneMenu(menu: Menu, source: string): void {
+    if (Platform.isPhone && source === 'more-options' && this.offers) { this.offers(menu); menu.addSeparator(); }
+    super.onPaneMenu(menu, source);
+  }
+  private offers: ((m: Menu) => void) | null = null;
+
   /** The page's head: a named way back, the title (which is the filter when it opens a sheet), and its two buttons. */
   head(el: HTMLElement, o: { title: string; sub?: string; back?: string; sheet?: Sheet; browse?: { tab: 'canvases' | 'words' | 'sentences' | 'facts'; query?: string }; more?: (m: Menu) => void }): void {
     const h = el.createDiv({ cls: 'csrs-head-block' });
@@ -260,14 +267,18 @@ export class SrsView extends ItemView {
       pressable(t, 'title', () => this.openSheet(sheet));
       t.setAttr('aria-haspopup', 'dialog');
     }
-    if (o.browse) {
+    const inMenu = Platform.isPhone && o.browse && o.more ? o.browse : null; // one button in the head of a small page
+    if (o.browse && !inMenu) {
       const { tab, query } = o.browse;
       const b = line.createDiv({ cls: 'csrs-browse', attr: { 'aria-label': 'Browse in the main window' } });
       b.createSpan({ cls: 'csrs-browse-word', text: 'Browse' });
       icon(b.createSpan(), 'arrow-up-right');
       pressable(b, 'browse', () => void this.plugin.openBrowser(tab, query ?? ''));
     }
-    if (o.more) {
+    if (o.more && Platform.isPhone) {
+      const more = o.more;
+      this.offers = (m) => { more(m); if (inMenu) m.addItem((i) => i.setTitle('Browse').setIcon('arrow-up-right').onClick(() => void this.plugin.openBrowser(inMenu.tab, inMenu.query ?? ''))); };
+    } else if (o.more) {
       const more = o.more;
       const b = line.createEl('button', { cls: 'csrs-icon-btn', attr: { 'aria-label': 'More', 'data-k': 'more' } });
       icon(b, 'more-horizontal');

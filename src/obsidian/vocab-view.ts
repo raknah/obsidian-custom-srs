@@ -9,21 +9,21 @@
  * logged. Exceptions, your decisions: a sentence of the course is asked from its English, and stands with it
  * on the card of a word it holds; a new word of those sentences shows what it means.
  */
-import { ItemView, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
+import { ItemView, type Menu, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
 import { FLAGS } from '../core/replay.ts';
 import type CanvasSrsPlugin from './main.ts';
-import { checkSentence, exposedForms, fromEnglish, makesNow, paramsOf, pickPictures, previewRatings, recallOf, gapInSentence, scheduleCard, type Grade, type QueueCard } from '../core/language.ts';
+import { checkSentence, exposedForms, fromEnglish, makesNow, paramsOf, pickPictures, previewRatings, recallOf, gapInSentence, scheduleCard, type Grade, type Elsewhere, type QueueCard, without } from '../core/language.ts';
 import { lookupWord } from '../core/media.ts';
 import { chat, opinionPrompt, parseSentences, sentencePrompt, translate } from '../core/sentences.ts';
 import { setMemory } from '../core/note-text.ts';
 import { glossWithout, type Concept, type Language } from '../core/vocab.ts';
-import { obsidianHttp } from './language.ts';
+import { modelHere, obsidianHttp } from './language.ts';
 import { MakeCards } from './make-cards.ts';
 import type { ToMake } from '../core/make-sentence.ts';
 import { OwnCards } from './own-cards.ts';
 import { knownSentence, SentenceSession } from './sentence-session.ts';
 import { keepsSlipping, stepOver } from '../core/steps.ts';
-import { gapLabels, keyButton, letterOf, ratingRow, slipping, strip } from './parts.ts';
+import { AS_TYPED, gapLabels, keepInView, keyButton, letterOf, ratingRow, slipping, strip } from './parts.ts';
 import { Voice } from './voice.ts';
 import type { Keys, Row } from '../core/keys.ts';
 import { Reminder } from '../shared/reminder.ts';
@@ -138,6 +138,15 @@ export class VocabView extends ItemView {
     if (this.mode === 'practice' || !this.queue.length || this.i >= this.queue.length || (!this.begun && !this.history.length)) return null;
     const then = this.then ? `, ${this.then.detail}` : '';
     return { title: this.mode === 'learn' ? 'New words' : 'Learning', detail: `${this.i + 1} of ${this.queue.length}${then}`, part: this.i / this.queue.length };
+  }
+
+  /** Another device's answers have come: what was answered there is not asked again. A card you are answering stays. */
+  elsewhere(there: Elsewhere): void {
+    if (this.mode === 'sentences') { this.course.elsewhere(there); return; }
+    if (this.mode === 'practice' || this.i >= this.queue.length) return;
+    const now = this.queue[this.i], busy = this.revealed || isMake(now) || (isMeet(now) && this.lc.isOwn(now.lang));
+    this.queue = without(this.queue, this.i, busy, (x) => (isMeet(x) ? there.met.has(`${x.concept}:${x.lang}`) : isCard(x) && there.cards.has(x.card)));
+    if (this.queue[this.i] !== now) { this.next(); this.shownAt = Date.now(); this.draw(); }
   }
 
   /** Opened before the plugin finished starting (a restored tab after a reload): start once it has. */
@@ -277,7 +286,7 @@ export class VocabView extends ItemView {
     // Keys go to this view: keep the focus here unless a text box is on screen (it takes it itself).
     window.setTimeout(() => {
       const page = el.ownerDocument, a = page.activeElement; // its own window's page: it may be a pop-out
-      if (!el.querySelector('textarea') && (!a || !el.contains(a) || a === page.body)) el.focus({ preventScroll: true });
+      if ((Platform.isMobile || !el.querySelector('textarea')) && (!a || !el.contains(a) || a === page.body)) el.focus({ preventScroll: true });
     }, 0);
     if (!this.plugin.languages || !this.plugin.engine) { this.needsStart = true; el.createDiv({ cls: 'csrs-v-empty', text: 'Custom SRS is starting…' }); return; }
     if (this.mode === 'sentences' || this.mode === 'practice' || !isMake(this.queue[this.i])) this.make.leave();
@@ -286,7 +295,16 @@ export class VocabView extends ItemView {
     this.reminder.draw(() => { const top = el.querySelector<HTMLElement>('.csrs-vtop'); return top && (top.querySelector<HTMLElement>('.csrs-vtools') ?? top.createSpan({ cls: 'csrs-vtools' })); });
   }
 
+  /** On a phone what a card offers beside its answer is in Obsidian's own menu at the top: one such button on the screen. */
+  onPaneMenu(menu: Menu, source: string): void {
+    if (Platform.isPhone && source === 'more-options' && this.offers) { this.offers(menu); menu.addSeparator(); }
+    super.onPaneMenu(menu, source);
+  }
+  private offers: ((m: Menu) => void) | null = null;
+  /** Opens the box for a memory of your own, on a phone from the card's menu; null where there is none to add. */
+  private remember: (() => void) | null = null;
   private card(el: HTMLElement, left: string, right: string, lang?: Language): HTMLElement {
+    this.remember = this.offers = null;
     const c = el.createDiv({ cls: 'csrs-vcard' });
     if (lang) c.setAttr('lang', lang.code);
     const top = c.createDiv({ cls: 'csrs-vtop' });
@@ -321,8 +339,18 @@ export class VocabView extends ItemView {
       setIcon(u, 'undo-2');
       u.onclick = () => void this.undo();
     }
+    const flag = this.lc.flagOf(q.card), k = q.concept ? this.lc.conceptById(q.concept) : null;
+    if (Platform.isPhone) { // the strip above has the state's colour; the rest is one press away, and a flag you set stays in sight
+      if (flag) setIcon(tools.createSpan({ cls: `csrs-vflag has-flag csrs-flag-${flag}`, attr: { role: 'img', 'aria-label': `Flag: ${this.plugin.flagName(flag)}` } }), 'flag');
+      this.offers = (m) => {
+        if (this.revealed && this.remember) m.addItem((i) => i.setTitle('Add a memory').setIcon('pen-line').onClick(() => this.remember?.()));
+        if (this.revealed && k && !k.concept.own && !k.concept.isFunction) m.addItem((i) => i.setTitle('Pictures, sound, IPA').setIcon('image').onClick(() => this.addMedia(k.concept, q.lang)));
+        m.addItem((i) => i.setTitle(flag ? 'Change the flag' : 'Flag').setIcon('flag').onClick((e) => this.plugin.flagMenu(e as MouseEvent, flag, (c) => void this.flag(q, c))));
+        if (this.revealed && k) m.addItem((i) => i.setTitle('Open the note').setIcon('file-text').onClick(() => void this.plugin.openNoteAt(k.concept.path, 0, true)));
+      };
+      return;
+    }
     tools.createSpan({ cls: `csrs-state is-${q.bucket}`, text: BUCKET_WORD[q.bucket] });
-    const flag = this.lc.flagOf(q.card);
     const b = tools.createEl('button', { cls: `csrs-vflag clickable-icon${flag ? ` has-flag csrs-flag-${flag}` : ''}`, attr: { 'aria-label': (flag ? `Flag: ${this.plugin.flagName(flag)}` : 'Flag') + (Platform.isMobile ? '' : ' (Cmd+1 to 7)') } });
     setIcon(b, 'flag');
     b.onclick = (e) => this.plugin.flagMenu(e, flag, (c) => void this.flag(q, c));
@@ -475,6 +503,7 @@ export class VocabView extends ItemView {
         else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.draw(); }
       });
       window.setTimeout(() => ta.focus(), 20);
+      keepInView(ta, box);
     };
     if (slips) {
       const helps: [string, () => void][] = [['Open the note', () => void this.plugin.openNoteAt(c.path, 0, true)]];
@@ -489,7 +518,8 @@ export class VocabView extends ItemView {
       return;
     }
     if (c.isFunction) { box.remove(); return; }
-    if (!slips) box.createEl('button', { cls: 'csrs-link csrs-memory-add', text: 'Add a memory of your own' }).onclick = open;
+    this.remember = open;
+    if (!slips && !(Platform.isPhone && isCard(this.queue[this.i]))) box.createEl('button', { cls: 'csrs-link csrs-memory-add', text: 'Add a memory of your own' }).onclick = open;
   }
 
   /** The thing's own sound (a bark, a crunch): no words, so it belongs with the pictures. */
@@ -574,7 +604,7 @@ export class VocabView extends ItemView {
     const heard = q.plan.direction === 'hear';
     this.collage(body, c, !heard);
     if (heard) body.querySelector('.csrs-collage')?.addClass('is-back');
-    if (heard) { this.mediaSlot(body, c, q.lang); this.thingSound(body, c); }
+    if (heard) { if (!Platform.isPhone) this.mediaSlot(body, c, q.lang); this.thingSound(body, c); }
     this.headword(body, head, lang, !(heard && c.pictures.length > 0 && !c.isFunction));
     this.pron(body, c, lang, q.plan.direction !== 'hear');
     this.sentencesOf(body, c, lang);
@@ -845,12 +875,15 @@ export class VocabView extends ItemView {
   private drawPractice(el: HTMLElement): void {
     const lang = this.lang;
     if (!lang) { el.createDiv({ cls: 'csrs-v-empty', text: 'No language is ticked Learning now (Settings > Custom SRS > Languages).' }); return; }
+    const model = modelHere(this.lc.settings.llm.endpoint); // on a phone nobody would write them
+    if (!model) this.practiceTab = 'mine';
     const tabs = el.createDiv({ cls: 'csrs-tabs' });
-    for (const [k, label] of [['generated', 'Generated sentences'], ['mine', 'Your own sentence']] as const) {
+    if (model) for (const [k, label] of [['generated', 'Generated sentences'], ['mine', 'Your own sentence']] as const) {
       const b = tabs.createEl('button', { text: label, cls: this.practiceTab === k ? 'is-active' : '' });
       b.onclick = () => { this.practiceTab = k; this.next(); this.draw(); };
     }
-    if (this.lc.foreign.length > 1) {
+    if (this.lc.foreign.length < 2) { if (!model) tabs.remove(); }
+    else {
       const sel = tabs.createEl('select', { cls: 'dropdown' });
       for (const l of this.lc.foreign) sel.createEl('option', { value: l.code, text: l.name }).selected = l.code === lang.code;
       sel.onchange = () => this.start('practice', sel.value);
@@ -901,10 +934,10 @@ export class VocabView extends ItemView {
     const body = card.createDiv({ cls: 'csrs-vbody is-left' });
     const met = this.lc.known().filter((k) => this.lc.state().exposed[k.id]?.[lang.code] && k.concept.pictures.length);
     if (met.length) this.collage(body, met[Math.floor(Math.random() * met.length)].concept, true);
-    const ta = body.createEl('textarea', { cls: 'csrs-textarea is-serif', attr: { rows: '3', lang: lang.code, dir: lang.dir, placeholder: '…' } });
+    const ta = body.createEl('textarea', { cls: 'csrs-textarea is-serif', attr: { rows: '3', lang: lang.code, dir: lang.dir, placeholder: '…', ...AS_TYPED } });
     const opinion = body.createDiv({ cls: 'csrs-opinion' });
     const foot = card.createDiv({ cls: 'csrs-vfoot' });
-    foot.createEl('button', { text: 'Ask the model' }).onclick = async () => {
+    if (modelHere(this.lc.settings.llm.endpoint)) foot.createEl('button', { text: 'Ask the model' }).onclick = async () => {
       if (!ta.value.trim()) return;
       opinion.empty();
       opinion.createSpan({ cls: 'csrs-label', text: "The local model's opinion, not a correction" });

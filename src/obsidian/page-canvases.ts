@@ -84,7 +84,7 @@ export function canvasesPage(v: SrsView, el: HTMLElement): void {
       meter(box, total ? read / total : 0, `${read} of ${total} read`);
     }
     if (next && n) readNextRow(v, g, next);
-    if (check) row(g, { title: 'Check', sub: 'Written or changed by Claude, or elsewhere', trail: String(check), lead: 'inbox', on: () => v.push('check') });
+    if (check) row(g, { title: 'Check', hint: 'Written or changed by Claude, or elsewhere', trail: String(check), lead: 'inbox', on: () => v.push('check') });
   }
 
   if (subjects.length) {
@@ -108,7 +108,7 @@ export function canvasesPage(v: SrsView, el: HTMLElement): void {
     rowAction(r, 'Discard this drill', 'x', () => p.discardDrill());
   } else row(tools, { title: 'New drill', lead: 'zap', on: () => v.openSheet('drill') });
   const asked = p.languages?.check();
-  const found = eng.vaultCheck(p.scope().tags).findings.length + (asked ? asked.questions.length + (asked.unreadable.length ? 1 : 0) : 0);
+  const found = eng.vaultCheck(p.scope().tags).findings.length + (asked ? asked.questions.length + (asked.unreadable.length ? 1 : 0) + (asked.copies.length ? 1 : 0) : 0);
   if (found) row(tools, { title: 'Vault check', sub: `${plural(found, 'thing')} to look at`, lead: 'triangle-alert', on: () => v.push('vault') });
 }
 
@@ -265,8 +265,10 @@ export function vaultPage(v: SrsView, el: HTMLElement): void {
     if (open) for (const path of f.paths) {
       const gone = f.kind === 'history-missing';
       const r = row(g, { title: name(path), sub: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '', ...(gone ? {} : { end: 'out' as const, on: () => v.openPath(path) }), key: `${key} ${path}` });
+      if (gone && f.cid) rowAction(r, `${name(path)} is meant to be gone: take it off this list`, 'check', () => p.run(() => eng.letGo(f.cid!), 'Off the list')).addClass('is-boxed');
       if (f.kind === 'move-ambiguous' && f.cid) rowAction(r, `Same canvas: move the history to ${name(path)}`, 'link', () => p.run(() => eng.adopt(f.cid!, path), 'History moved')).addClass('is-boxed');
     }
+    if (f.kind === 'history-missing') groupNote(g, 'Deleted or merged on purpose? Press the tick. Its history stays in the log. If the file comes back it is hidden; right-click it to show it.');
     if (f.kind === 'move-ambiguous') groupNote(g, 'It was moved and edited at once, or copied. Press the link if it is the same canvas: its sign-off and reviews move there.');
   });
 }
@@ -275,7 +277,7 @@ export function vaultPage(v: SrsView, el: HTMLElement): void {
 function wordChecks(v: SrsView, el: HTMLElement): number {
   const p = v.plugin, lc = p.languages;
   if (!lc) return 0;
-  const { questions, unreadable } = lc.check();
+  const { questions, unreadable, copies } = lc.check();
   const folder = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
   for (const q of questions) {
     const g = group(el), was = Object.values(q.was).map((w) => w[0]).join(', ');
@@ -302,7 +304,13 @@ function wordChecks(v: SrsView, el: HTMLElement): number {
     g.createDiv({ cls: 'csrs-r-box', text: `${plural(unreadable.length, 'studied word note')} no longer ${unreadable.length === 1 ? 'reads as one' : 'read as such'}. Check the properties at the top. The history is kept.` });
     for (const path of unreadable) row(g, { title: name(path), sub: folder(path), end: 'out', on: () => v.openPath(path), key: `unread ${path}` });
   }
-  return questions.length + unreadable.length;
+  if (copies.length) {
+    const g = group(el);
+    g.createDiv({ cls: 'csrs-r-box', text: `${plural(copies.length, 'word note')} ${copies.length === 1 ? 'is' : 'are'} there twice: iCloud keeps both when one note was changed on two devices at once.` });
+    for (const path of copies) row(g, { title: name(path), sub: folder(path), end: 'out', on: () => v.openPath(path), key: `copy ${path}` });
+    groupNote(g, 'The one without a number is used. Take over what you want from the copy, then delete it.');
+  }
+  return questions.length + unreadable.length + copies.length;
 }
 
 /** "today 14:02", "yesterday 09:10", "3 Dec": when it was written. */

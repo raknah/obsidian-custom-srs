@@ -12,6 +12,7 @@ import { FileView, Scope, TFile, setIcon, type KeymapEventHandler, type Workspac
 import type CanvasSrsPlugin from './main.ts';
 import { RATING_LABEL, days, minutes, name } from './ui.ts';
 import { gapLabel } from '../core/steps.ts';
+import { moreButton } from './parts.ts';
 import { FLAGS } from '../core/replay.ts';
 import type { Keys, Row } from '../core/keys.ts';
 import { hotkeysOf, Reminder } from '../shared/reminder.ts';
@@ -473,7 +474,7 @@ export class ReviewSession {
     if (this.mode === 'review' && cur) top.createSpan({ cls: `csrs-state is-${cur.state ?? 'review'}`, text: this.drill && !eng.countsNow(path) ? 'Practice' : STATE_WORD[cur.state ?? 'review'] });
     const it = eng.itemOf(path);
     if (it?.reviews && (cur?.state ?? 'review') === 'review') top.createSpan({ text: `last gap ${days(it.interval ?? 0)}` });
-    who.createDiv({ cls: 'csrs-rbar-title', text: name(path), attr: { title: path } });
+    if (!Platform.isPhone) who.createDiv({ cls: 'csrs-rbar-title', text: name(path), attr: { title: path } }); // there it stands at the top of the screen
 
     const mid = row.createDiv({ cls: 'csrs-rbar-mid' });
     if (this.mode === 'learn') {
@@ -483,7 +484,7 @@ export class ReviewSession {
       b.createEl('kbd', { text: 'Enter' });
       b.onclick = () => this.markReviewed();
     } else if (!this.revealed) {
-      mid.createDiv({ cls: 'csrs-rbar-hint', text: this.plugin.data.recallView === 'off' ? 'Recall what this canvas holds, then rate it.' : `Recall each card. ${TAP} a card to peek.` });
+      if (!Platform.isPhone || !this.i) mid.createDiv({ cls: 'csrs-rbar-hint', text: this.plugin.data.recallView === 'off' ? 'Recall what this canvas holds, then rate it.' : `Recall each card. ${TAP} a card to peek.` });
       const show = mid.createEl('button', { cls: 'mod-cta csrs-rbar-show' });
       show.createSpan({ text: 'Show' });
       show.createEl('kbd', { text: 'Space' });
@@ -513,6 +514,17 @@ export class ReviewSession {
       b.addClass('is-changed');
       b.createSpan({ cls: 'csrs-rbar-count', text: String(nChanged) });
       b.onclick = () => { this.showChanges = !this.showChanges; this.render(); };
+    }
+    if (Platform.isPhone) {
+      const flag = eng.flagOf(path), learn = this.mode === 'learn';
+      if (flag && !learn) this.flagButton(tools, path);
+      this.undoButton(tools);
+      moreButton(tools, (m) => {
+        if (!flag && !learn) m.addItem((x) => x.setTitle('Flag').setIcon('flag').onClick((e) => this.plugin.flagMenu(e as MouseEvent, null, (f) => this.toggleFlag(f))));
+        m.addItem((x) => x.setTitle(learn ? 'Next without marking' : 'Skip for now').setIcon('skip-forward').onClick(() => this.skip()));
+      }, 'csrs-rbar-icon');
+      this.endButton(tools);
+      return;
     }
     if (this.mode === 'review') this.flagButton(tools, path);
     this.undoButton(tools);

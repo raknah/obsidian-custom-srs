@@ -9,6 +9,7 @@ import { addPictures } from '../core/note-text.ts';
 import { plainEnglish } from '../core/new-word.ts';
 import { courseCard } from '../core/course.ts';
 import { languageForecast, makesNow, SEEN_A_DAY } from '../core/language.ts';
+import { modelHere } from './language.ts';
 import { ownPage } from './page-own.ts';
 import { asideOf, inWordSet, putAside, wordSetsOf, type Language, type VocabSettings, type WordSet } from '../core/vocab.ts';
 
@@ -71,14 +72,14 @@ export function languagesPage(v: SrsView, el: HTMLElement): void {
 
   // Sentences lead: they are what the language is learnt by, and the words are those they hold.
   const g = group(el);
-  if (rest && n && !p.running()) row(g, { title: `More ${l.name} to review`, sub: 'After what is due, if you feel like it', lead: 'history', trail: 'Review', end: 'act', on: () => void p.openVocab('review', l.code, { extra: true }) });
+  if (rest && n && !p.running()) row(g, { title: `More ${l.name} to review`, hint: 'After what is due, if you feel like it', lead: 'history', trail: 'Review', end: 'act', on: () => void p.openVocab('review', l.code, { extra: true }) });
   const waiting = w.queue.filter((q) => q.kind === 'sentence' && q.lang === l.code).length;
-  if (x.met || saved || course) row(g, { title: 'Sentences', sub: course?.line || howFar(v, l) || [saved ? `${saved} saved` : 'Built from words you’ve met', waiting ? `${waiting} in Learn now` : ''].filter(Boolean).join(', '), lead: 'message-square', on: () => v.push('sentences') });
+  if (x.met || saved || course) row(g, { title: 'Sentences', sub: course?.line || howFar(v, l) || [saved ? `${saved} saved` : (modelHere(v.plugin.vocabSettings().llm.endpoint) ? 'Built from words you’ve met' : 'Write your own'), waiting ? `${waiting} in Learn now` : ''].filter(Boolean).join(', '), lead: 'message-square', on: () => v.push('sentences') });
   row(g, { title: 'Words', sub: [`${num(x.met)} met`, next.length ? `${next.length} new` : ''].filter(Boolean).join(', '), lead: 'image', on: () => v.push('words') });
   if (next.length) tiles(v, g, l, next);
   const own = makeLine(v, l);
   if (own) row(g, { title: 'Your own sentences', sub: own, lead: 'pen-line', on: () => (makesNow(w, l.code) ? void p.openVocab('review', l.code, { make: true }) : v.push('sentences')) });
-  if (n) row(g, { title: 'New word', sub: 'One you came across', lead: 'plus', end: 'act', on: () => p.newWord() });
+  if (n) row(g, { title: 'New word', hint: 'One you came across', lead: 'plus', end: 'act', on: () => p.newWord() });
   poemsRow(v, el);
 }
 
@@ -94,7 +95,7 @@ function makeLine(v: SrsView, l: Language): string | null {
 /** The way to the poems. A number stands there only for one you are learning by heart. */
 export function poemsRow(v: SrsView, el: HTMLElement): void {
   const g = group(el);
-  row(g, { title: 'Poems', sub: 'One at a time, for their own sake', lead: 'feather', end: 'out', on: () => void v.plugin.openPoems() });
+  row(g, { title: 'Poems', hint: 'One at a time, for their own sake', lead: 'feather', end: 'out', on: () => void v.plugin.openPoems() });
   byHeartRow(v, g);
 }
 /** What waits of the poems you learn, and nothing when none does. They are apart from Learn (DEFAULT). */
@@ -130,7 +131,7 @@ function emptyLanguages(v: SrsView, el: HTMLElement): void {
   }
   primary(el, 'Add a language', '', 'plus', () => p.openSettings('languages'));
   const b = p.vocabSettings().base;
-  if (b.code) row(group(el), { title: `More words in ${b.name}`, sub: 'Precise words, each used in a sentence of your own', lead: 'quote', end: 'act', on: () => setNow(v, b.code, true) });
+  if (b.code) row(group(el), { title: `More words in ${b.name}`, hint: 'Precise words, each used in a sentence of your own', lead: 'quote', end: 'act', on: () => setNow(v, b.code, true) });
   poemsRow(v, el);
 }
 
@@ -166,20 +167,20 @@ export function wordsPage(v: SrsView, el: HTMLElement): void {
   for (const x of sets) {
     const inIt = mine.filter((k) => inWordSet(k.concept, x, l.code)), done = inIt.filter((k) => state.exposed[k.id]?.[l.code]).length;
     if (x.kind === 'sentences' && !lc.courseOf(l.code)) continue;
-    const r = row(g, { title: x.name, sub: x.kind === 'sentences' ? 'First, in the order you met them' : x.kind === 'folder' ? `Folder ${x.value}` : x.kind === 'tag' ? `Tag #${x.value}` : 'With New word, or while reading',
+    const r = row(g, { title: x.name, sub: x.kind === 'folder' ? `Folder ${x.value}` : x.kind === 'tag' ? `Tag #${x.value}` : '', hint: x.kind === 'sentences' ? 'First, in the order you met them' : 'With New word, or while reading',
       trail: x.kind === 'sentences' ? '' : `${num(done)} of ${num(inIt.length)}`, lead: tick(x.on), role: 'checkbox', checked: x.on, end: 'act', key: `set ${x.id}`, on: () => save(sets.map((y) => (y.id === x.id ? { ...y, on: !y.on } : y))) });
     if (x.kind === 'folder' || x.kind === 'tag') rowAction(r, `Edit ${x.name}`, 'pencil', () => { v.setDraft = { ...x }; v.openSheet('set'); });
   }
-  row(g, { title: 'New set', sub: 'From a folder or a tag', lead: 'plus', end: 'act', on: () => { v.setDraft = { id: '', name: '', kind: 'folder', value: '', on: true }; v.openSheet('set'); } });
+  row(g, { title: 'New set', hint: 'From a folder or a tag', lead: 'plus', end: 'act', on: () => { v.setDraft = { id: '', name: '', kind: 'folder', value: '', on: true }; v.openSheet('set'); } });
 
   const more = group(el);
   const perDay = row(more, { title: 'New words a day', end: 'none' });
   stepper(perDay, 'New words a day', s.newPerDay, 0, 5, (n) => void saveVocab(v, { newPerDay: n }));
-  row(more, { title: 'New word', sub: 'One you came across', lead: 'plus', end: 'act', on: () => p.newWord() });
+  row(more, { title: 'New word', hint: 'One you came across', lead: 'plus', end: 'act', on: () => p.newWord() });
   const bare = withoutPictures(v, l).length;
-  if (bare) row(more, { title: 'Choose pictures', sub: 'The next new words first', trail: num(bare), lead: 'image', on: () => openPictures(v, l) });
+  if (bare) row(more, { title: 'Choose pictures', hint: 'The next new words first', trail: num(bare), lead: 'image', on: () => openPictures(v, l) });
   const hard = lc.browse().words.filter((k) => k.langs.some((c) => c.code === l.code && c.cards.some((d) => d.lapses >= 3))).length;
-  if (hard) row(more, { title: 'Not sticking', sub: 'Forgotten three times or more', trail: String(hard), lead: 'repeat', end: 'out', on: () => void p.openBrowser('words', `lang:${l.code} lapses>=3`) });
+  if (hard) row(more, { title: 'Not sticking', hint: 'Forgotten three times or more', trail: String(hard), lead: 'repeat', end: 'out', on: () => void p.openBrowser('words', `lang:${l.code} lapses>=3`) });
 }
 
 // ---- Sentences ---------------------------------------------------------------------------------------
@@ -208,7 +209,7 @@ export function sentencesPage(v: SrsView, el: HTMLElement): void {
   if (course) {
     const file = lc.courseOf(l.code), problems = file?.problems ?? [], any = file?.items.length;
     big.createDiv({ cls: 'csrs-big', text: course.line || 'No sentences now' });
-    big.createDiv({ cls: 'csrs-big-sub', text: 'You hear and repeat each one a few times, then say it from the English. The more of its words you know, the sooner.' });
+    if (!Platform.isPhone || !Object.values(lc.state().sentences).some((x) => x.lang === l.code)) big.createDiv({ cls: 'csrs-big-sub', text: 'You hear and repeat each one a few times, then say it from the English. The more of its words you know, the sooner.' });
     const far = howFar(v, l);
     if (far) big.createDiv({ cls: 'csrs-big-sub', text: `${far}.` });
     if (!p.running()) {
@@ -218,27 +219,28 @@ export function sentencesPage(v: SrsView, el: HTMLElement): void {
     if (!file) el.createDiv({ cls: 'csrs-alert' }).createDiv({ text: `${lc.coursePath(l)} was not found, so there are no new sentences. Those you’ve met still return.` });
     if (problems.length) el.createDiv({ cls: 'csrs-alert' }).createDiv({ text: any ? `${problems.length} of the course’s sentences ${problems.length === 1 ? 'is' : 'are'} left out. The first: ${problems[0]}.` : `${lc.coursePath(l)} could not be read: ${problems[0]}.` });
   } else {
-    big.createDiv({ cls: 'csrs-big', text: `${s.sentencesPerRound} sentences` });
-    big.createDiv({ cls: 'csrs-big-sub', text: t ? `Built from the ${num(t)} word${t === 1 ? '' : 's'} you’ve met. Read one, or write your own and have it checked.` : 'They are built from words you’ve met. Learn a few first.' });
+    const model = modelHere(s.llm.endpoint);
+    big.createDiv({ cls: 'csrs-big', text: model ? `${s.sentencesPerRound} sentences` : 'Your own sentences' });
+    big.createDiv({ cls: 'csrs-big-sub', text: !model ? 'Write one with words you’ve met and keep it as a card.' : t ? `Built from the ${num(t)} word${t === 1 ? '' : 's'} you’ve met. Read one, or write your own and have it checked.` : 'They are built from words you’ve met. Learn a few first.' });
     if (t && !p.running()) primary(hero, 'Practise', '', null, () => void p.openVocab('practice', l.code));
   }
 
   const g = group(el);
   if (course) {
     stepper(row(g, { title: 'New sentences a day', end: 'none' }), 'New sentences a day', s.newSentences, 0, 5, (n) => void saveVocab(v, { newSentences: n }));
-    if (lc.courseOf(l.code)) stepper(row(g, { title: 'Your own sentences a day', sub: 'Learn ends with them, or begins with them if you left them', end: 'none' }), 'Your own sentences a day', s.makeSentences, 0, 1, (n) => void saveVocab(v, { makeSentences: Math.min(10, n) }));
+    if (lc.courseOf(l.code)) stepper(row(g, { title: 'Your own sentences a day', hint: 'Learn ends with them, or begins with them if you left them', end: 'none' }), 'Your own sentences a day', s.makeSentences, 0, 1, (n) => void saveVocab(v, { makeSentences: Math.min(10, n) }));
     stepper(row(g, { title: 'Seen before you’re asked', sub: `At most, when much of it is new. ${SEEN_A_DAY} times in a day`, end: 'none' }), 'Seen before you’re asked', s.seenFirst, 1, 1, (n) => void saveVocab(v, { seenFirst: Math.min(10, n) }));
     if (lc.courseOf(l.code)?.items.some((x) => x.swaps)) row(g, { title: 'Change the words', sub: 'A sentence you know returns with another word in it', lead: tick(s.swaps), role: 'checkbox', checked: s.swaps, end: 'act', on: () => void saveVocab(v, { swaps: !s.swaps }) });
-    if (lc.courseOf(l.code)?.items.some((x) => x.gloss)) row(g, { title: 'Word by word', sub: 'What each word means, under the sentence', lead: tick(s.wordByWord), role: 'checkbox', checked: s.wordByWord, end: 'act', on: () => void saveVocab(v, { wordByWord: !s.wordByWord }) });
-    if (lc.courseOf(l.code)?.items.some((x) => x.ipa)) row(g, { title: 'Pronunciation', sub: 'How each word sounds, in IPA', lead: tick(s.wordSounds), role: 'checkbox', checked: s.wordSounds, end: 'act', on: () => void saveVocab(v, { wordSounds: !s.wordSounds }) });
-    if (earThere()) row(g, { title: 'Show it when said right', sub: 'With the microphone on, a returning sentence shows itself', lead: tick(s.saidShows), role: 'checkbox', checked: s.saidShows, end: 'act', on: () => void saveVocab(v, { saidShows: !s.saidShows }) });
+    if (lc.courseOf(l.code)?.items.some((x) => x.gloss)) row(g, { title: 'Word by word', hint: 'What each word means, under the sentence', lead: tick(s.wordByWord), role: 'checkbox', checked: s.wordByWord, end: 'act', on: () => void saveVocab(v, { wordByWord: !s.wordByWord }) });
+    if (lc.courseOf(l.code)?.items.some((x) => x.ipa)) row(g, { title: 'Pronunciation', hint: 'How each word sounds, in IPA', lead: tick(s.wordSounds), role: 'checkbox', checked: s.wordSounds, end: 'act', on: () => void saveVocab(v, { wordSounds: !s.wordSounds }) });
+    if (earThere()) row(g, { title: 'Show it when said right', hint: 'With the microphone on, a returning sentence shows itself', lead: tick(s.saidShows), role: 'checkbox', checked: s.saidShows, end: 'act', on: () => void saveVocab(v, { saidShows: !s.saidShows }) });
     else if (earWanted()) row(g, { title: 'Speak instead of typing', sub: 'How to add the microphone, on GitHub', lead: 'mic', end: 'out', on: () => { window.open(EAR_PAGE); } });
-    if (t) row(g, { title: 'Practise', sub: 'Sentences written from the words you’ve met', lead: 'message-square', end: 'out', on: () => void p.openVocab('practice', l.code) });
+    if (t) row(g, { title: 'Practise', sub: modelHere(lc.settings.llm.endpoint) ? 'Sentences written from the words you’ve met' : 'Write a sentence of your own', lead: 'message-square', end: 'out', on: () => void p.openVocab('practice', l.code) });
   }
   const r = row(g, { title: 'Sentences a round', end: 'none' });
   stepper(r, 'Sentences a round', s.sentencesPerRound, 1, 1, (n) => void saveVocab(v, { sentencesPerRound: n }));
   const one = s.unknownWords === 'mark';
-  row(g, { title: 'Allow words you haven’t met', sub: 'They are marked', lead: tick(one), role: 'checkbox', checked: one, end: 'act', on: () => void saveVocab(v, { unknownWords: one ? 'drop' : 'mark' }) });
+  row(g, { title: 'Allow words you haven’t met', hint: 'They are marked', lead: tick(one), role: 'checkbox', checked: one, end: 'act', on: () => void saveVocab(v, { unknownWords: one ? 'drop' : 'mark' }) });
 
   const saved = lc.browse().sentences.filter((x) => x.lang === l.code && x.source !== 'course');
   if (saved.length) {
@@ -249,7 +251,7 @@ export function sentencesPage(v: SrsView, el: HTMLElement): void {
   }
   if (Platform.isMobile) return; // the model runs on the computer
   const m = group(el, 'On this Mac');
-  row(m, { title: 'Sentence writer', sub: 'The local model that writes and corrects', trail: s.llm.model || 'First one loaded', lead: 'cpu', end: 'out', on: () => p.openSettings('languages') });
+  row(m, { title: 'Sentence writer', hint: 'The local model that writes and corrects', trail: s.llm.model || 'First one loaded', lead: 'cpu', end: 'out', on: () => p.openSettings('languages') });
 }
 
 // ---- Choose pictures ------------------------------------------------------------------------------------

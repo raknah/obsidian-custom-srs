@@ -8,7 +8,7 @@ import { ItemView, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from '
 import type CanvasSrsPlugin from './main.ts';
 import { glossOf, meaningLines, setWhen, wordsOf, type Poem } from '../core/poems.ts';
 import { stepsOf, type PoemCard, type PoemItem } from '../core/poem-learn.ts';
-import { previewRatings, recallOf, scheduleCard, type Grade } from '../core/language.ts';
+import { previewRatings, recallOf, scheduleCard, type Elsewhere, type Grade, without } from '../core/language.ts';
 import { gapLabels, kbd, letterOf, ratingRow, strip } from './parts.ts';
 import { gaps, languageName, written } from './poem-view.ts';
 import { PoemVoice } from './poem-voice.ts';
@@ -62,6 +62,10 @@ export class PoemLearnView extends ItemView {
   }
   progress(): { title: string; detail: string; part: number } | null {
     return this.begun && this.i < this.queue.length ? { title: 'Learning a poem', detail: `${this.i + 1} of ${this.queue.length}`, part: this.i / this.queue.length } : null;
+  }
+  elsewhere(there: Elsewhere): void {
+    const now = this.queue[this.i]; // the line before you stays: you may be saying it
+    this.queue = without(this.queue, this.i, !!now, (x) => there.cards.has(x.id));
   }
   /** The notes were read again: a corrected word is on the card at once, but never while you write. */
   poemsChanged(): void { if (this.contentEl.ownerDocument.activeElement?.tagName !== 'TEXTAREA' && !this.busy) this.draw(); }

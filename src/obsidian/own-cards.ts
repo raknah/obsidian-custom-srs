@@ -3,11 +3,11 @@
  * with it, and the two cards, Use and Understand. The model on this computer only comments: its answer never decides
  * whether anything is saved, and nothing waits for it.
  */
-import { Notice } from 'obsidian';
-import type { LanguageCards } from './language.ts';
+import { Notice, Platform } from 'obsidian';
+import { modelHere, type LanguageCards } from './language.ts';
 import type { QueueCard } from '../core/language.ts';
 import { asksForSentence, checkExample, examplePrompt, judgePrompt, parseJudge, type ListEntry } from '../core/own-words.ts';
-import { kbd } from './parts.ts';
+import { keepInView, kbd } from './parts.ts';
 import { gapOwn, type Concept, type NearWord, type OwnWord } from '../core/vocab.ts';
 
 /** What a word's screen shows, from its note or, before there is one, from the list. */
@@ -142,7 +142,7 @@ export class OwnCards {
     if (!k) return;
     if (k.state === 'asking') { line.addClass('is-waiting'); line.setText('Reading your sentence… You can keep it without waiting.'); return; }
     line.removeClass('is-waiting');
-    if (k.state === 'off') { line.setText('The model on this computer is not answering, so there is no comment. You can keep the sentence.'); return; }
+    if (k.state === 'off') { line.setText(modelHere(this.h.lc.settings.llm.endpoint) ? 'The model on this computer is not answering, so there is no comment. You can keep the sentence.' : 'No comment on the phone: the model is on your computer. You can keep the sentence.'); return; }
     if (k.fits === null) { line.setText(`The model gave no clear answer. Compare your sentence with the meaning of ${w.word}.`); return; }
     line.createEl('b', { text: k.fits ? 'Fits. ' : 'Look again. ' });
     line.appendText(k.fits ? 'Meaning, idiom and grammar work. ' : `${k.why.replace(/[.\s]*$/, '')}. `);
@@ -160,7 +160,8 @@ export class OwnCards {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); enter(); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ta.blur(); body.closest<HTMLElement>('.csrs-vocab')?.focus(); }
     };
-    window.setTimeout(() => { if (ta.isConnected) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); } }, 20);
+    if (!Platform.isMobile) window.setTimeout(() => { if (ta.isConnected) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); } }, 20);
+    keepInView(ta, wrap);
     return { line: body.createDiv({ cls: 'csrs-own-line', attr: { role: 'status' } }) };
   }
 

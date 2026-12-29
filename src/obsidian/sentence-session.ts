@@ -9,7 +9,7 @@
  */
 import { Notice, Platform } from 'obsidian';
 import type { LanguageCards } from './language.ts';
-import { paramsOf, recallOf, scheduleCard, showings, type Grade } from '../core/language.ts';
+import { paramsOf, recallOf, scheduleCard, showings, type Elsewhere, type Grade, without } from '../core/language.ts';
 import { gapLabel, type FsrsParams } from '../core/steps.ts';
 import { compareHeard, saidWhole } from '../core/heard.ts';
 import type { EarParts } from './ear.ts';
@@ -18,7 +18,7 @@ import { courseCard, type SoundRules } from '../core/course.ts';
 import { afterShowing, previewSentence, putBack, returnAfter, stepsLeft, whatFollows, type Step } from '../core/sentence-steps.ts';
 import type { Language } from '../core/vocab.ts';
 import type { Keys, Row } from '../core/keys.ts';
-import { icon, keyButton, letterOf, ratingRow } from './parts.ts';
+import { AS_TYPED, icon, keepInView, keyButton, letterOf, ratingRow } from './parts.ts';
 
 export interface SentenceHost {
   lc: LanguageCards;
@@ -84,12 +84,13 @@ function sentence(el: HTMLElement, x: Shown, unfinished: boolean): void {
 
 /** The line you write on, or a dictation writes on for you. It grows with what is written. */
 export function box(el: HTMLElement, x: { lang: Language; typed: string; onType(t: string): void }, hint: string): HTMLTextAreaElement {
-  const ta = el.createEl('textarea', { cls: 'csrs-line', attr: { rows: '1', lang: x.lang.code, dir: x.lang.dir, placeholder: hint, 'aria-label': hint, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', autocomplete: 'off' } });
+  const ta = el.createEl('textarea', { cls: 'csrs-line', attr: { rows: '1', lang: x.lang.code, dir: x.lang.dir, placeholder: hint, 'aria-label': hint, ...AS_TYPED } });
   ta.value = x.typed;
   // CSS lets it grow; an older iPhone does not know that rule.
   const grow = () => { if (!Platform.isMobile) return; ta.addClass('is-measuring'); const h = ta.scrollHeight + 1; ta.removeClass('is-measuring'); ta.style.height = `${h}px`; };
   ta.oninput = () => { x.onType(ta.value); grow(); };
-  window.setTimeout(() => { if (ta.isConnected) ta.focus({ preventScroll: true }); }, 0);
+  if (!Platform.isMobile) window.setTimeout(() => { if (ta.isConnected) ta.focus({ preventScroll: true }); }, 0); // a phone: only when you ask (said-line.ts)
+  keepInView(ta);
   return ta;
 }
 
@@ -186,6 +187,14 @@ export class SentenceSession {
     if (s && s.kind !== 'ask') this.hear(); else this.said.listen(!!s);
   }
 
+  /** Answered or shown on another device meanwhile: not again here. The sentence you are at stays. */
+  elsewhere(there: Elsewhere): void {
+    const lang = this.lang, now = this.queue[this.i];
+    if (!lang || !now) return;
+    this.queue = without(this.queue, this.i, this.shown || !!this.said.text, (s) => there.cards.has(s.kind === 'meet' ? courseCard(lang.code, s.item.id) : s.card));
+    if (this.queue[this.i] !== now) this.arrive();
+  }
+
   private params(): FsrsParams { return paramsOf(this.h.lc.settings, 'sentence', this.lang?.code ?? ''); }
 
   progress(): { title: string; detail: string; part: number } | null {
@@ -231,6 +240,7 @@ export class SentenceSession {
     // One row: the voice on the left; on the right what goes on, always in the same place.
     const foot = card.createDiv({ cls: 'csrs-vfoot' });
     if (x.audio) this.h.voice(foot, x.open ? () => this.hear() : null, '⌘↵');
+    if (step.kind !== 'ask' || !x.open) this.said.drawKeyboard(foot);
     if (!x.open) keyButton(foot, 'csrs-quiet csrs-later', 'Next word', '⇥', () => this.nextWord());
     if (step.kind === 'ask' && x.open) this.ratings(foot, step);
     else keyButton(foot, 'mod-cta csrs-primary', x.open ? 'Next' : 'Show', '↵', () => void this.act());

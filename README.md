@@ -27,7 +27,7 @@ Spaced repetition for [Obsidian](https://obsidian.md) canvases, languages and fl
 
 ## Install
 
-Needs Obsidian 1.8.7 or later. It is made for a computer. Since 0.4.0 it can also be switched on on a phone, where you review by touch, but it has only been tried in tests and at phone size, not on a real phone. See [Your data](docs/data.md#on-a-phone).
+Needs Obsidian 1.8.7 or later. It is made for a computer. It can also be switched on on a phone, where you review by touch; that has been tried on an iPhone simulator, not yet on a real phone. See [Your data](docs/data.md#on-a-phone).
 
 **By hand**
 

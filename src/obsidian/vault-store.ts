@@ -42,6 +42,19 @@ export class VaultStore implements Store {
     return [...new Set(names.map((n) => /^\.(.+)\.icloud$/.exec(n)?.[1] ?? n))];
   }
 
+  /** Files of a folder that are still in iCloud. Asking for one makes iOS fetch it. */
+  async away(dir: string): Promise<string[]> {
+    if (!await this.disk.exists(this.at(dir))) return [];
+    const names = (await this.disk.list(dir)).files.map((f) => cut(f)[1]), out: string[] = [];
+    for (const n of names) {
+      const real = /^\.(.+)\.icloud$/.exec(n)?.[1];
+      if (!real || names.includes(real)) continue;
+      out.push(real);
+      await this.disk.read(`${dir}/${real}`).catch(() => undefined);
+    }
+    return out;
+  }
+
   async read(p: string): Promise<string | null> {
     if (!await this.disk.exists(this.at(p))) return await this.disk.exists(waiting(p)) ? '' : null;
     const text = await this.disk.read(p);

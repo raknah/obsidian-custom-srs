@@ -2,6 +2,10 @@
  * The line of a sentence and its microphone, the same in a session and where you make your own: what you type
  * and what is heard go into one `Line` (core/line.ts), at your cursor. ⌘. stops the microphone for this sentence, so that you
  * can say it to yourself; the next one hears you again. Its button turns it off for good.
+ *
+ * A phone has no helper. There the keyboard's own dictation writes, in the language you have chosen on the keyboard, and only
+ * when you ask for it: every sentence
+ * comes with the keyboard away, and a button brings it.
  */
 import { Notice, Platform } from 'obsidian';
 import type { Row } from '../core/keys.ts';
@@ -38,6 +42,9 @@ export class SaidLine {
   /** An accent is half typed: nothing may be written into the line. */
   private accent = false;
   private button: HTMLElement | null = null;
+  /** On a phone: you have the keyboard open for this sentence. */
+  private writes = false;
+  private keyboard: HTMLElement | null = null;
 
   constructor(h: SaidHost) {
     this.h = h;
@@ -55,7 +62,7 @@ export class SaidLine {
   // ---- the microphone -------------------------------------------------------------------------------
 
   /** Another sentence: an empty line, and you are heard again. */
-  next(): void { this.paused = false; this.line.set(''); this.field = null; this.accent = false; this.ear.turn(); }
+  next(): void { this.paused = this.writes = false; this.line.set(''); this.field = null; this.accent = false; this.ear.turn(); }
   open(): void { const l = this.h.lang(); if (l && !this.deaf && this.h.mic?.on() && this.ear.there) void this.ear.start(l); }
   listen(yes: boolean): void { this.wanted = yes; this.ear.listen(yes && !this.paused); this.show(); }
   close(): void { this.ear.stop(); }
@@ -87,6 +94,27 @@ export class SaidLine {
     b.toggleClass('is-listening', this.ear.listening);
     b.setAttr('aria-pressed', String(on));
     b.setAttr('aria-label', !this.ear.on ? 'Microphone off' : on ? `Microphone on (${PAUSE_KEY}: off for this sentence)` : `Microphone off until the next sentence (${PAUSE_KEY})`);
+  }
+
+  /** On a phone, in the row at the bottom: the keyboard with its microphone, or away with it. */
+  drawKeyboard(row: HTMLElement): void {
+    this.keyboard = null;
+    if (!Platform.isMobile || this.can) return;
+    const b = this.keyboard = row.createEl('button', { cls: 'csrs-quiet csrs-dictate' });
+    b.onmousedown = (e) => e.preventDefault(); // the line keeps the cursor
+    b.onclick = () => {
+      if (this.writes) { this.field?.blur(); return; }
+      this.h.hush?.(); // you are going to speak
+      this.field?.focus({ preventScroll: true }); // in the press itself: iOS opens the keyboard for nothing else
+    };
+    this.showKeyboard();
+  }
+  private showKeyboard(): void {
+    const b = this.keyboard;
+    if (!b) return;
+    b.empty();
+    icon(b, this.writes ? 'keyboard-off' : 'mic');
+    b.setAttr('aria-label', this.writes ? 'Put the keyboard away' : 'Dictate or write');
   }
 
   /** The button: on or off for good, or on again after a pause. */
@@ -127,6 +155,11 @@ export class SaidLine {
     ta.addEventListener('compositionend', () => { this.accent = false; });
     const moved = () => { if (this.field === ta && !this.accent && ta.value === this.line.text && this.line.place(ta.selectionStart, ta.selectionEnd) && this.ear.heard) this.ear.turn(); };
     for (const e of ['keyup', 'mouseup', 'select', 'click']) ta.addEventListener(e, moved);
+    if (!Platform.isMobile) return;
+    ta.addEventListener('focus', () => { this.writes = true; this.showKeyboard(); });
+    // Drawn anew, the card loses the line without you having put the keyboard away: only a line still on screen counts.
+    ta.addEventListener('blur', () => { window.setTimeout(() => { if (this.field === ta && ta.isConnected && ta.ownerDocument.activeElement !== ta) { this.writes = false; this.showKeyboard(); } }, 0); });
+    if (this.writes) ta.focus({ preventScroll: true });
   }
   /** You typed. */
   typed(t: string): void {

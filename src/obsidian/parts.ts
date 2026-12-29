@@ -2,11 +2,22 @@
  * The pieces every page of the panel is made of. One look per kind of destination: a chevron goes deeper
  * in the panel, an arrow opens the main window, a tick does it here. Colours come from the theme only (styles.css).
  */
-import { setIcon } from 'obsidian';
+import { Menu, Platform, setIcon } from 'obsidian';
 import type { Grade } from '../core/language.ts';
 import { gapLabel } from '../core/steps.ts';
 
 export const icon = (el: HTMLElement, id: string): void => setIcon(el, id);
+
+/** For a field in another language: a phone puts words of its keyboard's language in place of what it does not know. */
+export const AS_TYPED = { spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', autocomplete: 'off' } as const;
+
+/** On a phone the keyboard takes half the card once it is up: what you write in is brought back into view then. */
+export function keepInView(field: HTMLElement, what: HTMLElement = field): void {
+  const pane = field.closest('.csrs-vbody');
+  if (!Platform.isMobile || !pane) return;
+  const seen = new ResizeObserver(() => { if (!field.isConnected) seen.disconnect(); else if (field.ownerDocument.activeElement === field) what.scrollIntoView({ block: 'nearest' }); });
+  seen.observe(pane);
+}
 
 /** Make any element act as a button for the mouse and the keyboard. `key` lets the panel put the focus back after a redraw. */
 export function pressable(el: HTMLElement, key: string, act: (e: MouseEvent | KeyboardEvent) => void): void {
@@ -18,6 +29,8 @@ export function pressable(el: HTMLElement, key: string, act: (e: MouseEvent | Ke
 export type End = 'push' | 'out' | 'none' | 'act';
 export interface RowSpec {
   title: string; sub?: string; trail?: string;
+  /** What the row is for, where `sub` says how it stands. A phone leaves it out: the title is enough on a small page. */
+  hint?: string;
   /** new, learning, due colour the text at the end like the counts; ink makes it plain text. */
   tone?: 'new' | 'learning' | 'due' | 'ink';
   /** An icon's name, or a function that draws what leads the row (a dot, a tick). */
@@ -36,7 +49,8 @@ export function row(list: HTMLElement, x: RowSpec): HTMLElement {
   if (typeof x.lead === 'string') icon(el.createSpan({ cls: 'csrs-r-icon' }), x.lead); else x.lead?.(el);
   const text = el.createDiv({ cls: 'csrs-r-text' });
   text.createDiv({ cls: 'csrs-r-title', text: x.title });
-  if (x.sub) text.createDiv({ cls: 'csrs-r-sub', text: x.sub });
+  const under = x.sub || (Platform.isPhone ? '' : x.hint);
+  if (under) text.createDiv({ cls: 'csrs-r-sub', text: under });
   if (x.trail) el.createSpan({ cls: `csrs-r-trail${x.tone ? ` is-${x.tone}` : ''}`, text: x.trail.replace(/ min$/, '\u00a0min') });
   if (x.on) {
     pressable(el, x.key ?? x.title, x.on);
@@ -165,6 +179,15 @@ export function ratingRow(el: HTMLElement, when: Record<Grade, string>, rate: (g
   }
   return list;
 }
+/** On a phone what a card offers beside its answer stands behind one button. `fill` is asked at the press. */
+export function moreButton(el: HTMLElement, fill: (m: Menu) => void, cls = 'csrs-vtool clickable-icon'): HTMLElement {
+  const b = el.createEl('button', { cls, attr: { 'aria-label': 'More' } });
+  icon(b, 'more-horizontal');
+  b.onmousedown = (e) => e.preventDefault(); // a field keeps the cursor
+  b.onclick = () => { const m = new Menu(), r = b.getBoundingClientRect(); fill(m); m.showAtPosition({ x: r.left, y: r.bottom + 4 }); };
+  return b;
+}
+
 /** Minutes as the buttons say them. */
 export const gapLabels = (m: Record<Grade, number>): Record<Grade, string> => ({ 1: gapLabel(m[1]), 2: gapLabel(m[2]), 3: gapLabel(m[3]), 4: gapLabel(m[4]) });
 

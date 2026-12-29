@@ -221,9 +221,12 @@ export class Engine {
    *  half of the files may still be on their way, and each missing one would look like a change. */
   get keeps(): boolean { return this.files.keeps; }
 
+  /** What the last pull brought. */
+  arrived: readonly SrsEvent[] = [];
   /** Read what other devices have logged meanwhile. Returns how many events came. Not during a review. */
-  async pull(): Promise<number> {
-    const r = await this.files.pull(this.events);
+  async pull(anew = false): Promise<number> {
+    const r = await this.files.pull(this.events, anew);
+    this.arrived = r?.events ?? [];
     if (!r) return 0;
     this.events = mergeLogs([this.events, r.events]).events;
     this.loaded.incomplete = r.incomplete;
@@ -428,6 +431,14 @@ export class Engine {
   async unsign(path: string): Promise<void> {
     const { cid } = this.need(path);
     await this.log([this.ev('unsignoff', cid, {})]);
+    await this.gateAndExport();
+  }
+
+  /** Your tick in Vault check: a canvas whose file is gone was deleted or merged on purpose. It is hidden, nothing is taken out. */
+  async letGo(cid: string): Promise<void> {
+    const c = this.state.canvases[cid];
+    if (!c || c.path === null || this.present.has(c.path)) throw new Error('That canvas is not missing.');
+    await this.log([this.ev('canvas.excluded', cid, {})]);
     await this.gateAndExport();
   }
 

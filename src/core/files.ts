@@ -137,8 +137,9 @@ export class SrsFiles {
   /** This device leaves what the devices share, and the vault's bookkeeping, to another one if there is one. */
   private readonly helper: boolean;
   private another = false;
-  /** What each log looked like when it was last read. */
+  /** What each log looked like when it was last read, and how long it was. */
   private readonly stamps = new Map<string, string>();
+  private readonly lengths = new Map<string, number>();
 
   constructor(store: Store, dir: string, dev: string, how: { helper?: boolean } = {}) {
     if (!validDevice(dev)) throw new Error(`invalid device id ${JSON.stringify(dev)}`);
@@ -178,6 +179,7 @@ export class SrsFiles {
         if (dev === null) findings.push({ file: name, problem: 'not a device log (an iCloud conflict copy?): read and merged, left in place' });
         if (!text) { empty.add(name); continue; }
         if (stamp) this.stamps.set(name, stamp);
+        this.lengths.set(name, text.length);
         const parsed = parseLog(text, name);
         for (const f of parsed.findings) findings.push(f);
         if (name === logFileName(this.dev)) this.partialTail = parsed.partialTail;
@@ -218,15 +220,18 @@ export class SrsFiles {
   /**
    * What other devices have written since their logs were last read, beyond `held`; null when there is nothing. Events are
    * only ever added: a log that reads empty or shorter while it is being synced takes nothing away.
+   * `anew`: read the devices' logs even if they look the same. On a phone the old file can stand there until it is read.
    */
-  pull(held: readonly SrsEvent[]): Promise<{ events: SrsEvent[]; incomplete: string[] } | null> {
+  pull(held: readonly SrsEvent[], anew = false): Promise<{ events: SrsEvent[]; incomplete: string[] } | null> {
     return this.q.run(async () => {
       const own = logFileName(this.dev), got: SrsEvent[] = [];
       for (const name of (await this.store.list(this.dir)).filter((n) => LOG_FILE_RX.test(n) && n !== own)) {
         const path = `${this.dir}/${name}`, stamp = await this.store.stamp?.(path);
-        if (stamp && stamp === this.stamps.get(name)) continue;
+        const dev = deviceOfLogFile(name);
+        if (stamp && stamp === this.stamps.get(name) && !(anew && dev !== null && !isImport(dev))) continue;
         const text = await this.store.read(path);
-        if (!text) continue;
+        if (!text || (stamp && stamp === this.stamps.get(name) && text.length === this.lengths.get(name))) continue;
+        this.lengths.set(name, text.length);
         const { events } = parseLog(text, name), newer = events.find((e) => e.v > LOG_SCHEMA);
         if (newer) this.readOnly ??= `${name} has events of schema ${newer.v}; this version knows ${LOG_SCHEMA}: update the plugin`;
         if (stamp) this.stamps.set(name, stamp);

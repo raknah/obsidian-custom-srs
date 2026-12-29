@@ -1,7 +1,7 @@
 {
   "id": "canvas-srs",
   "name": "Custom SRS",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "minAppVersion": "1.8.7",
   "description": "Spaced repetition for canvases and languages inside your vault. Review a canvas on the canvas itself, learn words with pictures and sound, scheduled by FSRS.",
   "author": "Aswinshankar Sivalingam",

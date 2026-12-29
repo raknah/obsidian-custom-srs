@@ -35,9 +35,17 @@ If a log looks damaged or has not finished downloading, the plugin stops writing
 You review as on the computer, by touch. The answers of each device reach the other as soon as your sync service has brought them, with no restart. *Last answer on …* at the bottom of Today says what has arrived.
 
 - **A card may come twice** if you answer on one device before the other has synced. Both answers are kept.
-- **While a computer has a history in the vault**, the phone writes only its own log and leaves decisions about new, moved or changed files to the computer.
+- **While a computer has a history in the vault**, the phone writes only its own log and leaves decisions about new, moved or changed files to the computer. The exceptions are notes you make or edit there yourself.
+- **Settings** you change on the phone count there at once and are passed on through its log; the computer saves them. If you changed the same setting on both, the computer's stays.
+- **A sentence you save on the phone** counts at once. The computer writes it into your sentence note.
+- **An open session** drops the cards you have answered on the other device. A canvas review keeps its list until it ends.
+- **A second copy of a word note**, such as `Hund 2.md`, is made by iCloud if you change the note on two devices at the same time. It does not count as another word, and *Vault check* names it. Compare the two and delete the one you don't need.
 
-This has been tried in tests and at phone size, not on a real phone. Please [report what breaks](../../../issues).
+Custom SRS opens as a whole page on a phone. What you need less often is behind the three dots at the top right: *Browse* and *New word* on a page, *Flag*, *Add a memory* and *Open the note* on a card.
+
+Update the plugin on all your devices: an older version does not know what a newer one writes for it.
+
+This has been tried in tests and on an iPhone simulator, not yet on a real phone. Please [report what breaks](../../../issues).
 
 ## Backups
 

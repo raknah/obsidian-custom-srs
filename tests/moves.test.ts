@@ -89,3 +89,20 @@ test('a canvas with its own history is never taken over', async () => {
   assert.deepEqual(s.eng.events.slice(k).map((e) => e.type), []);
   assert.equal(s.eng.canvasOf(N1)!.cid, fresh);
 });
+
+test('a canvas deleted on purpose: one tick takes it off Vault check, for good, and its history stays', async () => {
+  const s = await setup();
+  await s.eng.deleted(A1);
+  const lost = (e: typeof s.eng) => e.vaultCheck().findings.filter((f) => f.kind === 'history-missing').map((f) => f.paths);
+  assert.deepEqual(lost(s.eng), [[A1]]);
+  const k = s.eng.events.length;
+  const { cid } = s.eng.canvasOf(A1)!;
+  await s.eng.letGo(cid);
+  await assert.rejects(s.eng.letGo(s.eng.canvasOf(P)!.cid), /not missing/);
+  assert.deepEqual(s.eng.events.slice(k).map((e) => e.type), ['canvas.excluded'], 'one line is added, none taken out');
+  assert.deepEqual(lost(s.eng), []);
+  const again = s.mk();
+  await again.open([{ path: P, json: parent }]);
+  assert.deepEqual(lost(again), []);
+  assert.ok(again.canvasOf(A1)!.signoff);
+});

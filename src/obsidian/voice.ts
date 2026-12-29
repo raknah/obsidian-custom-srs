@@ -74,12 +74,12 @@ export class Voice {
     };
     const hear = press(box, 'csrs-hear', { 'aria-label': `Hear it${key && !Platform.isMobile ? ` (${key})` : ''}` }, () => {
       again?.();
-      (el.closest('.csrs-vcard')?.querySelector('textarea') ?? el.closest<HTMLElement>('.csrs-vocab'))?.focus(); // so that Enter goes on
+      if (!Platform.isMobile) (el.closest('.csrs-vcard')?.querySelector('textarea') ?? el.closest<HTMLElement>('.csrs-vocab'))?.focus(); // so that Enter goes on; on a phone it would open the keyboard
     });
     icon(hear, 'volume-2');
     hear.disabled = !again;
     const how = press(box, 'csrs-how', { 'aria-expanded': 'false' }, () => this.open(!this.box?.open));
-    shows.push(() => { how.setText(`${this.times === 1 ? 'Once' : this.times === 2 ? 'Twice' : `${this.times} times`} at ${this.speed.toFixed(1)}×`); });
+    shows.push(() => { const all = `${this.times === 1 ? 'Once' : this.times === 2 ? 'Twice' : `${this.times} times`} at ${this.speed.toFixed(1)}×`; how.setText(Platform.isPhone ? `${this.speed.toFixed(1)}×` : all); if (Platform.isPhone) how.setAttr('aria-label', all); });
     const panel = box.createDiv({ cls: 'csrs-sound-panel is-closed' });
     const one = (label: string, keys: string, names: [string, string], value: () => string, room: (d: number) => boolean, move: (d: number) => void) => {
       const id = `csrs-sound-${label.toLowerCase()}`; // named by the word itself: an aria-label would show it again as a tooltip

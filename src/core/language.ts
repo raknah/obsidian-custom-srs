@@ -19,6 +19,8 @@
  *   sentence.saved  {card, lang, text, source, english}   a practice sentence became a card; with its English you are asked from that
  *   sentence.met    {card, lang, text, english, fresh}   `fresh`: words in it new to you (`showingsFor`). You met a sentence of the course: its card, with the text as it was
  *   sentence.seen   {card, lang, swap, text, brings}   a sentence of the course was shown whole once more, before it is asked; `brings`: one you know, with the new word `swap` in it
+ *   sentence.waits  {card, lang, text, source, english}   saved on a phone: the computer writes its line into the note
+ *   sentence.written {card}                it has
  *   sentence.changed {card, text}          you edited the sentence in its note: the card says the same
  *   vocab.known     {lang, word, known}    a word of the base language you know already: never offered (false: offered again)
  *   vocab.wrote     {lang, chars, card, beside}   you wrote a sentence with the word (the text lives in the note). `card`: in a language with a course,
@@ -41,7 +43,7 @@ import { asideOf, DEFAULT_STUDY, inWordSets, studied, wordSetsOf, words, type Co
 
 const LANGUAGE_TYPES = new Set([
   'concept.seen', 'concept.moved', 'concept.merged', 'vocab.exposed', 'vocab.review', 'vocab.english', 'vocab.memory', 'sentence.saved', 'vocab.undone', 'flag',
-  'vocab.known', 'vocab.wrote', 'vocab.looking', 'concept.changed', 'concept.released', 'concept.distinct', 'sentence.changed', 'sentence.met', 'sentence.seen',
+  'vocab.known', 'vocab.wrote', 'vocab.looking', 'concept.changed', 'concept.released', 'concept.distinct', 'sentence.changed', 'sentence.met', 'sentence.seen', 'sentence.waits', 'sentence.written',
 ]);
 
 export type Grade = 1 | 2 | 3 | 4;
@@ -117,6 +119,8 @@ export interface LanguageState {
   /** Card id (or 'lang:<code>' for a reveal outside a card) -> times English was shown. */
   english: Record<string, number>;
   sentences: Record<string, SentenceRecord>;
+  /** Card id -> a sentence saved on a phone whose line is not in its note yet. */
+  waits: Record<string, { card: string; lang: string; text: string; source: string; english?: string }>;
   /** Card id -> flag colour. */
   flags: Record<string, string>;
   /** Language -> word (wordKey) -> the word as written and the day you said you know it. */
@@ -139,6 +143,23 @@ export const day = (ts: string) => ts.slice(0, 10);
 
 /** A word card: the concept, the language and the direction asked (say, hear, read). */
 export function cardIdOf(concept: string, lang: string, direction: Direction): string { return `${concept}:${lang}:${direction}`; }
+/** What another device answered, met or was shown, so that an open session does not ask it again. */
+export interface Elsewhere { cards: Set<string>; met: Set<string> }
+export function answeredIn(events: readonly SrsEvent[], me: string): Elsewhere {
+  const out: Elsewhere = { cards: new Set(), met: new Set() };
+  for (const e of events) {
+    if (e.dev === me) continue;
+    const card = str(e.data.card);
+    if (card && /^(vocab\.review|sentence\.(met|seen)|fact\.review|poem\.review)$/.test(e.type)) out.cards.add(card);
+    if (e.type === 'vocab.exposed' && e.unit?.kind === 'concept' && str(e.data.lang)) out.met.add(`${e.unit.id}:${str(e.data.lang)}`);
+  }
+  return out;
+}
+/** A session's queue without what was answered elsewhere. What is on screen stays while `hold`. */
+export function without<T>(queue: readonly T[], i: number, hold: boolean, is: (x: T) => boolean): T[] {
+  return queue.filter((x, k) => k < i || (hold && k === i) || !is(x));
+}
+
 /** The parts of a word card's id; null for a sentence card and anything else. */
 export function parseCardId(card: string): { concept: string; lang: string; direction: Direction } | null {
   const m = /^(.+):([a-z]{2,3}(?:-[a-z0-9]+)?):(say|hear|read)$/i.exec(card);
@@ -150,7 +171,7 @@ export function sentenceCardId(lang: string, text: string): string {
 }
 
 export function emptyLanguage(): LanguageState {
-  return { concepts: {}, paths: {}, aliases: {}, exposed: {}, reviews: {}, english: {}, sentences: {}, flags: {}, known: {}, looking: {}, wrote: {}, made: {}, madeOn: {}, read: {}, distinct: {} };
+  return { concepts: {}, paths: {}, aliases: {}, exposed: {}, reviews: {}, english: {}, sentences: {}, waits: {}, flags: {}, known: {}, looking: {}, wrote: {}, made: {}, madeOn: {}, read: {}, distinct: {} };
 }
 
 /** The whole fold: every language event, undone ones left out. */
@@ -341,6 +362,12 @@ function apply(st: LanguageState, e: SrsEvent): void {
       if (card && lang && text && !st.sentences[card]) st.sentences[card] = { card, lang, text, source: str(e.data.source) ?? 'mine', at: e.ts, ...(typeof e.data.english === 'string' ? { english: e.data.english } : {}) }; // '' = made, with nothing there to read it
       return;
     }
+    case 'sentence.waits': {
+      const card = str(e.data.card), lang = str(e.data.lang), text = str(e.data.text);
+      if (card && lang && text) st.waits[card] = { card, lang, text, source: str(e.data.source) ?? 'mine', ...(typeof e.data.english === 'string' ? { english: e.data.english } : {}) };
+      return;
+    }
+    case 'sentence.written': { delete st.waits[str(e.data.card) ?? '']; return; }
     case 'sentence.met': {
       const card = str(e.data.card), lang = str(e.data.lang), text = str(e.data.text);
       if (card && lang && text && !st.sentences[card]) st.sentences[card] = { card, lang, text, source: 'course', at: e.ts, english: str(e.data.english) ?? '', ...(typeof e.data.fresh === 'number' && e.data.fresh >= 0 ? { fresh: e.data.fresh } : {}), seen: 1, seenOn: { day: day(e.ts), n: 1 }, asked: false, owed: 0 };

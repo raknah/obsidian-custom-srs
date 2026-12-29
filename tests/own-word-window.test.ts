@@ -160,7 +160,7 @@ test('Add a word: Escape takes the button away with the word', async () => {
 
 test('settings: new words from the list, and how many you kept are begun a day', async () => {
   const p: any = { data: { vocab: { study: { ...DEFAULT_VOCAB.study, on: true } } }, saveSettings: async () => {}, refresh() {}, languages: null, vocabSettings: () => ({ ...DEFAULT_VOCAB, ...p.data.vocab }) };
-  const tab = new SrsSettingTab({}, p); tab.languages(tab.containerEl);
+  const tab = new SrsSettingTab({}, p); tab.page = 'languages'; tab.update();
   const row = (name: string): El => tab.containerEl.all().find((e: El) => e.dataset.setting === name);
   const toggle = row('New words from the word list').querySelector('.toggle')!;
   assert.equal(toggle.checked, true, 'undefined means on');
@@ -177,7 +177,7 @@ test('settings: new words from the list, and how many you kept are begun a day',
 
 test('settings: the dictionaries with a switch each, an arrow that asks one earlier, and what it means when all are off', async () => {
   const p: any = { data: {}, saveSettings: async () => {}, refresh() {}, languages: null, vocabSettings: () => ({ ...DEFAULT_VOCAB, ...p.data.vocab, sources: sourcesOf(p.data.vocab?.sources) }) };
-  const tab = new SrsSettingTab({}, p); tab.display = () => { tab.containerEl.empty(); tab.languages(tab.containerEl); }; tab.display();
+  const tab = new SrsSettingTab({}, p); tab.page = 'languages'; tab.update();
   const row = (name: string): El => tab.containerEl.all().find((e: El) => e.dataset.setting === name), ids = () => p.data.vocab.sources.map((s: any) => `${s.id} ${s.on}`);
   const at = (name: string): number => tab.containerEl.all().findIndex((e: El) => e.dataset.setting === name);
   assert.ok(at('The Mac’s dictionary') < at('Wiktionary') && at('Wiktionary') < at('Wikipedia'));

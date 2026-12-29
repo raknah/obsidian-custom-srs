@@ -63,7 +63,7 @@ export function lostFindings(state: SrsState, m: ReturnType<typeof matchLost>): 
   }
   for (const cid of m.missing) {
     const c = state.canvases[cid];
-    if (studied(c) && !isIgnored(c.path!)) out.push({ kind: 'history-missing', cid, paths: [c.path!], message: `history kept for ${c.path}, which no longer exists` });
+    if (studied(c) && !c.excluded && !isIgnored(c.path!)) out.push({ kind: 'history-missing', cid, paths: [c.path!], message: `history kept for ${c.path}, which no longer exists` });
   }
   return out;
 }
