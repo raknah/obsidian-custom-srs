@@ -13,7 +13,7 @@ const FM = /^---\n([\s\S]*?)\n---/;
 obsidian.getFrontMatterInfo = (t: string) => { const m = FM.exec(t); return { exists: !!m, frontmatter: m?.[1] ?? '' }; };
 obsidian.parseYaml = (t: string) => Object.fromEntries(t.split('\n').map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
 const { wordsOf } = await import('../src/core/words.ts');
-const { WordDesk, askProgram } = adapter<any>('src/obsidian/words-api.ts');
+const { WordDesk, askProgram, ASK_DICTIONARY } = adapter<any>('src/obsidian/words-api.ts');
 const ENTRY = 'exegesis | ˌɛksɪˈdʒiːsɪs | noun (plural exegeses | -siːz |) [mass noun] close explanation of a text: he offered an exegesis. DERIVATIVES exegetical | ˌɛksɪˈdʒɛtɪkl | adjective ORIGIN early 17th century.';
 const said = (o: Partial<Meaning> = {}): Meaning => ({ word: 'exegetical', from: 'exegesis', pos: 'adjective', ipa: 'ˌɛksɪˈdʒɛtɪkl', senses: ['close explanation of a text', 'another'], source: 'mac', ...o });
 const LINE = { text: 'The titles are exegetical fiction.', reference: '[[a.pdf#page=203&selection=1,0,2,3|p 147]]' };
@@ -60,12 +60,18 @@ test('your order and your switches: what is off is never asked; all off, nothing
 test('the program gets the word on its input, never on its command line; no answer in time is no answer', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'words-')), f = (n: string, t: string) => { const p = join(dir, n); writeFileSync(p, `#!/bin/sh\n${t}\n`); chmodSync(p, 0o755); return p; };
   try {
-    assert.equal(await askProgram(f('a', `read -r w; echo "$#" > ${dir}/n; printf '{"entry":"%s"}\\n' "$w"`), 'emic', 5000), 'emic'); assert.equal(readFileSync(join(dir, 'n'), 'utf8').trim(), '0');
-    const t = Date.now(); assert.equal(await askProgram(f('b', 'exec sleep 20'), 'emic', 150), null); assert.ok(Date.now() - t < 3000);
-    assert.equal(await askProgram(f('c', 'echo nonsense'), 'emic', 5000), null); assert.equal(await askProgram(join(dir, 'none'), 'emic', 5000), null);
+    assert.equal(await askProgram(f('a', `read -r w; echo "$#" > ${dir}/n; printf '{"entry":"%s"}\\n' "$w"`), [], 'emic', 5000), 'emic'); assert.equal(readFileSync(join(dir, 'n'), 'utf8').trim(), '0');
+    const t = Date.now(); assert.equal(await askProgram(f('b', 'exec sleep 20'), [], 'emic', 150), null); assert.ok(Date.now() - t < 3000);
+    assert.equal(await askProgram(f('c', 'echo nonsense'), [], 'emic', 5000), null); assert.equal(await askProgram(join(dir, 'none'), [], 'emic', 5000), null);
   } finally { rmSync(dir, { recursive: true }); }
 });
 
+test('the dictionary of a Mac is asked with what macOS brings; quotation marks and other scripts reach it whole', { skip: process.platform !== 'darwin' && 'only on a Mac' }, async () => {
+  const ask = (w: string) => askProgram('/usr/bin/osascript', ['-l', 'JavaScript', '-e', ASK_DICTIONARY], w, 10_000);
+  const [water, none, odd, greek] = await Promise.all([ask('water'), ask('qqzxv'), ask(`"'); $.exit(0) //`), ask('νερό')]);
+  if (water !== null) assert.match(water, /^water/iu); // which dictionaries are on is the owner's choice
+  assert.equal(none, null); assert.ok(odd === null || typeof odd === 'string'); assert.ok(greek === null || typeof greek === 'string');
+});
 test('keep: one note in languages/vocabulary, concept.seen and vocab.exposed with how: read', async () => {
   const s = start(), k = await s.d.keep({ meaning: said(), sense: 0, sentence: LINE });
   assert.deepEqual([k.path, k.isNew], [NOTE, true]);

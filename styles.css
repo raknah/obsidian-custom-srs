@@ -734,6 +734,8 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .csrs-memory { border-left: 2px solid var(--csrs-fill2); padding: 2px 0 2px 12px; color: var(--text-muted); font-style: italic; cursor: text; }
 .csrs-memory:hover { border-left-color: var(--interactive-accent); }
 /* Optional memory: one quiet line until you want it. */
+.csrs-slipping { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 2px 6px; font-size: var(--csrs-t2); color: var(--text-muted); }
+.csrs-vcard .csrs-slipping button.csrs-link.csrs-link { color: var(--text-normal); }
 .csrs-memory-slot { width: 100%; display: flex; flex-direction: column; align-items: center; }
 .csrs-memory-slot.is-editing { align-items: stretch; gap: 4px; }
 .csrs-vcard button.csrs-link.csrs-link { min-height: 0; height: auto; padding: 2px 6px; background: transparent; box-shadow: none; border: none; color: var(--text-muted); font-size: var(--csrs-t2); cursor: pointer; }

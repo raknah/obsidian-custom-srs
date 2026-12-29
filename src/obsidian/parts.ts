@@ -148,6 +148,12 @@ const RATINGS: readonly { g: Grade; label: string; means: string }[] = [
   { g: 4, label: 'Easy', means: 'It was there at once' },
 ];
 /** The four ratings, the same for sentences, words, facts and poems. `when`: what stands under each, and more of it for the tooltip. */
+/** Under the answer of a card forgotten often: one quiet line, and what may help. Nothing happens unless you press one. */
+export function slipping(el: HTMLElement, times: number, helps: readonly [string, () => void][]): void {
+  const line = el.createDiv({ cls: 'csrs-slipping' });
+  line.createSpan({ text: `Forgotten ${times} times.` });
+  for (const [text, act] of helps) line.createEl('button', { cls: 'csrs-link', text }).onclick = act;
+}
 export function ratingRow(el: HTMLElement, when: Record<Grade, string>, rate: (g: Grade) => void, x: { keys?: boolean; good?: string; more?: Partial<Record<Grade, string>> } = {}): HTMLElement {
   const list = el.createDiv({ cls: 'csrs-ratings' });
   for (const { g, label, means } of RATINGS) {

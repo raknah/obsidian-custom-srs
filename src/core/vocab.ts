@@ -115,6 +115,8 @@ export interface VocabSettings {
   template: string;
   /** A fill-in-the-blank front also shows the sentence's English, so that one word fits. */
   gapEnglish: boolean;
+  /** A word or fact forgotten often says so when it comes back, with what may help. DEFAULT on. */
+  oftenMissed: boolean;
   /** Which new words Learn offers, per language code: absent = the DEFAULT sets (wordSetsOf). */
   sets?: Record<string, WordSet[]>;
   /** The base language studied from within. It is never in `languages`; off = nothing changes. */
@@ -196,6 +198,7 @@ export const DEFAULT_VOCAB: Readonly<VocabSettings> = Object.freeze({
   template: '',
   sources: DEFAULT_SOURCES,
   gapEnglish: true,
+  oftenMissed: true,
   deeplStopAt: 0.95,
   study: DEFAULT_STUDY,
 });

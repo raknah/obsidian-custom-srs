@@ -103,6 +103,10 @@ const helperPath = (): string => require('path').join(require('os').homedir(), '
 
 /** The helper is on this Mac. */
 export const earThere = (): boolean => MAC.there();
+/** How to get it: the plugin never downloads or installs a program. */
+export const EAR_PAGE = 'https://github.com/raknah/custom-srs-microphone#readme';
+/** It is missing here, and this may be a Mac that can have it. */
+export const earWanted = (): boolean => Platform.isMacOS && !Platform.isMobile && !MAC.there();
 export const MAC: EarParts = {
   there: () => { try { return Platform.isMacOS && !Platform.isMobile && require('fs').existsSync(helperPath()); } catch { return false; } },
   helper: (lang, on) => {

@@ -374,11 +374,14 @@ export class ReviewSession {
 
   // ---- keys -------------------------------------------------------------------------------------
 
+  /** Something of this session can be taken back. */
+  private get undoable(): boolean { return (this.mode === 'learn' ? this.signed : this.rated).length > 0; }
+
   /** The keyboard reminder: what `onKey` does now, and the hotkeys you gave the same commands in Obsidian. */
   private keys(): Keys {
     const { app, manifest, data } = this.plugin, his = (id: string) => hotkeysOf(app, `${manifest.id}:${id}`);
-    if (this.done) return [[['Done', 'Enter']], [['Close', 'Escape', ...his('end-review')]]];
-    const undo: Row[] = (this.mode === 'learn' ? this.signed : this.rated).length ? [['Undo', 'z', ...his('undo-rating')]] : [];
+    const undo: Row[] = this.undoable ? [['Undo', 'z', ...his('undo-rating')]] : [];
+    if (this.done) return [[['Done', 'Enter']], [...undo, ['Close', 'Escape', ...his('end-review')]]];
     const last: Row[] = [...undo, this.showChanges ? ['Close the changes', 'Escape'] : [this.mode === 'learn' ? 'End reading' : 'End', 'Escape', ...his('end-review')]];
     if (this.mode === 'learn') return [[['Sign off', 'Enter', ...his('mark-reviewed')], ['Next without marking', 'Shift+ArrowRight']], last];
     const flag: Row[] = [['Flag', 'Mod+1..7']];
@@ -401,8 +404,8 @@ export class ReviewSession {
     const act = (f: () => void) => { e.preventDefault(); e.stopPropagation(); f(); };
     if (e.key === 'Escape' && !this.showChanges) return act(() => void this.end());
     if (e.key === 'Escape') return act(() => { this.showChanges = false; this.render(); });
+    if ((e.key === 'z' || e.key === 'Z') && (!this.done || this.undoable)) return act(() => this.undo());
     if (this.done) { if (e.key === 'Enter') act(() => void this.end()); return; }
-    if (e.key === 'z' || e.key === 'Z') return act(() => this.undo());
     if (this.mode === 'learn') {
       if (e.key === 'Enter') act(() => this.markReviewed());
       else if (e.key === 'ArrowRight' && e.shiftKey) act(() => this.skip());

@@ -1,5 +1,5 @@
 /** The Languages page and what lies under it: Words with their sets, Sentences, choosing pictures. */
-import { earThere } from './ear.ts';
+import { EAR_PAGE, earThere, earWanted } from './ear.ts';
 import { Notice, Platform } from 'obsidian';
 import type { SrsView } from './view.ts';
 import { counts, countsLine, group, icon, keepGoing, primary, row, rowAction, secondary, stepper, tick, tomorrowLine } from './parts.ts';
@@ -232,6 +232,7 @@ export function sentencesPage(v: SrsView, el: HTMLElement): void {
     if (lc.courseOf(l.code)?.items.some((x) => x.gloss)) row(g, { title: 'Word by word', sub: 'What each word means, under the sentence', lead: tick(s.wordByWord), role: 'checkbox', checked: s.wordByWord, end: 'act', on: () => void saveVocab(v, { wordByWord: !s.wordByWord }) });
     if (lc.courseOf(l.code)?.items.some((x) => x.ipa)) row(g, { title: 'Pronunciation', sub: 'How each word sounds, in IPA', lead: tick(s.wordSounds), role: 'checkbox', checked: s.wordSounds, end: 'act', on: () => void saveVocab(v, { wordSounds: !s.wordSounds }) });
     if (earThere()) row(g, { title: 'Show it when said right', sub: 'With the microphone on, a returning sentence shows itself', lead: tick(s.saidShows), role: 'checkbox', checked: s.saidShows, end: 'act', on: () => void saveVocab(v, { saidShows: !s.saidShows }) });
+    else if (earWanted()) row(g, { title: 'Speak instead of typing', sub: 'How to add the microphone, on GitHub', lead: 'mic', end: 'out', on: () => { window.open(EAR_PAGE); } });
     if (t) row(g, { title: 'Practise', sub: 'Sentences written from the words you’ve met', lead: 'message-square', end: 'out', on: () => void p.openVocab('practice', l.code) });
   }
   const r = row(g, { title: 'Sentences a round', end: 'none' });

@@ -6,7 +6,7 @@
  */
 import { HIDDEN_FOLDER } from './main.ts';
 import type { Source, SourceId } from '../core/look-up.ts';
-import { macHelper } from './words-api.ts';
+import { hasMacDictionary } from './words-api.ts';
 import { deeplUsage, isThisComputer, listModels } from '../core/sentences.ts';
 import { makeTemplate } from './new-word-modal.ts';
 import { obsidianHttp } from './language.ts';
@@ -359,7 +359,7 @@ export class SrsSettingTab extends PluginSettingTab {
   private sources(el: HTMLElement, all: Source[], save: (all: Source[]) => void): void {
     new Setting(el).setName('Meanings').setDesc(`${all.some((s) => s.on) ? 'Asked from the top; the first that has the word answers. If none has it, the word it is made from is looked up: subitism for subitist.' : 'All are off: no meaning is looked up, and you write it yourself.'} Only the word is sent, never its sentence. Also used by Literature Reader.`);
     const about: Record<SourceId, [string, string]> = {
-      mac: ['The Mac’s dictionary', macHelper() ? 'Stays on this Mac.' : 'Not on this device: it needs a Mac and its small helper program. Nothing is sent.'],
+      mac: ['The Mac’s dictionary', hasMacDictionary() ? 'Stays on this Mac.' : 'Only on a Mac. Here it is passed over.'],
       wiktionary: ['Wiktionary', 'Online. A dictionary with many rare words.'],
       wikipedia: ['Wikipedia', 'Online. The beginning of the article. It knows the most terms of a field.'],
     };
@@ -435,6 +435,8 @@ export class SrsSettingTab extends PluginSettingTab {
     }
     new Setting(box).setName('English under a blank').setDesc('A fill-in-the-blank front also shows that sentence in English, so that only one word fits. Sentences with no English written are shown alone.')
       .addToggle((t) => t.setValue(v.gapEnglish).onChange((x) => void save({ gapEnglish: x })));
+    new Setting(box).setName('Often forgotten').setDesc('A word or fact forgotten three times after it was learned says so when it comes back, and offers a memory, a picture or its note. Again after three more. The schedule does not change.')
+      .addToggle((t) => t.setValue(v.oftenMissed).onChange((x) => void save({ oftenMissed: x })));
     new Setting(box).setName('Memory heading').setDesc('The section holding your own memory of the thing; shown on the back of a card only.')
       .addText((t) => { t.setValue(v.memoryHeading).setPlaceholder('Memory'); t.inputEl.addClass('csrs-input-word'); onLeave(t.inputEl, (x) => void save({ memoryHeading: x.trim() || DEFAULT_VOCAB.memoryHeading })); });
     this.heading(box, 'Each day');

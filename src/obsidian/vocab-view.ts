@@ -22,8 +22,8 @@ import { MakeCards } from './make-cards.ts';
 import type { ToMake } from '../core/make-sentence.ts';
 import { OwnCards } from './own-cards.ts';
 import { knownSentence, SentenceSession } from './sentence-session.ts';
-import { stepOver } from '../core/steps.ts';
-import { gapLabels, keyButton, letterOf, ratingRow, strip } from './parts.ts';
+import { keepsSlipping, stepOver } from '../core/steps.ts';
+import { gapLabels, keyButton, letterOf, ratingRow, slipping, strip } from './parts.ts';
 import { Voice } from './voice.ts';
 import type { Keys, Row } from '../core/keys.ts';
 import { Reminder } from '../shared/reminder.ts';
@@ -449,7 +449,7 @@ export class VocabView extends ItemView {
    * Your own memory of the thing. Shown when written;
    * otherwise one quiet line that opens a small text box in place. Never asked for, never for function words.
    */
-  private memory(el: HTMLElement, c: Concept, conceptId: string | null): void {
+  private memory(el: HTMLElement, c: Concept, conceptId: string | null, slips = 0): void {
     const heading = this.lc.settings.memoryHeading;
     const box = el.createDiv({ cls: 'csrs-memory-slot' });
     const open = () => {
@@ -476,6 +476,12 @@ export class VocabView extends ItemView {
       });
       window.setTimeout(() => ta.focus(), 20);
     };
+    if (slips) {
+      const helps: [string, () => void][] = [['Open the note', () => void this.plugin.openNoteAt(c.path, 0, true)]];
+      if (!c.pictures.length && !c.isFunction && conceptId) { const lang = (this.queue[this.i] as QueueCard).lang; helps.unshift(['Add a picture', () => this.addMedia(c, lang)]); }
+      if (!c.memory.trim() && !c.isFunction) helps.unshift(['Add a memory', open]);
+      slipping(el, slips, helps);
+    }
     if (c.memory.trim()) {
       const m = box.createDiv({ cls: 'csrs-memory', attr: { title: 'Click to edit' } });
       m.createEl('p', { text: c.memory.trim() });
@@ -483,7 +489,7 @@ export class VocabView extends ItemView {
       return;
     }
     if (c.isFunction) { box.remove(); return; }
-    box.createEl('button', { cls: 'csrs-link csrs-memory-add', text: 'Add a memory of your own' }).onclick = open;
+    if (!slips) box.createEl('button', { cls: 'csrs-link csrs-memory-add', text: 'Add a memory of your own' }).onclick = open;
   }
 
   /** The thing's own sound (a bark, a crunch): no words, so it belongs with the pictures. */
@@ -572,9 +578,9 @@ export class VocabView extends ItemView {
     this.headword(body, head, lang, !(heard && c.pictures.length > 0 && !c.isFunction));
     this.pron(body, c, lang, q.plan.direction !== 'hear');
     this.sentencesOf(body, c, lang);
-    const notes = c.sections[q.lang]?.notes;
+    const notes = c.sections[q.lang]?.notes, slips = this.lc.settings.oftenMissed && keepsSlipping(q.schedule) ? q.schedule.lapses : 0;
     if (notes) body.createDiv({ cls: 'csrs-notes', text: notes });
-    this.memory(body, c, q.concept ?? null);
+    this.memory(body, c, q.concept ?? null, slips);
     this.englishButton(body, () => this.glossOf(c, q.lang), () => void this.lc.english(q.card, q.lang, 'review'));
     this.ratings(card, q);
   }

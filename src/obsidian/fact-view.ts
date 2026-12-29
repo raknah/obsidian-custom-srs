@@ -9,8 +9,8 @@ import { FLAGS } from '../core/replay.ts';
 import type { FactItem } from '../core/facts.ts';
 import type { NoteCard } from '../core/notecards.ts';
 import { previewRatings, recallOf, scheduleCard, type Grade } from '../core/language.ts';
-import { stepOver } from '../core/steps.ts';
-import { gapLabels, keyButton, letterOf, ratingRow, strip } from './parts.ts';
+import { keepsSlipping, stepOver } from '../core/steps.ts';
+import { gapLabels, keyButton, letterOf, ratingRow, slipping, strip } from './parts.ts';
 import type { Keys, Row } from '../core/keys.ts';
 import { Reminder } from '../shared/reminder.ts';
 
@@ -107,6 +107,7 @@ export class FactView extends ItemView {
     }
     const page = c.back.length > SHORT || c.back.includes('\n');
     this.markdown(body.createDiv({ cls: `csrs-fact-a markdown-rendered${page ? ' is-long' : ''}` }), c.back, c.path);
+    if (this.plugin.vocabSettings().oftenMissed && keepsSlipping(q.schedule)) slipping(body, q.schedule.lapses, [['Open the note to reword it', () => void this.plugin.openNoteAt(c.path, c.line, true)]]);
     const prev = previewRatings(q.schedule, this.plugin.engine.nowIso(), this.fc.settings.fsrs, this.fc.state().reviews[q.fact] ?? []);
     ratingRow(card, gapLabels(prev), (g) => void this.rate(g));
   }

@@ -80,6 +80,10 @@ The plugin learns how long you take over a canvas. Until you have done 20 review
 - **Splitting a canvas** keeps its date: when it newly shows or links to a canvas you have not signed off, only the new one starts unread.
 - **Deleting** a canvas takes it out of every count. Its history returns if you restore the file.
 
+## Cards you keep forgetting
+
+A word or fact you forgot three times after learning it says so when it comes back that day. A word offers to add a memory or a picture, and both can open their note, where you can reword it. The line returns after three more misses. It changes nothing by itself, and *Often forgotten* in *Settings > Languages* turns it off.
+
 ## Keys
 
 The faint **⌘** on a card, on the bar of a canvas review and on a poem shows the keys that work at that moment. Point at it to see them, or click to keep the list open. **?** opens and closes it, **Cmd/Ctrl + /** also while you write. It is not shown on a phone.

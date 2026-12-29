@@ -14,13 +14,13 @@ import { WORDS_VERSION, type Had, type Keeping, type Meaning, type Words } from 
 import { obsidianHttp, within, type LanguageCards } from './language.ts';
 import { WordDetailsModal } from './word-details.ts';
 
-declare const require: { (n: 'path'): typeof import('path'); (n: 'os'): typeof import('os'); (n: 'fs'): typeof import('fs'); (n: 'child_process'): typeof import('child_process') };
+declare const require: { (n: 'fs'): typeof import('fs'); (n: 'child_process'): typeof import('child_process') };
 const flat = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
 /** Asks a program for one word: on its input, since a command line can be read by any other program. Null: no answer, or none in time. */
-export function askProgram(path: string, word: string, ms: number): Promise<string | null> {
+export function askProgram(path: string, args: string[], word: string, ms: number): Promise<string | null> {
   return new Promise((done) => {
-    const p = require('child_process').spawn(path, [], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const p = require('child_process').spawn(path, args, { stdio: ['pipe', 'pipe', 'ignore'] });
     let out = '';
     const late = window.setTimeout(() => { p.kill('SIGKILL'); done(null); }, ms);
     const end = (x: string | null): void => { window.clearTimeout(late); done(x); };
@@ -32,18 +32,22 @@ export function askProgram(path: string, word: string, ms: number): Promise<stri
     p.stdin.end(`${flat(word)}\n`);
   });
 }
-/** The helper of tools/install-words.sh; null where it is not. */
-export function macHelper(): string | null {
-  try {
-    if (!Platform.isMacOS || Platform.isMobile) return null;
-    const path = require('path').join(require('os').homedir(), 'Library/Application Support/Custom SRS/word-meaning');
-    return require('fs').existsSync(path) ? path : null;
-  } catch { return null; }
+/** Runs scripts, and is part of every Mac: nothing has to be installed. */
+const OSASCRIPT = '/usr/bin/osascript';
+/** Reads a word from its input and gives its entry in the dictionary of macOS, the text the Dictionary app shows. */
+export const ASK_DICTIONARY = `ObjC.import('CoreServices');
+function run() {
+  const word = $.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile, $.NSUTF8StringEncoding).stringByTrimmingCharactersInSet($.NSCharacterSet.whitespaceAndNewlineCharacterSet);
+  const entry = ObjC.deepUnwrap(ObjC.castRefToObject($.DCSCopyTextDefinition(null, word, $.CFRangeMake(0, word.length))));
+  return JSON.stringify({ entry: entry || null });
+}`;
+/** This is a Mac, so its dictionary can be asked. */
+export function hasMacDictionary(): boolean {
+  try { return Platform.isMacOS && !Platform.isMobile && require('fs').existsSync(OSASCRIPT); } catch { return false; }
 }
 /** The Mac's own dictionary. */
-async function askMac(word: string): Promise<string | null> {
-  const path = macHelper();
-  return path ? askProgram(path, word, 2000).catch(() => null) : null;
+export async function askMac(word: string): Promise<string | null> {
+  return hasMacDictionary() ? askProgram(OSASCRIPT, ['-l', 'JavaScript', '-e', ASK_DICTIONARY], word, 3000).catch(() => null) : null;
 }
 
 /** What you changed in the window for details; what is left out stays. `value` null: the word of that language goes out of the properties. */
