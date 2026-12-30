@@ -29,6 +29,10 @@ Spaced repetition for [Obsidian](https://obsidian.md) canvases, languages and fl
 
 Needs Obsidian 1.8.7 or later. It is made for a computer. It can also be switched on on a phone, where you review by touch; that has been tried on an iPhone simulator, not yet on a real phone. See [Your data](docs/data.md#on-a-phone).
 
+![Custom SRS on an iPhone: the Today page with 68 minutes and the button Learn, a canvas with its cards covered, the same canvas with the four ratings, and a Greek sentence with each word explained](images/phone.webp)
+
+The pictures come from an iPhone simulator, where the buttons at the top and bottom of Obsidian are redrawn after the real ones.
+
 **By hand**
 
 1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](../../releases/latest).

@@ -495,16 +495,18 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-p
 .csrs-recall .canvas-node:not(.csrs-peek) .canvas-node-content :is(img, svg, .internal-embed, .MathJax) { opacity: 0; }
 .csrs-recall .canvas-node:not(.csrs-peek) .canvas-node-content :is(p, li) + :is(p, li) { margin-top: 3px; }
 .csrs-recall .canvas-node { cursor: pointer; }
-.csrs-recall .canvas-node.csrs-peek .canvas-node-container { box-shadow: 0 0 0 2px var(--interactive-accent); }
+/* The rings of a review say what happened to a card, so no style a card wears may take them off: Canvas Tools 0.6.0 did, on cards
+   without a border. */
+.csrs-recall .canvas-node.csrs-peek .canvas-node-container { box-shadow: 0 0 0 2px var(--interactive-accent) !important; }
 
 /* Missed cards (step 13): marked after Show, and flagged at the next review. */
 .csrs-marking .canvas-node { cursor: pointer; }
 .csrs-reviewing .canvas-node.csrs-missed .canvas-node-container {
-  box-shadow: 0 0 0 2px var(--csrs-missed), 0 0 0 6px color-mix(in srgb, var(--csrs-missed) 18%, transparent);
+  box-shadow: 0 0 0 2px var(--csrs-missed), 0 0 0 6px color-mix(in srgb, var(--csrs-missed) 18%, transparent) !important;
 }
 .csrs-reviewing .canvas-node.csrs-was-missed .canvas-node-container {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--csrs-was-missed) 80%, transparent);
-  border-style: dashed;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--csrs-was-missed) 80%, transparent) !important;
+  border-style: dashed !important;
 }
 
 /* ---- poems -------------------------------------------------------------------------------
