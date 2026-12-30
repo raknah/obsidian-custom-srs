@@ -1,5 +1,5 @@
 /**
- * What the plugin reads from a canvas's frontmatter (`metadata.frontmatter`, Advanced Canvas's place
+ * What the plugin reads from a canvas's frontmatter (`metadata.frontmatter`, the place Advanced Canvas chose
  * for it): its tags, for study by tag, the `srs: hide` key, and its `curriculum` labels. Read only.
  */
 type Json = Record<string, unknown>;

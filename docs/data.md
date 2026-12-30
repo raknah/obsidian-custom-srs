@@ -41,7 +41,9 @@ You review as on the computer, by touch. The answers of each device reach the ot
 - **An open session** drops the cards you have answered on the other device. A canvas review keeps its list until it ends.
 - **A second copy of a word note**, such as `Hund 2.md`, is made by iCloud if you change the note on two devices at the same time. It does not count as another word, and *Vault check* names it. Compare the two and delete the one you don't need.
 
-Custom SRS opens as a whole page on a phone. What you need less often is behind the three dots at the top right: *Browse* and *New word* on a page, *Flag*, *Add a memory* and *Open the note* on a card.
+Custom SRS opens as a whole page on a phone. While a card is asked, Obsidian's bar at the bottom is away, and the ✕ at the top leads back to Today. What you need less often is behind the three dots at the top right: *Browse* and *New word* on a page, *Flag*, *Add a memory* and *Open the note* on a card.
+
+**From the Home Screen or the Lock Screen**: in Apple's *Shortcuts*, make a shortcut with the action *Open URLs* and `obsidian://custom-srs?vault=NAME&open=learn`, with the name of your vault. Instead of `learn`: `today`, `word`, `poems` or `sentences`. Such a link only opens a page; it never rates or writes.
 
 Update the plugin on all your devices: an older version does not know what a newer one writes for it.
 

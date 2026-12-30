@@ -23,7 +23,7 @@ async function vault(today: string, aside: object | null = SIDE) {
   w.p.engine.logOther = async (xs: any[]) => { const evs = await log(xs); for (const e of w.events.slice(-xs.length)) e.ts = `${w.p.engine.today()}T12:00:00+00:00`; return evs; };
   const opened: unknown[] = [];
   Object.assign(w.p.app.metadataCache, { getFirstLinkpathDest: () => null });
-  Object.assign(w.p, { running: () => null, wordsNow: () => w.lc.todayWork(), wordMinutes: (n: number) => n / 5, languageMinutes: () => 4, heldBack: () => ({ words: 0, canvases: 0, facts: 0 }), openVocab: (...x: unknown[]) => { opened.push(x); }, flagName: () => '', refreshPanel() {} });
+  Object.assign(w.p, { running: () => null, wordsNow: () => w.lc.todayWork(), wordMinutes: (n: number) => n / 5, languageMinutes: () => 4, heldBack: () => ({ words: 0, canvases: 0, facts: 0 }), openVocab: (...x: unknown[]) => { opened.push(x); }, flagName: () => '', refreshPanel() {}, bottomBar: { update() {} } });
   const card = Object.keys(w.lc.state().reviews)[0], rs = w.lc.state().reviews[card];
   return { w, opened, due: (retention: number): string => scheduleCard('2026-12-24', rs, { retention }).due };
 }

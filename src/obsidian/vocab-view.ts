@@ -119,6 +119,7 @@ export class VocabView extends ItemView {
     const away = () => { const hidden = !this.contentEl.isShown(); if (this.mode === 'sentences') this.course.away(hidden); else if (this.mode === 'review' && isMake(this.queue[this.i])) this.make.away(hidden); };
     this.registerEvent(this.app.workspace.on('active-leaf-change', away));
     this.registerEvent(this.app.workspace.on('layout-change', away));
+    if (Platform.isPhone) this.addAction('x', 'Back to Today: your place is kept', () => void this.plugin.openView());
     this.draw();
   }
 
@@ -293,6 +294,7 @@ export class VocabView extends ItemView {
     this.lastAudio = null; // R says what this card says, not what an earlier one did
     if (this.mode === 'sentences') this.drawSentences(el); else if (this.mode === 'practice') this.drawPractice(el); else this.drawReview(el);
     this.reminder.draw(() => { const top = el.querySelector<HTMLElement>('.csrs-vtop'); return top && (top.querySelector<HTMLElement>('.csrs-vtools') ?? top.createSpan({ cls: 'csrs-vtools' })); });
+    this.plugin.bottomBar.update();
   }
 
   /** On a phone what a card offers beside its answer is in Obsidian's own menu at the top: one such button on the screen. */

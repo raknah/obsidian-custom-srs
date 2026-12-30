@@ -186,7 +186,7 @@ const { sentencesPage, languagesPage } = adapter<Record<string, (v: unknown, el:
 /** Learn with one sentence card in turn. */
 async function learn(w: Awaited<ReturnType<typeof greek>>) {
   const el = page(), rated: number[] = [];
-  Object.assign(w.p, { flagName: () => '', refreshPanel() {} });
+  Object.assign(w.p, { flagName: () => '', refreshPanel() {}, bottomBar: { update() {} } });
   const v = Object.assign(Object.create(VocabView.prototype), { reminder: { draw() {}, key: () => false }, plugin: w.p, contentEl: el, mode: 'review', history: [], queue: w.lc.todayWork().queue, i: 0, revealed: false, said: '', picks: new Map(), own: { reset() {} }, make: { reset() {}, leave() {} }, voice: { draw() {}, keys: () => [], key: () => false, leave() {}, start() {}, stop() {} }, rate: async (g: number) => { rated.push(g); } });
   v.draw();
   const press = (key: string, more = {}) => v.onKey({ key, code: key, target: el.querySelector('textarea') ?? el, preventDefault() {}, stopPropagation() {}, ...more });

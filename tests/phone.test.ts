@@ -409,14 +409,14 @@ test('a small page: the panel is a whole page on a phone and stays in the sideba
     try {
       const did: string[] = [], leaf = (name: string, where: unknown, type = 'x') => ({ name, getRoot: () => where, detach: () => did.push(`${name} closed`), setViewState: async () => { did.push(`${name} filled`); }, view: { getViewType: () => type } });
       const mine = open && leaf(open, open === 'page' ? root : side);
-      const workspace = { rootSplit: root, getLeavesOfType: () => (mine ? [mine] : []), getMostRecentLeaf: () => leaf('here', root, atEmpty ? 'empty' : 'markdown'), getLeaf: () => leaf('new tab', root), getRightLeaf: () => leaf('sidebar', side), revealLeaf: async (l: { name: string }) => { did.push(`${l.name} shown`); } };
+      const workspace = { rootSplit: root, getLeavesOfType: () => (mine ? [mine] : []), getMostRecentLeaf: () => leaf('here', root, atEmpty ? 'empty' : 'markdown'), getLeaf: () => leaf('new tab', root), getRightLeaf: () => leaf('sidebar', side), revealLeaf: async (l: { name: string }) => { did.push(`${l.name} shown`); }, setActiveLeaf: (l: { name: string }) => { did.push(`${l.name} active`); } };
       await Main.prototype.openView.call({ app: { workspace } });
       return did;
     } finally { obsidian.Platform.isMobile = obsidian.Platform.isPhone = false; }
   };
-  assert.deepEqual(await go(true, 'drawer', false), ['drawer closed', 'new tab filled', 'new tab shown']);
-  assert.deepEqual(await go(true, null, true), ['here filled', 'here shown']); // an empty tab is used, not left behind
-  assert.deepEqual(await go(true, 'page', false), ['page shown']);
+  assert.deepEqual(await go(true, 'drawer', false), ['drawer closed', 'new tab filled', 'new tab shown', 'new tab active']);
+  assert.deepEqual(await go(true, null, true), ['here filled', 'here shown', 'here active']); // an empty tab is used, not left behind
+  assert.deepEqual(await go(true, 'page', false), ['page shown', 'page active']);
   assert.deepEqual(await go(false, null, true), ['sidebar filled', 'sidebar shown']);
   assert.deepEqual(await go(false, 'drawer', true), ['drawer shown']);
   const texts = (phone: boolean) => { obsidian.Platform.isPhone = phone; try { const el = page(); row(el, { title: 'New word', hint: 'One you came across' }); row(el, { title: 'Words', sub: '10 met', hint: 'x' }); return el.all().map((e: any) => e.text).filter(Boolean); } finally { obsidian.Platform.isPhone = false; } };

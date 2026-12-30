@@ -49,6 +49,7 @@ export class PoemLearnView extends ItemView {
     this.scope = new Scope(this.app.scope);
     this.scope.register(null, null, (e) => { this.onKey(e); return e.defaultPrevented ? false : undefined; });
     this.contentEl.tabIndex = 0;
+    if (Platform.isPhone) this.addAction('x', 'Back to Today: your place is kept', () => void this.plugin.openView());
     this.draw();
   }
   async onClose(): Promise<void> { this.reminder.close(); this.hush(); this.queue = []; window.setTimeout(() => this.plugin.refreshPanel(), 0); }
@@ -85,6 +86,7 @@ export class PoemLearnView extends ItemView {
   private draw(fresh = false): void {
     this.drawPage(fresh);
     this.reminder.draw(() => this.contentEl.querySelector<HTMLElement>('.csrs-poem-learn-top'), 'csrs-poem-icon');
+    this.plugin.bottomBar.update();
   }
   private drawPage(fresh: boolean): void {
     const el = this.contentEl;

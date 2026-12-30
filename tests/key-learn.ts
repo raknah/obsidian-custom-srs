@@ -19,7 +19,7 @@ export async function learn(o: { files?: Record<string, string>; vocab?: any; mo
   await w.look(); await o.events?.(w); (w.lc as any).cache = null;
   Object.assign(w.lc, { resourceUrl: (f: string) => f });
   const el = page();
-  Object.assign(w.p, { flagName: () => '', refreshPanel() {}, heldBack: () => ({ words: 0, canvases: 0, facts: 0 }), openNoteAt: (p: string) => { calls.push(p); }, saveSettings: async () => {} });
+  Object.assign(w.p, { flagName: () => '', refreshPanel() {}, bottomBar: { update() {} }, heldBack: () => ({ words: 0, canvases: 0, facts: 0 }), openNoteAt: (p: string) => { calls.push(p); }, saveSettings: async () => {} });
   w.p.saveVocab = async (x: any) => { Object.assign(w.p.data.vocab, x); };
   const v = new VocabView({ detach() { calls.push('closed'); } }, w.p);
   Object.assign(v, { contentEl: el, retitle() {}, addMedia: () => { calls.push('pictures'); } });

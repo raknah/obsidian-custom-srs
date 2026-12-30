@@ -22,7 +22,7 @@ async function world(note = NOTE, more: Record<string, string> = {}) {
   p.app.vault.on = () => ({}); p.app.metadataCache.on = () => ({});
   p.app.metadataCache.getFirstLinkpathDest = (l: string) => v.file(`media/${l}`); p.app.vault.getResourcePath = (f: { path: string }) => `app://${f.path}`;
   p.app.workspace = { requestSaveLayout() {} };
-  Object.assign(p, { refreshPanel() {}, openNoteAt: async (x: string) => { opened.push(x); }, openPoems: async (...x: unknown[]) => { opened.push(x); }, openPoemLearn: async (x: string) => { opened.push(['learn', x]); } });
+  Object.assign(p, { refreshPanel() {}, bottomBar: { update() {} }, openNoteAt: async (x: string) => { opened.push(x); }, openPoems: async (...x: unknown[]) => { opened.push(x); }, openPoemLearn: async (x: string) => { opened.push(['learn', x]); } });
   await p.lessons.readAll();
   const learn = async (path: string | null = 'p/mond.md', extra = 0) => {
     const leaf = { app: p.app, detach() { opened.push('closed'); } }, view = new PoemLearnView(leaf, p); view.app ??= p.app; view.leaf ??= leaf;

@@ -29,7 +29,7 @@ async function open(more: { studied?: number; vocab?: Record<string, unknown>; s
   for (const d of [19, 19, 16, last]) for (const c of ['s:el:c-1', `${water}:el:say`, `${drink}:el:say`]) put(d, 'vocab.review', { card: c, rating: 3, ms: 1, predicted: null, seen: 5 });
   (w.lc as any).cache = null;
   const el = page(), closed: number[] = [], before = w.events.length;
-  Object.assign(w.p, { flagName: () => '', refreshPanel() {}, heldBack: () => ({ words: 0, canvases: 0, facts: 0 }), openNoteAt() {} });
+  Object.assign(w.p, { flagName: () => '', refreshPanel() {}, bottomBar: { update() {} }, heldBack: () => ({ words: 0, canvases: 0, facts: 0 }), openNoteAt() {} });
   const v = new VocabView({ detach() { closed.push(1); } }, w.p);
   Object.assign(v, { contentEl: el, retitle() {}, voice: { draw() {}, keys: () => [], key: () => false, leave() {}, start() {}, stop() {} } });
   v.make.h.say = more.say ?? (async (t: string, from: { code: string }) => (from.code === 'el' ? { text: 'I want water.', service: 'deepl' } : { text: t && 'Θέλω νερό.', service: 'deepl' }));

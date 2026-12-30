@@ -18,7 +18,7 @@ function vault(poems = ['Mond']) {
   p.engine.settings = { scheduler: { learnAhead: 20 } }; p.poems = new Poems(p); p.lessons = new PoemLessons(p); p.lessons.settleSoon = () => {};
   p.app.vault.on = () => ({}); p.app.metadataCache.on = () => ({}); p.app.metadataCache.getFirstLinkpathDest = (l: string) => v.file(`media/${l}`); p.app.vault.getResourcePath = (f: { path: string }) => `app://${f.path}`;
   p.app.workspace = { requestSaveLayout() {}, onLayoutReady: (f: () => void) => f() };
-  Object.assign(p, { refreshPanel() {}, openNoteAt: async (x: string) => { calls.push(x); }, openPoems: async (...x: unknown[]) => { calls.push(x); }, openPoemLearn: async (x: string) => { calls.push(['learn', x]); }, newWord() {} });
+  Object.assign(p, { refreshPanel() {}, bottomBar: { update() {} }, openNoteAt: async (x: string) => { calls.push(x); }, openPoems: async (...x: unknown[]) => { calls.push(x); }, openPoemLearn: async (x: string) => { calls.push(['learn', x]); }, newWord() {} });
   return { v, p, calls };
 }
 const stage = (view: any, calls: unknown[], more: () => unknown): Stage => ({ keys: () => view.keys(), press: (k) => { view.onKey(eventOf(k, at(view.contentEl as El))); }, sees: () => JSON.stringify([seen(view.contentEl), calls, more()]) });

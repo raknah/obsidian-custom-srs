@@ -282,6 +282,7 @@ export class ReviewSession {
   async end(): Promise<void> {
     if (this.ended) return;
     this.ended = true;
+    window.setTimeout(() => this.plugin.bottomBar.update(), 0);
     this.reminder.close();
     this.unlisten();
     this.bar?.remove();
@@ -439,6 +440,7 @@ export class ReviewSession {
     if (!bar || !this.plugin.engine || this.ended) return;
     this.renderBar(bar);
     this.reminder.draw(() => bar.querySelector<HTMLElement>('.csrs-rbar-tools'), 'csrs-rbar-icon');
+    this.plugin.bottomBar.update();
   }
   private renderBar(bar: HTMLElement): void {
     const eng = this.plugin.engine!;

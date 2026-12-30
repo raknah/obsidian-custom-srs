@@ -20,7 +20,7 @@ async function open(vocab: Record<string, unknown> = {}, files: Record<string, s
   await w.look();
   Object.assign(w.lc, { resourceUrl: (f: string) => f });
   const el = page(), opened: string[] = [], closed: number[] = [];
-  Object.assign(w.p, { flagName: () => '', refreshPanel() {}, heldBack: () => ({ words: 0, canvases: 0, facts: 0 }), openNoteAt: (p: string) => { opened.push(p); } });
+  Object.assign(w.p, { flagName: () => '', refreshPanel() {}, bottomBar: { update() {} }, heldBack: () => ({ words: 0, canvases: 0, facts: 0 }), openNoteAt: (p: string) => { opened.push(p); } });
   const v = new VocabView({ detach() { closed.push(1); } }, w.p);
   Object.assign(v, { contentEl: el, retitle() {}, voice: { draw() {}, keys: () => [], key: () => false, leave() {}, start() {}, stop() {} } });
   v.begin(mode, undefined, {}); await settled();

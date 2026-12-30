@@ -3,7 +3,7 @@
  * Reads canvases through the vault API and never writes one. Its own files live in a hidden `.srs/` (DEFAULT).
  */
 import { embeddedNotes } from '../core/embed.ts';
-import { FileSystemAdapter, FileView, Menu, Notice, Platform, Plugin, TAbstractFile, TFile, TFolder, normalizePath, setIcon, requireApiVersion, type WorkspaceLeaf } from 'obsidian';
+import { type Command, FileSystemAdapter, FileView, ItemView, Menu, Notice, Platform, Plugin, TAbstractFile, TFile, TFolder, normalizePath, setIcon, requireApiVersion, type WorkspaceLeaf } from 'obsidian';
 import { Engine } from '../core/engine.ts';
 import { logPlace, SerialQueue, SrsFiles } from '../core/files.ts';
 import { deviceOfLogFile, LOG_FILE_RX, validDevice } from '../core/log.ts';
@@ -13,6 +13,7 @@ import type { VaultCanvas } from '../core/integrity.ts';
 import { isObject, SharedFile, type Change, type Json } from '../core/settings-merge.ts';
 import { keep, keptFrom, takeChanges, trimmed, withKept, type Kept } from '../core/settings-relay.ts';
 import { VaultStore } from './vault-store.ts';
+import { keepFallbacks } from './keep-fallbacks.ts';
 import { DEFAULT_EXAM, DEFAULT_SCOPE } from './scope.ts';
 import { SrsView, VIEW_TYPE } from './view.ts';
 import { carriesTags } from '../core/meta.ts';
@@ -32,6 +33,7 @@ import { FactView, FACT_VIEW, type Then } from './fact-view.ts';
 import { Poems, PoemView, POEM_VIEW } from './poem-view.ts';
 import { PoemModal } from './poem-modal.ts';
 import { PoemLessons } from './poem-lessons.ts';
+import { type Bar, BottomBar, iconOf, linkTo, type LinkTo } from './phone.ts';
 import { PoemLearnView, POEM_LEARN_VIEW } from './poem-learn-view.ts';
 import { WordDesk } from './words-api.ts';
 import { VocabView, VOCAB_VIEW, type Mode, type VocabStart } from './vocab-view.ts';
@@ -188,6 +190,34 @@ export default class CanvasSrsPlugin extends Plugin {
   /** The poems you learn by heart; null until the log is open. */
   lessons: PoemLessons | null = null;
 
+  /** Every command has an icon: without one a phone draws a question mark in its bars. */
+  addCommand(c: Command): Command { return super.addCommand({ icon: iconOf(c.id), ...c }); }
+
+  /** The bar at the bottom of a phone's screen, away while a card is asked. */
+  readonly bottomBar = new BottomBar({
+    bar: () => (Platform.isPhone ? (this.app as unknown as { mobileNavbar?: Bar | null }).mobileNavbar : null),
+    asking: () => this.asking(),
+    mark: (away) => document.body.toggleClass('csrs-asking', away),
+  });
+  /** A card is on the screen and nothing lies over it. */
+  private asking(): boolean {
+    const { workspace } = this.app, v = workspace.getActiveViewOfType(ItemView);
+    if (!v || !workspace.leftSplit?.collapsed || !workspace.rightSplit?.collapsed) return false;
+    if (v instanceof VocabView || v instanceof FactView || v instanceof PoemLearnView) return v.progress() !== null;
+    const at = this.session?.currentPath;
+    return !!at && workspace.getActiveFile()?.path === at;
+  }
+  /** Start-up is over, well or not. */
+  private hasStarted: () => void = () => {};
+  private readonly started: Promise<void> = new Promise((done) => { this.hasStarted = done; });
+  /** From outside Obsidian: an icon, a control, a shortcut. It opens; it never rates or writes. */
+  private async fromLink(to: LinkTo): Promise<void> {
+    if (to !== 'word') await this.openView(); // says "starting" while the vault is read
+    await this.started;
+    if (!this.engine || !this.languages || to === 'today') return;
+    if (to === 'learn') this.startLearn(); else if (to === 'word') { if (!activeDocument.querySelector('.csrs-newword-modal')) this.newWord(); } else if (to === 'poems') await this.openPoems(); else await this.openVocab('sentences');
+  }
+
   async onload(): Promise<void> {
     const saved = await this.file.load<Partial<PluginData>>();
     this.hadSettings = !!saved;
@@ -275,7 +305,19 @@ export default class CanvasSrsPlugin extends Plugin {
     }
     this.settingTab = new SrsSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
-    this.app.workspace.onLayoutReady(() => { void this.start(); });
+    this.registerObsidianProtocolHandler('custom-srs', (p) => void this.fromLink(linkTo(p)));
+    if (Platform.isPhone) {
+      const look = () => this.bottomBar.update();
+      this.registerEvent(this.app.workspace.on('layout-change', look));
+      this.registerEvent(this.app.workspace.on('active-leaf-change', look));
+      // A drawer that closes over a card says nothing; the class on the workspace is all there is to see.
+      const drawers = new MutationObserver(look);
+      drawers.observe(this.app.workspace.containerEl, { attributes: true, attributeFilter: ['class'] });
+      this.register(() => drawers.disconnect());
+      this.registerDomEvent(window, 'keyboardDidShow' as keyof WindowEventMap, () => this.bottomBar.keyboard(true));
+      this.registerDomEvent(window, 'keyboardDidHide' as keyof WindowEventMap, () => this.bottomBar.keyboard(false));
+    }
+    this.app.workspace.onLayoutReady(() => { void this.start().finally(() => this.hasStarted()); });
   }
 
   /** Start a review on the canvas. One session at a time. */
@@ -533,6 +575,9 @@ export default class CanvasSrsPlugin extends Plugin {
   /** Obsidian waits for nothing: what comes before the first await is done when onunload returns. */
   private async windDown(): Promise<void> {
     this.paintCustomColors(true);
+    this.bottomBar.leave();
+    // The buttons at the top of open canvases: the next copy of the plugin, after an update say, brings its own.
+    for (const { view } of this.app.workspace.getLeavesOfType('canvas')) for (const made of [this.actions, this.capActions, this.flagActions]) { made.get(view)?.remove(); made.delete(view); }
     // Before anything else is awaited: a timer left running would write to the log beside the next copy of the plugin.
     this.languages?.unload();
     this.facts?.unload();
@@ -598,6 +643,7 @@ export default class CanvasSrsPlugin extends Plugin {
       await this.queue.run(() => engine.open(vault));
       this.engine = engine;
       if (files.hasLog && !this.data.logSeen && engine.keeps) { this.data.logSeen = true; delete this.data.newLog; await this.saveSettings(); }
+      if (files.hasLog && engine.keeps && this.hadSettings && keepFallbacks(this.data, DEFAULT_SCOPE, DEFAULT_EXAM)) await this.saveSettings();
       // Listen from here on, then look once more: a canvas renamed, made or deleted while the vault was being read
       // would otherwise be missed until the next start.
       this.registerVaultEvents();
@@ -1051,6 +1097,8 @@ export default class CanvasSrsPlugin extends Plugin {
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
     await workspace.revealLeaf(leaf);
+    // Revealed is not active: the bars at the top would stay those of the card behind it.
+    if (Platform.isPhone) workspace.setActiveLeaf(leaf, { focus: true });
     return leaf.view instanceof SrsView ? leaf.view : null;
   }
 

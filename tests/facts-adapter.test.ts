@@ -23,7 +23,7 @@ function vault(files: Record<string, string> = { [NOTE]: LENS, 'library/heart.md
   const v = noteVault(files), p = v.p;
   p.app.metadataCache.getFileCache = (f: { path: string }) => ({ tags: [...(v.disk.get(f.path) ?? '').matchAll(/#[\w/-]+/g)].map((m) => ({ tag: m[0] })) });
   p.app.vault.adapter.read = async (x: string) => { if (!v.disk.has(x)) throw new Error('none'); return v.disk.get(x)!; };
-  Object.assign(p, { noteCardSettings: () => DEFAULT_NOTECARDS, factSettings: () => factSettingsOf(p.data.facts), factsNow: () => p.facts.todayWork(), factMinutes: (n: number) => n / 6, refreshPanel() {}, running: () => null, notice: (t: string) => { notices.push(t); },
+  Object.assign(p, { noteCardSettings: () => DEFAULT_NOTECARDS, factSettings: () => factSettingsOf(p.data.facts), factsNow: () => p.facts.todayWork(), factMinutes: (n: number) => n / 6, refreshPanel() {}, bottomBar: { update() {} }, running: () => null, notice: (t: string) => { notices.push(t); },
     flagName: (f: string) => f, openNoteAt: (path: string, line: number) => { p.opened = `${path}:${line}`; }, openFacts: (d: string | null = null) => { p.asked = d; }, openSettings() {} });
   p.data.folder = '.srs';
   const fc = new FactNotes(p); fc.stillFor = 1e7; p.facts = fc; made.push(fc);

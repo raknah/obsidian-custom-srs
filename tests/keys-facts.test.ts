@@ -16,7 +16,7 @@ async function facts(before: string[] = [], then = true): Promise<Stage & { f: a
   const v = noteVault({ 'a.md': '# L\nWhat holds the lens? :: The fibres #flashcard\nWhat of near vision? :: Rounder #flashcard\n' }), p = v.p, calls: unknown[] = [];
   obsidian.MarkdownRenderer.render = async (_a: unknown, t: string, el: El) => { el.setText(t); };
   p.app.metadataCache.getFileCache = (f: { path: string }) => ({ tags: [...(v.disk.get(f.path) ?? '').matchAll(/#[\w/-]+/g)].map((m) => ({ tag: m[0] })) });
-  Object.assign(p, { noteCardSettings: () => DEFAULT_NOTECARDS, factSettings: () => factSettingsOf(p.data.facts), factsNow: () => p.facts.todayWork(), factMinutes: (n: number) => n, refreshPanel() {}, running: () => null, notice: (t: string) => { calls.push(t); }, flagName: (f: string) => f, openNoteAt: (path: string) => { calls.push(path); }, openFacts() {}, openSettings() {} });
+  Object.assign(p, { noteCardSettings: () => DEFAULT_NOTECARDS, factSettings: () => factSettingsOf(p.data.facts), factsNow: () => p.facts.todayWork(), factMinutes: (n: number) => n, refreshPanel() {}, bottomBar: { update() {} }, running: () => null, notice: (t: string) => { calls.push(t); }, flagName: (f: string) => f, openNoteAt: (path: string) => { calls.push(path); }, openFacts() {}, openSettings() {} });
   p.data.folder = '.srs';
   const fc = new FactNotes(p); fc.stillFor = 1e7; p.facts = fc; await fc.scanAll(); await fc.takeNow(fc.found(), []);
   const f = new FactView({ app: p.app, detach() { calls.push('closed'); } }, p);

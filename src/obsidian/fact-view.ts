@@ -50,6 +50,7 @@ export class FactView extends ItemView {
     this.scope = new Scope(this.app.scope); // Obsidian reads its own shortcuts first (Cmd+1 is "go to tab 1")
     this.scope.register(null, null, (e) => { this.onKey(e); return e.defaultPrevented ? false : undefined; });
     this.contentEl.tabIndex = 0;
+    if (Platform.isPhone) this.addAction('x', 'Back to Today: your place is kept', () => void this.plugin.openView());
     this.draw();
   }
   async onClose(): Promise<void> { this.reminder.close(); this.forget(); this.queue = []; window.setTimeout(() => this.plugin.refreshPanel(), 0); }
@@ -81,6 +82,7 @@ export class FactView extends ItemView {
     this.drawCard();
     const el = this.contentEl;
     this.reminder.draw(() => el.querySelector<HTMLElement>('.csrs-vtools') ?? el.querySelector<HTMLElement>('.csrs-vtop')?.createSpan({ cls: 'csrs-vtools' }) ?? null);
+    this.plugin.bottomBar.update();
   }
   private drawCard(): void {
     const el = this.contentEl;

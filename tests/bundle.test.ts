@@ -21,7 +21,7 @@ test('Custom SRS: main.js loads; onload registers its view, commands, ribbon ico
     registerView(type: string) { calls.push(`view:${type}`); }
     addCommand(c: { id: string }) { calls.push(`command:${c.id}`); }
     addRibbonIcon() { calls.push('ribbon'); }
-    addSettingTab() { calls.push('settings'); }
+    registerObsidianProtocolHandler() {} addSettingTab() { calls.push('settings'); }
     addStatusBarItem() { calls.push('statusbar'); return { addClass() {}, setText() {}, setAttr() {} }; }
     registerEditorExtension() { calls.push('editor-extension'); }
   }
@@ -50,12 +50,12 @@ test('Custom SRS: main.js loads; onload registers its view, commands, ribbon ico
 
 test('open-canvas tracking survives a deferred tab (no addAction) and buttons only real canvas views', { skip: !existsSync(join(SRS, 'main.js')) && 'run npm run build first' }, () => {
   class Base { constructor(..._a: unknown[]) {} }
-  class FileView extends Base { file: { path: string } | null = null; actions = 0; addAction() { this.actions++; return { toggleClass() {}, setAttr() {} }; } }
+  class FileView extends Base { file: { path: string } | null = null; actions = 0; addAction() { this.actions++; return { toggleClass() {}, setAttr() {}, remove: () => { this.actions--; } }; } }
   const real = new FileView(); real.file = { path: 'year 4/a.canvas' };
   const deferred = { getViewType: () => 'canvas' }; // what a background tab is after a reload
   class Plugin {
     app = { workspace: { getLeavesOfType: () => [{ view: deferred }, { view: real }], on: () => ({}) } };
-    registerEvent() {}
+    registerEvent() {} registerObsidianProtocolHandler() {}
   }
   const obsidian = { Platform: {}, setIcon() {}, Plugin, ItemView: Base, FileView, FileSystemAdapter: Base, Menu: Base, Notice: Base, TFile: Base,
     TAbstractFile: Base, requireApiVersion: () => true, PluginSettingTab: Base, Setting: Base, Modal: Base, TextFileView: Base };
@@ -66,4 +66,8 @@ test('open-canvas tracking survives a deferred tab (no addAction) and buttons on
   (p.trackOpenCanvases as () => void).call(p);
   assert.equal(real.actions, 3); // the sign-off tick and, beside it, the curriculum cap and the flag
   assert.deepEqual([...(p.openCanvases as Set<string>)], ['year 4/a.canvas']);
+  // Switched off, as in an update: its buttons go, or the next copy would put its own beside them.
+  Object.assign(p, { paintCustomColors() {}, bottomBar: { leave() {} } });
+  (p.onunload as () => void).call(p);
+  assert.equal(real.actions, 0);
 });

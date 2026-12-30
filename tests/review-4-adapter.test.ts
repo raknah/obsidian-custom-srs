@@ -18,7 +18,7 @@ async function session() {
   for (const x of ['a', 'b', 'c']) await eng.markReviewed(p(x));
   const { ReviewSession } = adapter<any>('src/obsidian/session.ts');
   let leaves: any[] = [], opened = 0, gate: Promise<void> | null = null;
-  const plugin: any = { engine: eng, data: {}, notice() {}, refreshPanel() {}, sessionEnded() {}, last: null, run(f: () => Promise<void>) { this.last = f(); },
+  const plugin: any = { engine: eng, data: {}, notice() {}, refreshPanel() {}, bottomBar: { update() {} }, sessionEnded() {}, last: null, run(f: () => Promise<void>) { this.last = f(); },
     app: { vault: { getAbstractFileByPath: (q: string) => new TFile(q) }, workspace: { rightSplit: { collapsed: true }, iterateAllLeaves: (f: any) => leaves.forEach(f), getLeaf: () => { opened++; const l: any = { openFile: async () => { if (gate) await gate; }, detach() { leaves = leaves.filter((y) => y !== l); } }; leaves.push(l); return l; } } } };
   const cids = ['a', 'b', 'c'].map((x) => eng.canvasOf(p(x))!.cid);
   const s = new ReviewSession(plugin, cids, 'x');
