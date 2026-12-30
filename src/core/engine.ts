@@ -202,7 +202,7 @@ export class Engine {
     this.scope = d.scope;
     this.allParents = d.allParents ?? true;
     this.now = d.now ?? (() => Date.now());
-    this.ids = d.ids ?? ulidFactory({ now: this.now, random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)) });
+    this.ids = d.ids ?? ulidFactory({ now: this.now, random: (n) => crypto.getRandomValues(new Uint8Array(n)) });
     this.newCid = d.newCid ?? (() => 'c_' + this.ids().toLowerCase());
     this.offset = d.offset ?? (() => -new Date(this.now()).getTimezoneOffset());
     this.subjects = d.subjects ?? { ...GENERAL_SUBJECTS, defaultGate: 'group' };
@@ -1110,8 +1110,8 @@ export class Engine {
     for (const [parent, names] of groupMembers(this.groups)) {
       const all = names.map((name) => {
         const path = this.pathOfName.get(name) ?? null;
-        const c = path ? this.canvasOf(path) : null;
-        return { name, path, cid: c?.cid ?? null, state: (c ? lifecycle(c) : 'missing') as Lifecycle | 'missing' };
+        const c = path ? this.canvasOf(path) : null, state: Lifecycle | 'missing' = c ? lifecycle(c) : 'missing';
+        return { name, path, cid: c?.cid ?? null, state };
       });
       const members = all.filter((m) => !(m.path && this.hiddenBy(m.path, earlier)));
       out.push({ parent, cleared: cleared.includes(parent), members, hidden: all.length - members.length });

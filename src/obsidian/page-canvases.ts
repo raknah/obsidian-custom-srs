@@ -95,7 +95,8 @@ export function canvasesPage(v: SrsView, el: HTMLElement): void {
       const left = s.total - s.read;
       const r = row(g, { title: s.label, trail: countsLine(c) || (left ? `${left} to read` : 'All read'), key: `subject ${s.id}`, on: () => v.push('subject', s.id),
         lead: (l) => { p.paintSubject(l.createSpan({ cls: 'csrs-dot' }), s.id); } });
-      const m = r.querySelector<HTMLElement>('.csrs-r-text')!.createDiv({ cls: 'csrs-r-meter' });
+      const text = r.querySelector<HTMLElement>('.csrs-r-text')!, m = text.createDiv({ cls: 'csrs-r-meter' });
+      text.addClass('has-meter');
       p.paintSubject(meter(m, s.total ? s.read / s.total : 0, `${s.read} of ${s.total} read`), s.id);
       m.createSpan({ text: `${s.read} of ${s.total}` });
     }

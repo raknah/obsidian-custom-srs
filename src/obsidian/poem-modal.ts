@@ -32,7 +32,7 @@ export class PoemModal extends Modal {
     return [...new Set([...s.languages.map((l) => l.code), ...POEM_IDEAS.map((x) => x.lang), s.base.code].filter(Boolean))];
   }
   onOpen(): void {
-    this.modalEl.addClass('csrs-poem-modal');
+    this.modalEl.addClass('csrs-poem-modal'); this.containerEl.addClass('csrs-over');
     const all = this.codes(), last = this.app.loadLocalStorage(LAST_LANG) as string | null;
     this.code = last && all.includes(last) ? last : all[0];
     this.list();

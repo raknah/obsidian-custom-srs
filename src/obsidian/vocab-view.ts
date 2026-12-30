@@ -1025,7 +1025,7 @@ export class VocabView extends ItemView {
     let used = true;
     if (k === 'escape') this.leaf.detach();
     else if (k === 'r') this.lastAudio?.();
-    else if (k === 'e' && !this.english) { (this.contentEl.querySelector('.csrs-english button') as HTMLButtonElement | null)?.click(); }
+    else if (k === 'e' && !this.english) { this.contentEl.querySelector<HTMLButtonElement>('.csrs-english button')?.click(); }
     else if (this.mode !== 'practice') {
       const q = this.queue[this.i];
       if (k === ' ') { if (q && isMeet(q)) void this.met(); else if (this.revealed) void this.rate(3); else this.reveal(); }

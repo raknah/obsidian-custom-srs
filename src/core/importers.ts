@@ -69,7 +69,7 @@ export function readTable(text: string): Table {
 /** JSON: an array of objects, keys as column names. */
 export function readJson(text: string): Table {
   const data = JSON.parse(text) as unknown;
-  const arr = Array.isArray(data) ? data : Array.isArray((data as { concepts?: unknown })?.concepts) ? (data as { concepts: unknown[] }).concepts : null;
+  const arr: unknown[] | null = Array.isArray(data) ? data : Array.isArray((data as { concepts?: unknown })?.concepts) ? (data as { concepts: unknown[] }).concepts : null;
   if (!arr) throw new Error('expected a JSON array of objects (or {"concepts": [...]})');
   const headers: string[] = [];
   for (const o of arr) if (o && typeof o === 'object') for (const k of Object.keys(o)) if (!headers.includes(k)) headers.push(k);

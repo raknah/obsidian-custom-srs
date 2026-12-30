@@ -31,7 +31,7 @@ export interface MakeHost {
   play(file: string): void;
   mic?: { on(): boolean; set(on: boolean): void; parts?: EarParts };
   /** The translator, replaced in tests. */
-  say?(text: string, from: Pick<Language, 'code' | 'name'>, to: Pick<Language, 'code' | 'name'>): Promise<{ text: string; service: 'deepl' | 'local' }>;
+  say?: (text: string, from: Pick<Language, 'code' | 'name'>, to: Pick<Language, 'code' | 'name'>) => Promise<{ text: string; service: 'deepl' | 'local' }>;
 }
 /** Seconds you wait at most for what your sentence says. */
 const WAIT_S = 12;

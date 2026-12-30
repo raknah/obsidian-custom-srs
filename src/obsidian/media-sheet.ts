@@ -47,7 +47,7 @@ export class MediaModal extends Modal {
   private get concept(): Concept | null { return this.plugin.languages?.conceptAt(this.path)?.concept ?? null; }
 
   onOpen(): void {
-    this.modalEl.addClass('csrs-media-modal');
+    this.modalEl.addClass('csrs-media-modal'); this.containerEl.addClass('csrs-over');
     const c = this.concept, el = this.contentEl;
     if (!c) { this.titleEl.setText('Pictures, sound and IPA'); el.createEl('p', { text: 'This note is not a concept note (frontmatter cards: vocab), or Custom SRS has not read it yet.' }); return; }
     const english = (c.base ? plainEnglish(c.base) : this.fileName).replace(/^to /i, '');

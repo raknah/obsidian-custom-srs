@@ -6,6 +6,7 @@
  * It is open for the whole session. What reaches the helper is decided here: nothing while the voice speaks.
  */
 import { Platform } from 'obsidian';
+import { files, paths, programs, system } from '../shared/node.ts';
 
 /** The helper while it runs. */
 export interface Helper { send(kind: number, content?: Uint8Array): void; end(): void }
@@ -97,9 +98,8 @@ export class Ear {
 
 // ---- the real microphone and helper ------------------------------------------------------------------------------------
 
-declare const require: { (n: 'path'): typeof import('path'); (n: 'os'): typeof import('os'); (n: 'fs'): typeof import('fs'); (n: 'child_process'): typeof import('child_process') };
 /** Loaded when they are needed: a phone has none of them. */
-const helperPath = (): string => require('path').join(require('os').homedir(), 'Library/Application Support/Custom SRS/sentence-ear');
+const helperPath = (): string => paths().join(system().homedir(), 'Library/Application Support/Custom SRS/sentence-ear');
 
 /** The helper is on this Mac. */
 export const earThere = (): boolean => MAC.there();
@@ -108,9 +108,9 @@ export const EAR_PAGE = 'https://github.com/raknah/custom-srs-microphone#readme'
 /** It is missing here, and this may be a Mac that can have it. */
 export const earWanted = (): boolean => Platform.isMacOS && !Platform.isMobile && !MAC.there();
 export const MAC: EarParts = {
-  there: () => { try { return Platform.isMacOS && !Platform.isMobile && require('fs').existsSync(helperPath()); } catch { return false; } },
+  there: () => { try { return Platform.isMacOS && !Platform.isMobile && files().existsSync(helperPath()); } catch { return false; } },
   helper: (lang, on) => {
-    const p = require('child_process').spawn(helperPath(), [lang], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const p = programs().spawn(helperPath(), [lang], { stdio: ['pipe', 'pipe', 'ignore'] });
     let rest = '', ended = false;
     p.stdout.setEncoding('utf8');
     p.stdout.on('data', (d: string) => {

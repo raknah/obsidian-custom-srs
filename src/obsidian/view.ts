@@ -168,7 +168,7 @@ export class SrsView extends ItemView {
     const el = this.contentEl, bar = el.ownerDocument.querySelector('.status-bar');
     const a = el.getBoundingClientRect(), b = bar?.getBoundingClientRect();
     const over = b && b.height && b.left < a.right && b.right > a.left ? Math.max(0, Math.min(80, a.bottom - b.top)) : 0;
-    el.style.setProperty('--csrs-foot', `${Math.round(over)}px`);
+    el.style.setProperty('--csrs-covered', `${Math.round(over)}px`);
   }
 
   private draw(el: HTMLElement): void {

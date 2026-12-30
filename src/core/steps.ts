@@ -39,7 +39,7 @@ export const DEFAULT_SHORT_CARD: Readonly<FsrsParams> = Object.freeze({ weights:
 /** Saved params over the defaults, each field checked, so a damaged or partial data.json still gives a working scheduler. */
 export function fsrsParamsOf(saved: Partial<FsrsParams> | undefined, base: Readonly<FsrsParams> = DEFAULT_SHORT_CARD): FsrsParams {
   const x = saved ?? {};
-  const steps = (v: unknown, d: readonly number[]) => (Array.isArray(v) && v.every((n) => typeof n === 'number' && n > 0) ? [...v] : [...d]);
+  const steps = (v: unknown, d: readonly number[]) => (Array.isArray(v) && v.every((n) => typeof n === 'number' && n > 0) ? [...v as number[]] : [...d]);
   return {
     weights: usableWeights(x.weights) ?? (base.weights ? [...base.weights] : null),
     retention: typeof x.retention === 'number' && x.retention > 0.5 && x.retention < 1 ? x.retention : base.retention,
@@ -54,7 +54,7 @@ export const DEFAULT_WEIGHTS: readonly number[] = FSRS6_DEFAULT_WEIGHTS;
 /** 21 finite weights that FSRS-6 accepts, or null: a value from a damaged or hand-edited file never reaches the scheduler. */
 function usableWeights(w: unknown): number[] | null {
   if (!Array.isArray(w) || w.length !== 21 || !w.every((x) => typeof x === 'number' && Number.isFinite(x))) return null;
-  return weightProblem(w) ? null : [...w];
+  return weightProblem(w) ? null : [...w as number[]];
 }
 
 /**

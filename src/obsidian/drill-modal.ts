@@ -60,7 +60,7 @@ export class DrillModal extends Modal {
 
   onOpen(): void {
     const eng = this.plugin.engine;
-    this.modalEl.addClass('csrs-drill-modal');
+    this.modalEl.addClass('csrs-drill-modal'); this.containerEl.addClass('csrs-over');
     this.setTitle('New drill');
     const el = this.contentEl;
     if (!eng) { el.setText('Custom SRS is still loading.'); return; }

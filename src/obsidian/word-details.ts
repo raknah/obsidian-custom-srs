@@ -34,7 +34,7 @@ export class WordDetailsModal extends Modal {
 
   onOpen(): void {
     const c = this.concept, s = this.plugin.vocabSettings();
-    this.modalEl.addClass('csrs-ownword-modal');
+    this.modalEl.addClass('csrs-ownword-modal'); this.containerEl.addClass('csrs-over');
     if (!c?.own) { this.titleEl.setText('Word details'); this.contentEl.createEl('p', { text: 'The note of this word is no longer there.' }); return; }
     const word = c.headwords[s.base.code]?.[0] ?? '';
     this.titleEl.setText(word);

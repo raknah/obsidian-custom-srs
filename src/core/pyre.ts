@@ -37,7 +37,7 @@ export function pyLstripChars(s: string, chars: string): string {
 /** Python `len(s)`: code points, not UTF-16 units. */
 export function pyLen(s: string): number {
   let n = 0;
-  for (const _ of s) n++;
+  for (let i = 0; i < s.length; i += s.codePointAt(i)! > 0xffff ? 2 : 1) n++;
   return n;
 }
 

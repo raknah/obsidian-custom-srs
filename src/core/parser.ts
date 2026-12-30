@@ -243,7 +243,7 @@ const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
 
 /** Parse canvas JSON (a string or an already parsed object). Unknown keys are ignored. */
 export function parseCanvas(input: string | Json): ParsedCanvas {
-  const d: Json = typeof input === 'string' ? JSON.parse(input) : input;
+  const d = typeof input === 'string' ? JSON.parse(input) as Json : input;
   const nodes = (Array.isArray(d.nodes) ? d.nodes : []) as Json[];
   const edges = (Array.isArray(d.edges) ? d.edges : []) as Json[];
   const meta = d.metadata && typeof d.metadata === 'object' ? (d.metadata as Json) : {};

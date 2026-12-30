@@ -208,7 +208,7 @@ export function sentencesPage(v: SrsView, el: HTMLElement): void {
   const big = hero.createDiv(), course = courseNow(v, l);
   if (course) {
     const file = lc.courseOf(l.code), problems = file?.problems ?? [], any = file?.items.length;
-    big.createDiv({ cls: 'csrs-big', text: course.line || 'No sentences now' });
+    big.createDiv({ cls: 'csrs-big is-words', text: course.line || 'No sentences now' });
     if (!Platform.isPhone || !Object.values(lc.state().sentences).some((x) => x.lang === l.code)) big.createDiv({ cls: 'csrs-big-sub', text: 'You hear and repeat each one a few times, then say it from the English. The more of its words you know, the sooner.' });
     const far = howFar(v, l);
     if (far) big.createDiv({ cls: 'csrs-big-sub', text: `${far}.` });
@@ -220,7 +220,7 @@ export function sentencesPage(v: SrsView, el: HTMLElement): void {
     if (problems.length) el.createDiv({ cls: 'csrs-alert' }).createDiv({ text: any ? `${problems.length} of the course’s sentences ${problems.length === 1 ? 'is' : 'are'} left out. The first: ${problems[0]}.` : `${lc.coursePath(l)} could not be read: ${problems[0]}.` });
   } else {
     const model = modelHere(s.llm.endpoint);
-    big.createDiv({ cls: 'csrs-big', text: model ? `${s.sentencesPerRound} sentences` : 'Your own sentences' });
+    big.createDiv({ cls: 'csrs-big is-words', text: model ? `${s.sentencesPerRound} sentences` : 'Your own sentences' });
     big.createDiv({ cls: 'csrs-big-sub', text: !model ? 'Write one with words you’ve met and keep it as a card.' : t ? `Built from the ${num(t)} word${t === 1 ? '' : 's'} you’ve met. Read one, or write your own and have it checked.` : 'They are built from words you’ve met. Learn a few first.' });
     if (t && !p.running()) primary(hero, 'Practise', '', null, () => void p.openVocab('practice', l.code));
   }

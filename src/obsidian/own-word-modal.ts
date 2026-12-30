@@ -41,7 +41,7 @@ export class OwnWordModal extends Modal {
   }
 
   onOpen(): void {
-    this.modalEl.addClass('csrs-ownword-modal');
+    this.modalEl.addClass('csrs-ownword-modal'); this.containerEl.addClass('csrs-over');
     this.titleEl.setText('New word');
     this.draw();
     if (this.word) void this.look();

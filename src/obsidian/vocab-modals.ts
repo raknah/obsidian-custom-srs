@@ -22,7 +22,7 @@ export class BasicWordsModal extends Modal {
 
   async onOpen(): Promise<void> {
     this.titleEl.setText('Basic words');
-    this.modalEl.addClass('csrs-basic-modal');
+    this.modalEl.addClass('csrs-basic-modal'); this.containerEl.addClass('csrs-over');
     this.rendered.load();
     const paths = this.plugin.languages?.basicPaths() ?? [];
     if (!paths.length) { this.contentEl.createEl('p', { text: 'No list yet. A note with cards: basic-words in its frontmatter, a heading per language and a line per word, is one.' }); return; }
@@ -49,7 +49,7 @@ export class ImportModal extends Modal {
 
   constructor(app: App, plugin: CanvasSrsPlugin) { super(app); this.plugin = plugin; }
 
-  onOpen(): void { this.titleEl.setText('Import vocabulary'); this.modalEl.addClass('csrs-import-modal'); this.draw(); }
+  onOpen(): void { this.titleEl.setText('Import vocabulary'); this.modalEl.addClass('csrs-import-modal'); this.containerEl.addClass('csrs-over'); this.draw(); }
   onClose(): void { this.contentEl.empty(); }
 
   private draw(): void {

@@ -71,8 +71,8 @@ export class FactNotes {
     const tag = s.tag.replace(/^#/, '').toLowerCase();
     if (!tag || mode === 'headings' || mode === 'table') return true;
     const is = (t: unknown) => { const x = String(t).trim().replace(/^#/, '').toLowerCase(); return x === tag || x.startsWith(`${tag}/`); };
-    const own = fm?.tags ?? fm?.tag;
-    return !!cache?.tags?.some((t) => is(t.tag)) || (Array.isArray(own) ? own : typeof own === 'string' ? own.split(',') : []).some(is);
+    const own = (fm?.tags ?? fm?.tag) as unknown;
+    return !!cache?.tags?.some((t) => is(t.tag)) || (Array.isArray(own) ? own as unknown[] : typeof own === 'string' ? own.split(',') : []).some(is);
   }
   private candidates(): TFile[] { return this.app.vault.getMarkdownFiles().filter((f) => this.mayHold(f)); }
 

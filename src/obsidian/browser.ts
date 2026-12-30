@@ -387,6 +387,7 @@ export class BrowserView extends ItemView {
       const f = rows.find((x) => x.id === detailOf);
       if (f) detail(det, f.r);
       else det.createDiv({ cls: 'csrs-b-faint', text: 'Select a row to see everything the plugin knows about it.' });
+      det.toggleClass('is-empty', !det.querySelector('.csrs-b-title'));
     };
     this.repaint = () => {
       for (const [id, { tr, cb }] of rowEls) {
@@ -403,7 +404,7 @@ export class BrowserView extends ItemView {
   }
 
   private focusSearch(): void {
-    const i = this.contentEl.querySelector('.csrs-b-search') as HTMLInputElement | null;
+    const i = this.contentEl.querySelector<HTMLInputElement>('.csrs-b-search');
     if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
   }
 

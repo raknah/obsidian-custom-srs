@@ -16,7 +16,7 @@ export const pageUrl = (lang: string, title: string): string => api(lang, { acti
 export const wikiLink = (lang: string, title: string): string => `[Wikisource](${site(lang)}/wiki/${encodeURIComponent(title.replace(/ /gu, '_')).replace(/[()]/gu, (c) => (c === '(' ? '%28' : '%29'))})`;
 
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—' };
-const decode = (s: string) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(\w+));/giu, (all, d, x, n) => (d || x ? String.fromCodePoint(Math.min(0x10ffff, parseInt(d ?? x, d ? 10 : 16))) : NAMED[n] ?? all)).replace(/\u00a0/gu, ' ');
+const decode = (s: string) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(\w+));/giu, (all: string, d?: string, x?: string, n?: string) => (d || x ? String.fromCodePoint(Math.min(0x10ffff, parseInt(d ?? x!, d ? 10 : 16))) : NAMED[n!] ?? all)).replace(/\u00a0/gu, ' ');
 const bare = (html: string) => decode(html.replace(/<[^>]*>/gu, '')).replace(/\s+/gu, ' ').trim();
 const letters = (s: string) => s.normalize('NFD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 

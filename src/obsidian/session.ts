@@ -479,12 +479,14 @@ export class ReviewSession {
     const mid = row.createDiv({ cls: 'csrs-rbar-mid' });
     if (this.mode === 'learn') {
       mid.createDiv({ cls: 'csrs-rbar-hint', text: c?.signoff ? 'Read the changes, then sign it off again.' : 'Read it, refine it, then sign it off: it becomes a New card in Learn.' });
+      mid.addClass('has-show');
       const b = mid.createEl('button', { cls: 'mod-cta csrs-rbar-show' });
       b.createSpan({ text: 'Sign off' });
       b.createEl('kbd', { text: 'Enter' });
       b.onclick = () => this.markReviewed();
     } else if (!this.revealed) {
       if (!Platform.isPhone || !this.i) mid.createDiv({ cls: 'csrs-rbar-hint', text: this.plugin.data.recallView === 'off' ? 'Recall what this canvas holds, then rate it.' : `Recall each card. ${TAP} a card to peek.` });
+      mid.addClass('has-show');
       const show = mid.createEl('button', { cls: 'mod-cta csrs-rbar-show' });
       show.createSpan({ text: 'Show' });
       show.createEl('kbd', { text: 'Space' });

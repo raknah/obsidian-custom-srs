@@ -77,7 +77,7 @@ export class NewWordModal extends Modal {
 
   onOpen(): void {
     const s = this.plugin.vocabSettings(), el = this.contentEl;
-    this.modalEl.addClass('csrs-newword-modal');
+    this.modalEl.addClass('csrs-newword-modal'); this.containerEl.addClass('csrs-over');
     this.titleEl.setText('Add a word');
     el.empty();
     const mine = s.languages.filter((l) => l.code);

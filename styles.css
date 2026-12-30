@@ -4,7 +4,7 @@
 .csrs-keyspot.csrs-keyspot:is(:hover, :focus-visible, [aria-expanded='true']) { color: var(--text-normal); background: color-mix(in srgb, var(--text-normal) 8%, transparent); }
 .csrs-keyspot.csrs-keyspot:focus-visible { outline: 2px solid var(--background-modifier-border-focus); outline-offset: -2px; box-shadow: none; }
 .csrs-keyspot svg { color: inherit; }
-.csrs-keyname { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.csrs-keyname { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; white-space: nowrap; }
 .csrs-keylist {
   display: flex; flex-direction: column; gap: 12px; position: absolute; z-index: var(--layer-popover); box-sizing: border-box; width: max-content; min-width: min(216px, 100% - 16px); max-width: calc(100% - 16px); padding: 10px 10px 10px 16px; overflow-y: auto; border-radius: 16px;
   background: var(--background-primary); border: 1px solid var(--background-modifier-border); box-shadow: var(--shadow-l); font: 13px/20px var(--font-interface); letter-spacing: 0; color: var(--text-normal); text-align: start; cursor: default; user-select: none;
@@ -100,8 +100,15 @@
 .is-s4 { --csrs-dot-now: var(--csrs-dot, var(--csrs-s4)); } .is-s5 { --csrs-dot-now: var(--csrs-dot, var(--csrs-s5)); }
 .is-s6 { --csrs-dot-now: var(--csrs-dot, var(--csrs-s6)); } .is-s7 { --csrs-dot-now: var(--csrs-dot, var(--csrs-s7)); }
 
+/* Every line under a word is drawn here; what it looks like is said where the word is. */
+:where(.csrs-poem-w, .csrs-mark, .csrs-word > span:first-child, .csrs-differs, .csrs-unknown) {
+  --csrs-ul: none; --csrs-ul-style: solid; --csrs-ul-color: currentColor; --csrs-ul-size: 2px;
+  text-decoration-line: var(--csrs-ul); text-decoration-style: var(--csrs-ul-style); text-decoration-color: var(--csrs-ul-color); text-decoration-thickness: var(--csrs-ul-size);
+}
+
 /* ---- base ------------------------------------------------------------------------------------------- */
 .view-content.canvas-srs, .workspace-split .view-content.canvas-srs {
+  --csrs-foot: var(--csrs-covered, 0px); /* what the status bar covers, measured by view.ts */
   container: csrs-panel / inline-size; position: relative; overflow: hidden; padding: 0 0 var(--csrs-foot, 0px); outline: none;
   display: flex; flex-direction: column; font-size: var(--csrs-t3); line-height: 1.4; color: var(--text-normal);
 }
@@ -194,7 +201,7 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-p
 .canvas-srs button.csrs-second:hover { background: var(--interactive-hover); }
 .csrs-pair { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Side by side at equal widths; one under the other when the panel is too narrow for the labels. */
-.csrs-pair > * { flex: 1 1 0 !important; width: auto !important; min-width: max-content; }
+.csrs-pair:not(#_) > * { flex: 1 1 0; width: auto; min-width: max-content; }
 .csrs-quiet-line { font-size: var(--csrs-t1); line-height: 18px; color: var(--text-muted); text-align: center; text-wrap: pretty; }
 .csrs-quiet-line svg { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
 /* The daily minutes are used up: what waits, and a way on. */
@@ -219,7 +226,7 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-p
 /* Lines between rows begin where the names begin, so icons, ticks and dots stand in a clear column. */
 .csrs-g-list > * + *:not(datalist, .csrs-r) { border-top: 1px solid var(--csrs-hairline); }
 .csrs-g-list > * + .csrs-r::before { content: ''; position: absolute; top: 0; left: 12px; right: 0; height: 1px; background: var(--csrs-hairline); }
-.csrs-g-list > * + .csrs-r:has(> .csrs-r-main > :is(.csrs-r-icon, .csrs-tick, .csrs-radio, .csrs-dot))::before { left: 44px; }
+.csrs-g-list > * + .csrs-r:is(.has-icon, .has-mark)::before { left: 44px; }
 .csrs-g-list > * + .csrs-r.is-child::before { left: 44px; }
 .csrs-r-main { flex: 1 1 auto; min-width: 0; min-height: 50px; box-sizing: border-box; padding: 8px 12px; display: flex; align-items: center; gap: 10px; }
 .csrs-r-main.is-pressable { cursor: pointer; }
@@ -239,7 +246,7 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-p
 .canvas-srs button.csrs-r-act:hover { color: var(--text-normal); background: var(--csrs-fill2); }
 .csrs-r-act svg { width: 17px; height: 17px; }
 .canvas-srs button.csrs-r-act.is-boxed svg { box-sizing: content-box; padding: 6px; border-radius: 9px; background: var(--csrs-fill2); }
-.csrs-r-main:has(+ .csrs-r-act) { padding-right: 4px; }
+.has-act > .csrs-r-main { padding-right: 4px; }
 .csrs-r.is-child .csrs-r-main { min-height: 44px; padding-left: 44px; }
 .csrs-r.is-child .csrs-r-title { font-weight: 400; }
 .csrs-fold-chev { flex: none; display: flex; color: var(--text-muted); transition: transform 140ms var(--csrs-ease); }
@@ -251,8 +258,8 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-p
 .csrs-r-meter .csrs-meter { flex: 0 1 96px; width: auto; }
 .csrs-r-meter > span:last-child { flex: none; }
 /* A subject's name keeps its longest word whole; the value beside it wraps instead. */
-.csrs-r-text:has(> .csrs-r-meter) { min-width: min-content; }
-.csrs-r-text:has(> .csrs-r-meter) > .csrs-r-title { overflow-wrap: break-word; }
+.csrs-r-text.has-meter { min-width: min-content; }
+.csrs-r-text.has-meter > .csrs-r-title { overflow-wrap: break-word; }
 .csrs-split { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .csrs-split .csrs-muted { flex: none; font-weight: 400; font-size: var(--csrs-t1); }
 .csrs-pad { padding: 0 4px; display: flex; flex-direction: column; gap: 8px; }
@@ -361,19 +368,18 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-p
   .csrs-title { gap: 2px; } .csrs-browse { min-width: 28px; padding: 0 2px; } .canvas-srs button.csrs-icon-btn { width: 32px; }
   .canvas-srs button.csrs-primary { flex-wrap: wrap; gap: 0 8px; padding: 8px 10px; } .csrs-primary > span { white-space: nowrap; }
   .csrs-hero { padding: 16px 12px 12px; }
-  .csrs-r-main { flex-wrap: wrap; column-gap: 8px; row-gap: 0; padding-left: 10px; padding-right: 10px; }
+  .csrs-r-main { flex-wrap: wrap; gap: 0 8px; padding-left: 10px; padding-right: 10px; }
   .csrs-r-main > .csrs-r-icon { display: none; }
   .csrs-r-text { flex: 1 1 60%; }
   .csrs-r-title, .csrs-r-sub { overflow-wrap: break-word; } .csrs-r-title { font-size: 13px; line-height: 18px; }
-  .csrs-r-main:has(> .csrs-r-end) { position: relative; padding-right: 26px; }
+  .csrs-r-main.has-end { position: relative; padding-right: 26px; }
   .csrs-r-main > .csrs-r-end { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
   .csrs-r-trail { flex: 1 0 100%; max-width: 100%; text-align: start; }
-  .csrs-r-main:has(> :is(.csrs-tick, .csrs-radio)) > .csrs-r-trail { padding-inline-start: 30px; }
-  .csrs-r-main:has(> .csrs-dot) > .csrs-r-trail { padding-inline-start: 30px; }
-  .csrs-g-list > * + .csrs-r:has(> .csrs-r-main > .csrs-r-icon)::before { left: 10px; }
-  .csrs-r:has(> :is(.csrs-r-act, .csrs-stepper)) { flex-wrap: wrap; justify-content: flex-end; }
-  .csrs-r:has(> :is(.csrs-r-act, .csrs-stepper)) > .csrs-r-main { flex: 1 1 auto; }
-  .csrs-r-main:has(> .csrs-stepper) > .csrs-r-text { flex-basis: 100%; }
+  .csrs-r.has-mark > .csrs-r-main > .csrs-r-trail { padding-inline-start: 30px; }
+  .csrs-g-list > * + .csrs-r.has-icon::before { left: 10px; }
+  .csrs-r:is(.has-act, .has-stepper) { flex-wrap: wrap; justify-content: flex-end; }
+  .csrs-r:is(.has-act, .has-stepper) > .csrs-r-main { flex: 1 1 auto; }
+  .csrs-r-main.has-stepper > .csrs-r-text { flex-basis: 100%; }
   .csrs-r-main > .csrs-stepper { margin-left: auto; }
   .canvas-srs button.csrs-r-act { width: 36px; height: 36px; margin-top: -8px; }
   .csrs-r.is-child .csrs-r-main { padding-left: 22px; }
@@ -418,14 +424,14 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-p
 .csrs-rbar-meta { display: flex; align-items: center; gap: 10px; color: var(--text-muted); font-size: var(--csrs-t1); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .csrs-rbar-title { font-weight: var(--font-semibold); font-size: var(--font-ui-medium); color: var(--text-normal); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 0; min-width: 100%; }
 .csrs-rbar-mid { flex: 2 1 340px; display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
-.csrs-rbar-mid:has(.csrs-rbar-show) { flex-direction: row; align-items: center; justify-content: flex-end; gap: 14px; }
+.csrs-rbar-mid.has-show { flex-direction: row; align-items: center; justify-content: flex-end; gap: 14px; }
 .csrs-rbar-row.is-done .csrs-rbar-mid { align-items: center; }
 .csrs-rbar-row.is-done .csrs-rbar-title { width: auto; }
 .csrs-rbar-hint { color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .csrs-rbar-note { color: var(--text-muted); font-size: var(--font-ui-smaller); text-align: center; }
 .csrs-rbar .csrs-state { width: auto; }
 .csrs-rbar button.csrs-rbar-show { gap: 10px; padding: 0 20px; height: 38px; border-radius: 10px; font-weight: var(--font-semibold); }
-.csrs-rbar-show kbd { background: transparent !important; border: none !important; color: inherit !important; opacity: 0.65; margin: 0 !important; padding: 0 !important; font-size: 0.8em; }
+.csrs-rbar-show:not(#_) kbd { background: transparent; border: none; color: inherit; opacity: 0.65; margin: 0; padding: 0; font-size: 0.8em; }
 /* Ratings: neutral surfaces, colour only in the word, interval underneath, key as a faint digit. */
 .csrs-rbar-ratings { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px; }
 :is(.csrs-rbar, .csrs-vcard, .csrs-poem-learn) button.csrs-rate {
@@ -464,8 +470,8 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-p
   .csrs-rbar { width: calc(100% - 20px); border-radius: 14px; }
   .csrs-rbar-row { flex-wrap: wrap; gap: 8px 10px; padding: 10px 10px 10px 14px; }
   .csrs-rbar-who { flex: 1 1 0; min-width: 0; }
-  .csrs-rbar-mid, .csrs-rbar-mid:has(.csrs-rbar-show) { order: 3; flex: 1 1 100%; }
-  .csrs-rbar-mid:has(.csrs-rbar-show) { justify-content: space-between; }
+  .csrs-rbar-mid, .csrs-rbar-mid.has-show { order: 3; flex: 1 1 100%; }
+  .csrs-rbar-mid.has-show { justify-content: space-between; }
   .csrs-rbar-row.is-done .csrs-rbar-mid { align-items: flex-start; }
   .csrs-rbar-ratings { grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); }
 }
@@ -482,7 +488,7 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-p
 }
 .csrs-recall .canvas-node:not(.csrs-peek) .canvas-node-content :is(li, p) :is(.list-bullet, .list-bullet::after) { background-color: transparent !important; }
 .csrs-recall .canvas-node:not(.csrs-peek) .canvas-node-content li::marker { color: transparent; }
-.csrs-recall .canvas-node:not(.csrs-peek) .canvas-node-content :is(img, svg, .internal-embed, mjx-container) { opacity: 0; }
+.csrs-recall .canvas-node:not(.csrs-peek) .canvas-node-content :is(img, svg, .internal-embed, .MathJax) { opacity: 0; }
 .csrs-recall .canvas-node:not(.csrs-peek) .canvas-node-content :is(p, li) + :is(p, li) { margin-top: 3px; }
 .csrs-recall .canvas-node { cursor: pointer; }
 .csrs-recall .canvas-node.csrs-peek .canvas-node-container { box-shadow: 0 0 0 2px var(--interactive-accent); }
@@ -526,10 +532,10 @@ body.is-mobile kbd.csrs-kbd, body.is-mobile :is(.csrs-rbar, .csrs-vcard, .csrs-p
 }
 .csrs-poem-stanza + .csrs-poem-stanza { margin-top: 1.1em; }
 .csrs-poem-line { padding-inline-start: 1.6em; text-indent: -1.6em; overflow-wrap: break-word; }
-.csrs-poem-w { border-radius: 3px; cursor: pointer; text-decoration: underline transparent; text-decoration-thickness: 1px; text-underline-offset: 0.22em; transition: text-decoration-color 120ms var(--csrs-ease); }
-.csrs-poem-w:hover { text-decoration-color: var(--text-faint); }
-.csrs-poem-w.is-known { text-decoration-style: dotted; text-decoration-color: var(--text-faint); }
-.csrs-poem-w.is-open { text-decoration-style: solid; text-decoration-color: var(--interactive-accent); }
+.csrs-poem-w { border-radius: 3px; cursor: pointer; --csrs-ul: underline; --csrs-ul-color: transparent; --csrs-ul-size: 1px; text-underline-offset: 0.22em; transition: text-decoration-color 120ms var(--csrs-ease); }
+.csrs-poem-w:hover { --csrs-ul-color: var(--text-faint); }
+.csrs-poem-w.is-known { --csrs-ul-style: dotted; --csrs-ul-color: var(--text-faint); }
+.csrs-poem-w.is-open { --csrs-ul-style: solid; --csrs-ul-color: var(--interactive-accent); }
 /* The meaning, line under line: smaller, in the plain face, so the eye can leave it out. */
 .csrs-poem-mean { margin: 0 0 0.75em; font: 400 max(13px, 0.56em) / 1.45 var(--font-interface); color: var(--text-muted); overflow-wrap: break-word; }
 .csrs-poem-body.is-opening :is(.csrs-poem-mean, .csrs-poem-more) { animation: csrs-poem-in 240ms var(--csrs-ease); }
@@ -613,7 +619,7 @@ body.is-mobile .csrs-poem-foot { padding-bottom: 12px; }
 /* ---- motion: none for those who ask for none --------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .canvas-srs *, .csrs-rbar, .csrs-rbar *, .csrs-vocab *, .csrs-browser *, .csrs-settings * { transition: none !important; animation: none !important; }
+  .csrs-rbar:not(#_), :is(.canvas-srs, .csrs-rbar, .csrs-vocab, .csrs-browser, .csrs-settings):not(#_) * { transition: none; animation: none; }
 }
 
 /* Current-year button beside the review tick */
@@ -724,9 +730,9 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .csrs-sentences p.csrs-sentence-en, .csrs-gap-en { margin: 0; font-size: 0.95em; line-height: 1.45; color: var(--text-muted); text-wrap: balance; }
 .csrs-sentences p.csrs-sentence-en { margin: -4px 0 4px; }
 .csrs-gap-en { max-width: 44ch; }
-.csrs-basic-list ul { columns: 14em; column-gap: 2em; padding-inline-start: 1.2em; }
+.csrs-basic-list ul { columns: 14em; gap: 0 2em; padding-inline-start: 1.2em; }
 .csrs-basic-list li { break-inside: avoid; }
-.csrs-mark { text-decoration: underline; text-decoration-color: var(--interactive-accent); text-decoration-thickness: 2px; text-underline-offset: 5px; }
+.csrs-mark { --csrs-ul: underline; --csrs-ul-color: var(--interactive-accent); text-underline-offset: 5px; }
 .csrs-memory, .csrs-english, .csrs-notes, .csrs-opinion { width: 100%; text-align: left; }
 .csrs-memory p, .csrs-english p, .csrs-opinion p { margin: 0; line-height: 1.5; }
 .csrs-memory { border-left: 2px solid var(--csrs-fill2); padding: 2px 0 2px 12px; color: var(--text-muted); font-style: italic; cursor: text; }
@@ -785,10 +791,10 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .csrs-sounds { color: var(--text-muted); }
 /* A word that can be opened. The mark is there for the pointer only: the sentence stays a sentence. */
 .csrs-word.is-open { cursor: pointer; }
-@media (hover: hover) { .csrs-word.is-open:hover > span:first-child { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; text-decoration-color: var(--text-muted); } }
+@media (hover: hover) { .csrs-word.is-open:hover > span:first-child { --csrs-ul: underline; --csrs-ul-size: 1px; --csrs-ul-color: var(--text-muted); text-underline-offset: 0.18em; } }
 /* How often it was seen, of how often it is shown before it is asked. */
 .csrs-new-word { margin-right: 8px; font-size: var(--font-ui-smaller); color: color-mix(in srgb, var(--csrs-new) var(--csrs-ink), var(--text-normal)); }
-.csrs-word.is-new > span:first-child { text-decoration: underline; text-decoration-color: var(--csrs-new); text-decoration-thickness: 2px; text-underline-offset: 0.18em; }
+.csrs-word.is-new > span:first-child { --csrs-ul: underline; --csrs-ul-color: var(--csrs-new); text-underline-offset: 0.18em; }
 .csrs-seen, .csrs-new-word { order: -1; } /* Undo keeps its place */
 .csrs-seen { display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; }
 .csrs-seen > span { width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--text-normal) 16%, transparent); }
@@ -813,7 +819,7 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .csrs-meaning { font-size: 18px; line-height: 1.4; color: var(--text-muted); text-wrap: balance; }
 .csrs-word > span:nth-child(2) { margin-top: 7px; }
 /* What you said otherwise is dotted in the text's own colour: a place to look, not a verdict. */
-.csrs-differs { text-decoration: underline dotted; text-decoration-thickness: 2px; text-underline-offset: 0.28em; }
+.csrs-differs { --csrs-ul: underline; --csrs-ul-style: dotted; text-underline-offset: 0.28em; }
 /* What you say or writes stands on a line, as on paper, and stays in its place in the answer. */
 .csrs-vcard textarea.csrs-line, .csrs-line-said { margin-top: clamp(20px, 5cqh, 38px); padding: 6px 4px 9px; font-family: var(--csrs-serif); font-size: 20px; line-height: 1.4; text-align: center; }
 .csrs-vcard textarea.csrs-line, .csrs-vcard textarea.csrs-line:is(:hover, :focus, :focus-visible) { background: transparent; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--text-normal) 24%, transparent); border-radius: 0; box-shadow: none; outline: none; }
@@ -822,7 +828,7 @@ body.is-mobile .csrs-vocab.view-content, .mod-left-split .csrs-vocab.view-conten
 .csrs-vcard textarea.csrs-line:is(:focus, :focus-visible) { border-color: var(--text-normal); }
 .csrs-vcard textarea.csrs-line::placeholder { color: var(--text-muted); opacity: 0.8; }
 /* While an older iPhone is asked how tall the text is: the height it was given last does not count. */
-textarea.csrs-line.is-measuring { height: auto !important; }
+textarea.csrs-line.is-measuring:not(#_) { height: auto; }
 .csrs-line-said { max-width: 40ch; border-bottom: 1px solid transparent; color: var(--text-muted); text-wrap: balance; }
 /* A sentence of your own: the word, or the two, over the line you write on; then what you wrote, and what it says. */
 .csrs-make-words { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 10px clamp(28px, 7cqw, 64px); }
@@ -876,7 +882,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .csrs-chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .csrs-chip { font-size: var(--csrs-t1); padding: 4px 11px; border-radius: 13px; background: var(--csrs-fill2); color: var(--text-muted); box-shadow: none; }
 .csrs-chip.is-warn { color: var(--text-normal); box-shadow: inset 0 0 0 1px var(--csrs-hairline); }
-.csrs-unknown { text-decoration: underline dotted var(--interactive-accent); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.csrs-unknown { --csrs-ul: underline; --csrs-ul-style: dotted; --csrs-ul-color: var(--interactive-accent); text-underline-offset: 6px; }
 
 .csrs-tabs { flex: none; display: flex; align-items: center; }
 .csrs-vocab .csrs-tabs { width: min(680px, 100%); box-sizing: border-box; gap: 2px; padding: 3px; border-radius: 12px; background: var(--csrs-fill); flex-wrap: wrap; }
@@ -928,7 +934,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 @container csrs-pane (max-height: 720px) { .csrs-collage.is-back { --csrs-pic: 21cqh; } .csrs-vbody { gap: 8px; } }
 @container csrs-pane (max-width: 520px) {
   .is-sentence .csrs-vfoot { flex-wrap: wrap; }
-  .csrs-vcard.is-sentence:not(.is-make) .csrs-vfoot button.csrs-dictate:has(+ .csrs-primary) { margin-right: -12px; }
+  .csrs-vcard.is-sentence:not(.is-make) .csrs-vfoot.is-next button.csrs-dictate { margin-right: -12px; }
   .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { margin-right: -12px; }
   .is-sentence .csrs-vfoot .csrs-ratings { flex: 1 1 100%; max-width: none; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .csrs-vcard.is-sentence .csrs-rate kbd { display: none; }
@@ -943,7 +949,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
   .is-sentence .csrs-vfoot { flex-wrap: nowrap; }
   .csrs-vcard .csrs-vfoot .csrs-sound button.csrs-how, .csrs-sound-panel { display: none; }
   .csrs-vcard.is-sentence .csrs-vfoot button.csrs-later { margin-right: 0; }
-  .csrs-vcard.is-sentence:not(.is-make) .csrs-vfoot button.csrs-dictate:has(+ .csrs-primary) { margin-right: 0; }
+  .csrs-vcard.is-sentence:not(.is-make) .csrs-vfoot.is-next button.csrs-dictate { margin-right: 0; }
   .csrs-vcard.is-sentence button.csrs-primary { min-width: 0; flex: 1 1 auto; }
   .is-sentence .csrs-vfoot .csrs-ratings { flex: 1 1 auto; } .csrs-vcard.is-sentence .csrs-ratings button { min-height: 40px; }
 }
@@ -1029,7 +1035,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 }
 .csrs-browser input.csrs-b-search { flex: 1; min-width: 0; height: 40px; border-radius: 12px; font-size: var(--csrs-t3); }
 /* Filters you can press instead of typing; the search box shows what they mean. */
-.csrs-b-help { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; margin: 0 -8px; padding-inline-end: 32px; mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); }
+.csrs-b-help { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; margin: 0 -8px; padding-inline-end: 32px; mask-image: linear-gradient(to right, var(--text-normal) calc(100% - 32px), transparent); }
 .csrs-browser button.csrs-b-token { flex: none; height: 28px; padding: 0 8px; border: none; border-radius: 8px; background: transparent; box-shadow: none; font-size: var(--csrs-t1); color: var(--text-muted); }
 .csrs-browser button.csrs-b-token:hover { background: var(--csrs-fill); color: var(--text-normal); }
 .csrs-browser button.csrs-b-token.is-on { background: var(--csrs-fill2); color: var(--text-normal); font-weight: 600; }
@@ -1173,7 +1179,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .csrs-weights textarea.csrs-weights-input { flex: 1 1 auto; width: 100%; min-height: 4.6em; resize: vertical; font-family: var(--font-monospace); font-size: var(--font-ui-smaller); line-height: 1.5; }
 /* Every number or short value in settings gets the same width, so the column lines up. */
 /* A long description beside it would squeeze a box to a few letters; in a narrow window the box gives way to 35 %. */
-.csrs-settings .setting-item-control:has(> textarea:not(.csrs-weights-input)) { min-width: 35%; }
+.csrs-settings .setting-item-control.csrs-wide { min-width: 35%; }
 .csrs-settings .setting-item-control textarea:not(.csrs-weights-input) { width: 16em; min-width: 0; max-width: 100%; }
 .csrs-settings .setting-item-control input.csrs-num-field { width: 8.5em; text-align: right; font-variant-numeric: tabular-nums; }
 /* The seven names line up whatever the flag is called. */
@@ -1239,7 +1245,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .is-phone:is(.is-floating-nav, .auto-full-screen) .csrs-b-body { padding-bottom: calc(var(--view-bottom-spacing) + 10px); }
 .is-phone .csrs-rbar { width: calc(100% - 20px); }
 /* A window stands above the keyboard: Obsidian leaves it in the middle of the screen, half under it. */
-.is-phone .modal-container:has(> .modal[class*='csrs-']) { bottom: var(--keyboard-height, 0px); padding: var(--safe-area-inset-top) 0 max(0px, calc(var(--safe-area-inset-bottom) - var(--keyboard-height, 0px))); box-sizing: border-box; }
+.is-phone .modal-container.csrs-over.csrs-over { bottom: var(--keyboard-height, 0px); padding: var(--safe-area-inset-top) 0 max(0px, calc(var(--safe-area-inset-bottom) - var(--keyboard-height, 0px))); box-sizing: border-box; }
 .is-phone .modal-container > .modal[class*='csrs-'] { max-height: 100%; }
 /* Below 16 px iOS enlarges the page when a field is touched. */
 .is-mobile .csrs-vcard .csrs-textarea.is-memory { font-size: 16px; }
@@ -1255,14 +1261,14 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .is-mobile .csrs-newword-modal .csrs-add-next { width: 44px; height: 44px; top: 50%; transform: translateY(-50%); }
 
 /* A small page carries one thing at a time: the screen itself is the card and the frame of the page's decision. */
-.is-phone:is(.is-floating-nav, .auto-full-screen) .canvas-srs.view-content { --csrs-foot: var(--view-bottom-spacing) !important; }
+.is-phone:is(.is-floating-nav, .auto-full-screen) .canvas-srs.view-content { --csrs-foot: var(--view-bottom-spacing); }
 .is-phone .canvas-srs.view-content { padding-bottom: 0; } /* the page runs on under Obsidian's bar, as notes do */
 .is-phone .canvas-srs .csrs-page { padding-bottom: calc(var(--csrs-foot, 0px) + 28px); }
 .is-phone .canvas-srs .csrs-dock { padding-bottom: calc(var(--csrs-foot, 0px) + 8px); }
 .is-phone .canvas-srs .csrs-page, .is-phone .canvas-srs .csrs-nav { padding-left: 16px; padding-right: 16px; }
 .is-phone .csrs-scroll { scrollbar-gutter: auto; }
 .is-phone .csrs-hero { margin: 0; padding: 4px 0; border: 0; outline: 0; }
-.is-phone .csrs-big:not(:has(.csrs-big-unit)) { font-size: var(--csrs-t4); line-height: 26px; letter-spacing: -0.01em; }
+.is-phone .csrs-big.is-words { font-size: var(--csrs-t4); line-height: 26px; letter-spacing: -0.01em; }
 .is-phone .csrs-vocab:not(.csrs-poem).view-content { padding-top: 6px; }
 .is-phone .csrs-vocab .csrs-vcard, .is-phone .csrs-vocab .csrs-vcard.is-sentence { height: 100%; padding: 14px 4px 0; border: 0; border-radius: 0; background: transparent; }
 .is-phone .csrs-vcard > .csrs-strip { left: 4px; right: 4px; height: 3px; border-radius: 3px; }
@@ -1275,7 +1281,7 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .is-phone :is(.csrs-vcard, .csrs-poem-learn) .csrs-ratings { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .is-phone :is(.csrs-vcard, .csrs-poem-learn) .csrs-ratings button.csrs-rate { min-height: 52px; padding: 0 2px; border-color: transparent; }
 /* The browser: names get the room, and an empty lower half is given to the list. */
-.is-phone .csrs-b-detail:not(:has(.csrs-b-title)) { display: none; }
+.is-phone .csrs-b-detail.is-empty { display: none; }
 .is-phone .csrs-b-table td.is-main { max-width: 54vw; }
 
 /* ---- facts: the question, then the answer under a hairline. Set by Obsidian, so maths and code are as in the note. ---- */
@@ -1285,6 +1291,6 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
 .csrs-fact-a { max-width: 36em; padding-top: clamp(12px, 2.5cqh, 22px); border-top: 1px solid color-mix(in srgb, var(--text-normal) 20%, transparent); font-size: 1.15em; line-height: 1.55; }
 .csrs-fact-a.is-long { font-size: 1em; text-align: left; }
 .csrs-fact :is(.csrs-fact-q, .csrs-fact-a) > :first-child { margin-top: 0; } .csrs-fact :is(.csrs-fact-q, .csrs-fact-a) > :last-child { margin-bottom: 0; }
-.csrs-fact :is(.csrs-fact-q, .csrs-fact-a) :is(mjx-container[display='true'], pre, table) { max-width: 100%; overflow-x: auto; }
+.csrs-fact :is(.csrs-fact-q, .csrs-fact-a) :is(.MathJax[display='true'], pre, table) { max-width: 100%; overflow-x: auto; }
 .csrs-fact .csrs-vtools { overflow: visible; }
 .csrs-fact-how { display: block; margin-top: 8px; padding: 10px 12px; border-radius: 9px; background: var(--csrs-fill2); font-size: 13px; line-height: 19px; white-space: normal; overflow-wrap: anywhere; }

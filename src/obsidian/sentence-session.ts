@@ -87,7 +87,7 @@ export function box(el: HTMLElement, x: { lang: Language; typed: string; onType(
   const ta = el.createEl('textarea', { cls: 'csrs-line', attr: { rows: '1', lang: x.lang.code, dir: x.lang.dir, placeholder: hint, 'aria-label': hint, ...AS_TYPED } });
   ta.value = x.typed;
   // CSS lets it grow; an older iPhone does not know that rule.
-  const grow = () => { if (!Platform.isMobile) return; ta.addClass('is-measuring'); const h = ta.scrollHeight + 1; ta.removeClass('is-measuring'); ta.style.height = `${h}px`; };
+  const grow = () => { if (!Platform.isMobile) return; ta.style.removeProperty('height'); ta.addClass('is-measuring'); const h = ta.scrollHeight + 1; ta.removeClass('is-measuring'); ta.style.height = `${h}px`; };
   ta.oninput = () => { x.onType(ta.value); grow(); };
   if (!Platform.isMobile) window.setTimeout(() => { if (ta.isConnected) ta.focus({ preventScroll: true }); }, 0); // a phone: only when you ask (said-line.ts)
   keepInView(ta);
@@ -240,6 +240,7 @@ export class SentenceSession {
     // One row: the voice on the left; on the right what goes on, always in the same place.
     const foot = card.createDiv({ cls: 'csrs-vfoot' });
     if (x.audio) this.h.voice(foot, x.open ? () => this.hear() : null, '⌘↵');
+    foot.toggleClass('is-next', x.open && step.kind !== 'ask');
     if (step.kind !== 'ask' || !x.open) this.said.drawKeyboard(foot);
     if (!x.open) keyButton(foot, 'csrs-quiet csrs-later', 'Next word', '⇥', () => this.nextWord());
     if (step.kind === 'ask' && x.open) this.ratings(foot, step);

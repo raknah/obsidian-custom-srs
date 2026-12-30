@@ -46,6 +46,8 @@ export interface RowSpec {
 export function row(list: HTMLElement, x: RowSpec): HTMLElement {
   const wrap = list.createDiv({ cls: 'csrs-r' });
   const el = wrap.createDiv({ cls: 'csrs-r-main' });
+  // What a row holds decides where its line begins and how it wraps: said by a class, since CSS that looks into every row is slow.
+  if (x.lead) wrap.addClass(typeof x.lead === 'string' ? 'has-icon' : 'has-mark');
   if (typeof x.lead === 'string') icon(el.createSpan({ cls: 'csrs-r-icon' }), x.lead); else x.lead?.(el);
   const text = el.createDiv({ cls: 'csrs-r-text' });
   text.createDiv({ cls: 'csrs-r-title', text: x.title });
@@ -56,6 +58,7 @@ export function row(list: HTMLElement, x: RowSpec): HTMLElement {
     pressable(el, x.key ?? x.title, x.on);
     el.addClass('is-pressable');
     if (x.role) el.setAttrs({ role: x.role, 'aria-checked': String(!!x.checked) });
+    if (x.end !== 'act' && x.end !== 'none') el.addClass('has-end');
     if (x.end === 'push' || x.end === undefined) icon(el.createSpan({ cls: 'csrs-r-end' }), 'chevron-right');
     if (x.end === 'out') icon(el.createSpan({ cls: 'csrs-r-end' }), 'arrow-up-right');
   }
@@ -65,6 +68,7 @@ export function row(list: HTMLElement, x: RowSpec): HTMLElement {
 
 /** A small button at the end of a row, beside what the row itself does. */
 export function rowAction(wrap: HTMLElement, label: string, id: string, act: (e: MouseEvent) => void): HTMLElement {
+  wrap.addClass('has-act');
   const b = wrap.createEl('button', { cls: 'csrs-r-act', attr: { 'aria-label': label, 'data-k': label } });
   icon(b, id);
   b.onclick = act;
@@ -198,6 +202,7 @@ export function meter(el: HTMLElement, part: number, label: string): HTMLElement
 
 /** Minus, number, plus. The number can also be typed. */
 export function stepper(el: HTMLElement, label: string, value: number, min: number, by: number, set: (n: number) => void): void {
+  el.addClass('has-stepper');
   const box = el.createSpan({ cls: 'csrs-stepper' });
   const mk = (id: string, name: string, d: number) => {
     const b = box.createEl('button', { attr: { 'aria-label': `${name} ${label}`, 'data-k': `${label}${d}` } });

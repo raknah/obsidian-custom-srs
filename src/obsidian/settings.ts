@@ -46,6 +46,9 @@ const brief = <T>(make: () => T): (() => T) => {
 
 type FsrsTab = 'canvas' | 'vocab' | 'sentence' | 'fact';
 
+/** Several lines of text get more of the width. */
+const wide = (t: { inputEl: HTMLElement }): void => { t.inputEl.parentElement?.addClass('csrs-wide'); };
+
 export class SrsSettingTab extends PluginSettingTab {
   readonly plugin: CanvasSrsPlugin;
   constructor(app: App, plugin: CanvasSrsPlugin) { super(app, plugin); this.plugin = plugin; }
@@ -626,9 +629,9 @@ export class SrsSettingTab extends PluginSettingTab {
     r.row().setName('Whole-note templates').setDesc(whole)
       .addText((t) => { t.setValue(s.property).setPlaceholder('cards'); t.inputEl.addClass('csrs-input-word'); onLeave(t.inputEl, (v) => void save({ property: v.trim() || DEFAULT_NOTECARDS.property }, true)); });
     r.row().setName('Folders to read').setDesc('One per line. Empty: the whole vault. Folders starting with _ are never read.')
-      .addTextArea((t) => { t.setValue(s.folders.join('\n')); onLeave(t.inputEl, (v) => void save({ folders: list(v) })); });
+      .addTextArea((t) => { wide(t); t.setValue(s.folders.join('\n')); onLeave(t.inputEl, (v) => void save({ folders: list(v) })); });
     r.row().setName('Folders to leave out')
-      .addTextArea((t) => { t.setValue(s.exclude.join('\n')); onLeave(t.inputEl, (v) => void save({ exclude: list(v) })); });
+      .addTextArea((t) => { wide(t); t.setValue(s.exclude.join('\n')); onLeave(t.inputEl, (v) => void save({ exclude: list(v) })); });
     let out: HTMLElement;
     r.row().setName('Scan the vault').setDesc('Counts the cards these settings find, and lists repeated questions and anything that looks meant as a card but is not one.')
       .live((s) => { out = s.descEl.createDiv({ cls: 'csrs-scan' }); })
@@ -739,11 +742,11 @@ export class SrsSettingTab extends PluginSettingTab {
 
     if (part === 'seen') {
     r.row().setName('Folders to include').setDesc(`One per line or comma-separated. With no folders and no tags below: the whole vault. It sees ${eng.visibleCount(cfg)} canvases now.`)
-      .addTextArea((t) => { t.setValue(cfg.include.join('\n')).setPlaceholder('biology\nhistory'); onLeave(t.inputEl, (v) => void apply({ ...cfg, include: list(v) })); });
+      .addTextArea((t) => { wide(t); t.setValue(cfg.include.join('\n')).setPlaceholder('biology\nhistory'); onLeave(t.inputEl, (v) => void apply({ ...cfg, include: list(v) })); });
     r.row().setName('Also include canvases tagged').setDesc('Wherever they sit. One rule per line; join tags with + to need all of them: "haematology" or "immunology + neurology". In folder subjects, such a canvas outside the subject folders goes under the rule as its subject, so "haematology" joins Haematology.')
-      .addTextArea((t) => { t.setValue(tagRuleText(cfg.includeTags ?? [])).setPlaceholder('genetics\nimmunology + neurology'); onLeave(t.inputEl, (v) => void apply({ ...cfg, includeTags: parseTagRules(v) })); });
+      .addTextArea((t) => { wide(t); t.setValue(tagRuleText(cfg.includeTags ?? [])).setPlaceholder('genetics\nimmunology + neurology'); onLeave(t.inputEl, (v) => void apply({ ...cfg, includeTags: parseTagRules(v) })); });
     r.row().setName('Folders to leave out').setDesc('Never seen, even inside an included folder. Folders starting with _ are always left out.')
-      .addTextArea((t) => { t.setValue(cfg.exclude.join('\n')); onLeave(t.inputEl, (v) => void apply({ ...cfg, exclude: list(v) })); });
+      .addTextArea((t) => { wide(t); t.setValue(cfg.exclude.join('\n')); onLeave(t.inputEl, (v) => void apply({ ...cfg, exclude: list(v) })); });
 
     const s = eng.settings;
     r.row().setName('Unstamped change while closed here').setDesc('An edit that carries no writer stamp (the claude_write key a tool adds), made while this device did not have the canvas open, e.g. synced from another device. Default: yours, listed as Changed elsewhere.')
@@ -755,7 +758,7 @@ export class SrsSettingTab extends PluginSettingTab {
     // Curricula: any named body of material, so it works outside a university too.
     if (part === 'curricula') {
     r.row().setName('Curricula').setDesc('What you study for, one per line: a year, an exam, a course, a module ("year-3", "Step 1", "Spanish B2"). Put a canvas in one with the cap in its title bar, the right-click menu, Subjects (cap button), or the frontmatter property curriculum: [year-4].')
-      .addTextArea((t) => { t.setValue((cfg.curricula ?? []).join('\n')).setPlaceholder('year-3\nyear-4'); onLeave(t.inputEl, (v) => void apply({ ...cfg, curricula: list(v) })); });
+      .addTextArea((t) => { wide(t); t.setValue((cfg.curricula ?? []).join('\n')).setPlaceholder('year-3\nyear-4'); onLeave(t.inputEl, (v) => void apply({ ...cfg, curricula: list(v) })); });
     const now = new Set((Array.isArray(cfg.current) ? cfg.current : cfg.current ? [cfg.current] : []).map(normCurriculum));
     const known = eng.knownCurricula();
     const n = eng.unlabelled().length;
@@ -781,6 +784,7 @@ export class SrsSettingTab extends PluginSettingTab {
       const merged = Object.entries(cfg.merge).reduce<Record<string, string[]>>((m, [f, id]) => ({ ...m, [id]: [...(m[id] ?? []), f] }), {});
       r.row().setName('Combine folders').setDesc('One subject per line: "icp: clinical, communications".')
         .addTextArea((t) => {
+          wide(t);
           t.setValue(Object.entries(merged).map(([id, fs]) => `${id}: ${fs.join(', ')}`).join('\n'));
           onLeave(t.inputEl, (v) => {
             const merge: Record<string, string> = {};
@@ -793,7 +797,7 @@ export class SrsSettingTab extends PluginSettingTab {
         });
     } else {
       r.row().setName('Subject tags').setDesc('Comma-separated. Empty: every tag is a subject.')
-        .addTextArea((t) => { t.setValue(cfg.tags.join(', ')).setPlaceholder('haematology, pharmacology'); onLeave(t.inputEl, (v) => void apply({ ...cfg, tags: list(v).map((x) => x.replace(/^#/, '').toLowerCase()) })); });
+        .addTextArea((t) => { wide(t); t.setValue(cfg.tags.join(', ')).setPlaceholder('haematology, pharmacology'); onLeave(t.inputEl, (v) => void apply({ ...cfg, tags: list(v).map((x) => x.replace(/^#/, '').toLowerCase()) })); });
     }
     r.heading('With "Wait for the whole group" on (Settings > Learn)', 'Off, the default: every canvas becomes a New card on its own sign-off and these do nothing.');
     r.row().setName('Canvases no parent links').setDesc('In a Group subject. Join when signed off: such a canvas has no group to wait for, so it joins on its own sign-off. Wait for a parent: it stays out until a parent links it.')

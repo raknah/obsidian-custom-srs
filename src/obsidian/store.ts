@@ -5,10 +5,10 @@
  * because a rename is the only atomic replace (Obsidian's adapter.write is not documented as atomic).
  * Never used for canvases: the plugin reads canvases through the vault API and never writes them.
  */
-import { promises as fs } from 'fs';
-import * as os from 'os';
-import * as nodePath from 'path';
 import type { Store } from '../core/files.ts';
+import { files, paths, system } from '../shared/node.ts';
+
+const fs = files().promises, nodePath = paths();
 
 /** The Store of core/files.ts on this computer's disk. */
 export class FsStore implements Store {
@@ -66,7 +66,7 @@ export class FsStore implements Store {
 }
 
 /** This computer's name, for its log file. */
-export const computerName = (): string => os.hostname().toLowerCase().replace(/\.local$/, '');
+export const computerName = (): string => system().hostname().toLowerCase().replace(/\.local$/, '');
 
 /** Move a folder inside the vault by one rename, and check that every file arrived with its size. Returns how many. */
 export async function moveFolder(base: string, from: string, dest: string): Promise<number> {

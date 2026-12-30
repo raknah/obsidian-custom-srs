@@ -11,16 +11,16 @@ import { addEnglish, mergeIntoNote } from '../core/note-text.ts';
 import { addOwnSentence, mergeOwn, setMeaning, setReading, wordKey, type OwnDraft } from '../core/own-words.ts';
 import { readEntry } from '../core/word-meaning.ts';
 import { WORDS_VERSION, type Had, type Keeping, type Meaning, type Words } from '../core/words.ts';
+import { files, programs } from '../shared/node.ts';
 import { obsidianHttp, within, type LanguageCards } from './language.ts';
 import { WordDetailsModal } from './word-details.ts';
 
-declare const require: { (n: 'fs'): typeof import('fs'); (n: 'child_process'): typeof import('child_process') };
 const flat = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
 /** Asks a program for one word: on its input, since a command line can be read by any other program. Null: no answer, or none in time. */
 export function askProgram(path: string, args: string[], word: string, ms: number): Promise<string | null> {
   return new Promise((done) => {
-    const p = require('child_process').spawn(path, args, { stdio: ['pipe', 'pipe', 'ignore'] });
+    const p = programs().spawn(path, args, { stdio: ['pipe', 'pipe', 'ignore'] });
     let out = '';
     const late = window.setTimeout(() => { p.kill('SIGKILL'); done(null); }, ms);
     const end = (x: string | null): void => { window.clearTimeout(late); done(x); };
@@ -43,7 +43,7 @@ function run() {
 }`;
 /** This is a Mac, so its dictionary can be asked. */
 export function hasMacDictionary(): boolean {
-  try { return Platform.isMacOS && !Platform.isMobile && require('fs').existsSync(OSASCRIPT); } catch { return false; }
+  try { return Platform.isMacOS && !Platform.isMobile && files().existsSync(OSASCRIPT); } catch { return false; }
 }
 /** The Mac's own dictionary. */
 export async function askMac(word: string): Promise<string | null> {
