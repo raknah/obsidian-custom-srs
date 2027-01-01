@@ -17,8 +17,8 @@
  *   vocab.english   {card | null, lang, where}   you pressed Show English
  *   vocab.memory    {chars}                you saved a memory into the note
  *   sentence.saved  {card, lang, text, source, english}   a practice sentence became a card; with its English you are asked from that
- *   sentence.met    {card, lang, text, english, fresh}   `fresh`: words in it new to you (`showingsFor`). You met a sentence of the course: its card, with the text as it was
- *   sentence.seen   {card, lang, swap, text, brings}   a sentence of the course was shown whole once more, before it is asked; `brings`: one you know, with the new word `swap` in it
+ *   sentence.met    {card, lang, text, english, fresh, known, enough}   `known`: asked before you saw it, and you said it; `enough`: you want no more showings. `fresh`: words in it new to you (`showingsFor`). You met a sentence of the course: its card, with the text as it was
+ *   sentence.seen   {card, lang, swap, text, brings, enough}   a sentence of the course was shown whole once more, before it is asked; `brings`: one you know, with the new word `swap` in it
  *   sentence.waits  {card, lang, text, source, english}   saved on a phone: the computer writes its line into the note
  *   sentence.written {card}                it has
  *   sentence.changed {card, text}          you edited the sentence in its note: the card says the same
@@ -37,7 +37,7 @@ import { sha1Hex } from './sha1.ts';
 import { lookupWord } from './media.ts';
 import { levSimilarity } from './similarity.ts';
 import { nextOwn, wordKey, type OwnSource } from './own-words.ts';
-import { courseNext, type Course, type CourseItem } from './course.ts';
+import { courseLeft, courseMetOn, passedOver, type Course, type CourseItem } from './course.ts';
 import { toMake, type MadeRecord, type MakeWork } from './make-sentence.ts';
 import { asideOf, DEFAULT_STUDY, inWordSets, studied, wordSetsOf, words, type Concept, type Direction, type PlannedCard, type VocabSettings } from './vocab.ts';
 
@@ -65,6 +65,8 @@ export interface SentenceRecord {
   /** Words in it that you had not yet held on to when you met it. */
   fresh?: number;
   seen?: number; seenOn?: { day: string; n: number }; asked?: boolean; owed?: number;
+  /** No more showings before it is asked: you said it before you ever saw it (`known`), or that you know it. */
+  enough?: boolean; known?: boolean;
   /** The word it was last asked with ('' its own), when it was last asked with each, and the new words it brought, with when (sentence-swaps.ts). */
   swap?: string; swaps?: Record<string, string>; brought?: Record<string, string>;
 }
@@ -72,12 +74,12 @@ export interface SentenceRecord {
 /** A sentence is shown at most so often in one day before it is asked, so that it is met again after a night. DEFAULT. */
 export const SEEN_A_DAY = 3;
 /** After "not yet" it is shown so often before it is asked again. DEFAULT. */
-export const LOOK_AGAIN = 2;
+const LOOK_AGAIN = 2;
 /** Before 2026-12-27 a sentence was asked after one showing. Those ratings came too early: until so many showings they count as showings. */
 const COUNTED_AS_SEEN = 5;
 
 /** Made of words you know, a sentence is shown so often; once more for each word that is new, up to your setting. DEFAULT. */
-export const SEEN_KNOWN = 2;
+const SEEN_KNOWN = 2;
 /** How often a sentence is shown whole in all. The more of it you know, the sooner you build it yourself. */
 export function showingsFor(fresh: number | undefined, first: number): number {
   const most = Math.min(10, Math.max(1, Math.round(first) || 1));
@@ -85,16 +87,26 @@ export function showingsFor(fresh: number | undefined, first: number): number {
 }
 /** How many of a sentence's words, as they stand in it, are in no sentence you have met. One met a minute ago is not new: a sentence that joins two others
  * brings only what joins them, and putting the parts together is the exercise. A known word in a new form is new. `before`: sentences you will have met by then. */
-export function freshWords(st: LanguageState, lang: string, text: string, before: readonly string[] = []): number {
-  const forms = (s: string) => words(s, lang).map((w) => w.word.normalize('NFC').toLocaleLowerCase(lang)), held = new Set<string>();
-  for (const s of Object.values(st.sentences)) if (s.source === 'course' && s.lang === lang) for (const f of forms(s.text)) held.add(f);
-  for (const s of before) for (const f of forms(s)) held.add(f);
-  return new Set(forms(text).filter((f) => !held.has(f))).size;
+export function freshWords(st: LanguageState, lang: string, text: string, before: readonly string[] = [], known: ReadonlySet<string> = new Set()): number {
+  return freshIn(formsOf([...metTexts(st, lang), ...before], lang), lang, text, known);
+}
+const metTexts = (st: LanguageState, lang: string): string[] => Object.values(st.sentences).filter((s) => s.source === 'course' && s.lang === lang).map((s) => s.text);
+/** Every word form of some sentences. */
+export function formsOf(texts: readonly string[], lang: string): Set<string> {
+  const out = new Set<string>();
+  for (const s of texts) for (const w of words(s, lang)) out.add(w.word.normalize('NFC').toLocaleLowerCase(lang));
+  return out;
+}
+const freshIn = (held: ReadonlySet<string>, lang: string, text: string, known: ReadonlySet<string>): number => [...formsOf([text], lang)].filter((f) => !held.has(f) && !known.has(f)).length;
+/** For sentences you meet one after the other: how many new words each has once those before it are met. */
+export function freshEach(st: LanguageState, lang: string, texts: readonly string[], known: ReadonlySet<string> = new Set()): number[] {
+  const held = formsOf(metTexts(st, lang), lang);
+  return texts.map((t) => { const n = freshIn(held, lang, t, known); for (const f of formsOf([t], lang)) held.add(f); return n; });
 }
 /** How often a sentence is still shown before it may be asked. One you saved yourself is asked at once. */
 export function showings(s: SentenceRecord, first: number): number {
   if (s.source !== 'course') return 0;
-  return Math.max(s.owed ?? 0, s.asked ? 0 : showingsFor(s.fresh, first) - (s.seen ?? 1));
+  return Math.max(s.owed ?? 0, s.asked || s.enough ? 0 : showingsFor(s.fresh, first) - (s.seen ?? 1));
 }
 /** Of those, the ones for today. */
 export function showingsToday(s: SentenceRecord, first: number, today: string): number {
@@ -370,14 +382,15 @@ function apply(st: LanguageState, e: SrsEvent): void {
     case 'sentence.written': { delete st.waits[str(e.data.card) ?? '']; return; }
     case 'sentence.met': {
       const card = str(e.data.card), lang = str(e.data.lang), text = str(e.data.text);
-      if (card && lang && text && !st.sentences[card]) st.sentences[card] = { card, lang, text, source: 'course', at: e.ts, english: str(e.data.english) ?? '', ...(typeof e.data.fresh === 'number' && e.data.fresh >= 0 ? { fresh: e.data.fresh } : {}), seen: 1, seenOn: { day: day(e.ts), n: 1 }, asked: false, owed: 0 };
+      if (card && lang && text && !st.sentences[card]) st.sentences[card] = { card, lang, text, source: 'course', at: e.ts, english: str(e.data.english) ?? '', ...(typeof e.data.fresh === 'number' && e.data.fresh >= 0 ? { fresh: e.data.fresh } : {}), seen: 1, seenOn: { day: day(e.ts), n: 1 }, asked: false, owed: 0,
+        ...(e.data.known === true || e.data.enough === true ? { enough: true } : {}), ...(e.data.known === true ? { known: true } : {}) };
       return;
     }
     case 'sentence.seen': {
       const sen = st.sentences[str(e.data.card) ?? ''];
       if (sen?.source !== 'course') return;
       const swap = str(e.data.swap);
-      st.sentences[sen.card] = e.data.brings === true && swap ? { ...sen, brought: { [swap]: e.ts, ...sen.brought } } : sighted(sen, day(e.ts));
+      st.sentences[sen.card] = e.data.brings === true && swap ? { ...sen, brought: { [swap]: e.ts, ...sen.brought } } : { ...sighted(sen, day(e.ts)), ...(e.data.enough === true ? { enough: true, owed: 0 } : {}) };
       return;
     }
     case 'sentence.changed': {
@@ -679,6 +692,8 @@ export interface LanguageToday {
   overSentences: Record<string, number>;
   /** Sentences of the course to meet today, per language. */
   meet: Record<string, CourseItem[]>;
+  /** Per foreign language, for *10 more*: how many new sentences and words could still come beyond today's, and how many you met today. */
+  ahead: Record<string, { sentences: number; words: number; sentencesToday: number; wordsToday: number }>;
   /** Sentences of your own to make now, per language with a course. */
   make: Record<string, MakeWork>;
   /** Per language: the three counts, new concepts still allowed today, concepts not yet met, met, and what tomorrow brings as New. */
@@ -693,6 +708,12 @@ export interface LanguageToday {
 /** A language's course, and the words you look up rather than learns, which are never offered from its sentences. */
 export interface CourseSource { course: Course; basic: ReadonlySet<string> }
 export type CourseSources = ReadonlyMap<string, CourseSource>;
+
+/** What you asked for today beyond the recommended number of new sentences and words, by language. */
+export type Extra = Record<string, { sentences?: number; words?: number }>;
+/** How many a press of *10 more* comes to in all: ten more than you have met, wherever you met them. */
+export const MORE = 10;
+export const extraFor = (met: number, perDay: number, by = MORE): number => Math.max(0, met - Math.max(0, perDay)) + by;
 
 /** `basic`: languages whose word here is in your basic words list, so it has no headword and no cards in them. */
 export interface KnownConcept { id: string; concept: Concept; cards: PlannedCard[]; basic?: string[] }
@@ -754,9 +775,10 @@ function readRule(st: LanguageState, known: readonly KnownConcept[], s: VocabSet
  * from its learning repeats: a concept with a card already rated today shows no other new or due card.
  * The daily minutes limit due cards; those already answered today have used their part of it (`since`: only from then on).
  * A language on the side comes after the others, with a share of its own; what is beyond that is in `more`.
+ * New sentences and words come up to the recommended number a day, and as many more as you asked for (`extra`).
  */
 export function languageToday(st: LanguageState, known: readonly KnownConcept[], s: VocabSettings, today: string, memo?: ScheduleMemo,
-  now = `${today}T23:59:59`, learnAhead = 20, own: OwnSource | null = null, since: LimitSince = {}, courses: CourseSources = new Map()): LanguageToday {
+  now = `${today}T23:59:59`, learnAhead = 20, own: OwnSource | null = null, since: LimitSince = {}, courses: CourseSources = new Map(), extra: Extra = {}): LanguageToday {
   const langs = studied(s).filter((l) => l.now && l.code);
   const live = new Set(langs.map((l) => l.code));
   const rules = rulesOf(s), asides = new Map(langs.flatMap((l) => { const a = asideOf(s, l.code); return a ? [[l.code, a] as const] : []; }));
@@ -860,10 +882,13 @@ export function languageToday(st: LanguageState, known: readonly KnownConcept[],
   }
   const counts = { new: 0, learning: 0, due: 0 };
   for (const c of queue) { counts[c.bucket]++; perLanguage[c.lang][c.bucket]++; }
-  const next: LanguageToday['next'] = {}, meet: LanguageToday['meet'] = {}, make: LanguageToday['make'] = {};
+  const next: LanguageToday['next'] = {}, meet: LanguageToday['meet'] = {}, make: LanguageToday['make'] = {}, ahead: LanguageToday['ahead'] = {};
   for (const l of langs) {
-    const a = asides.get(l.code), from = a ? undefined : courses.get(l.code); // on the side nothing new comes by itself
-    meet[l.code] = from ? courseNext(from.course, st, today, s.newSentences) : [];
+    const a = asides.get(l.code), its = courses.get(l.code), from = a ? undefined : its; // on the side nothing new comes by itself
+    const perDay = a ? 0 : Math.max(0, s.newSentences), left = its ? courseLeft(its.course, st, passedOver(its.course, l.begin)) : [], sentencesToday = its ? courseMetOn(its.course, st, today) : 0;
+    meet[l.code] = left.slice(0, Math.max(0, perDay + (extra[l.code]?.sentences ?? 0) - sentencesToday));
+    const wordsToday = metToday[l.code] ?? 0;
+    ahead[l.code] = { sentences: left.length - meet[l.code].length, words: 0, sentencesToday, wordsToday };
     if (from) make[l.code] = toMake(st, known, from, s.makeSentences, today, (card, start, rs, kind) => memoSchedule(memo, card, start, rs, rules(kind, l.code).p, rules(kind, l.code).key));
     if (pool(l.code) === 'own') {
       const n = nextOwn(st, known, s, today, metToday[l.code] ?? 0, own);
@@ -873,7 +898,7 @@ export function languageToday(st: LanguageState, known: readonly KnownConcept[],
       perLanguage[l.code].newTomorrow = n.tomorrow + read.tomorrow + [...held.values()].filter((x) => x === l.code).length;
       continue;
     }
-    perLanguage[l.code].newLeft = Math.max(0, s.newPerDay - (metToday[l.code] ?? 0));
+    perLanguage[l.code].newLeft = Math.max(0, s.newPerDay + (extra[l.code]?.words ?? 0) - wordsToday);
     const sets = wordSetsOf(s, l.code);
     const open = known
       .filter((k) => k.concept.headwords[l.code] && !st.exposed[k.id]?.[l.code] && inWordSets(k.concept, sets, l.code) && (!a || addedOn(st, k.id, l.code) >= a.since))
@@ -883,11 +908,12 @@ export function languageToday(st: LanguageState, known: readonly KnownConcept[],
     const here = from && sets.some((x) => x.on && x.kind === 'sentences') ? sentenceWords(st, known, from) : [], had = new Set(here.map((x) => x.concept).filter(Boolean));
     const all = [...here, ...open.filter((k) => !had.has(k.id)).map((k) => ({ concept: k.id, path: k.concept.path }))];
     next[l.code] = all.slice(0, perLanguage[l.code].newLeft);
+    ahead[l.code].words = all.length - next[l.code].length;
     // For "Tomorrow: 10 new" once today is done. Words offered today but not learned are among these, so none is counted twice.
-    perLanguage[l.code].newTomorrow += Math.min(Math.max(0, s.newPerDay), all.length) + (from ? courseNext(from.course, st, addDays(today, 1), s.newSentences).length : 0) + [...held.values()].filter((x) => x === l.code).length;
+    perLanguage[l.code].newTomorrow += Math.min(Math.max(0, s.newPerDay), all.length) + Math.min(perDay, left.length) + [...held.values()].filter((x) => x === l.code).length;
   }
   later.sort((a, b) => msOf(a.at) - msOf(b.at));
-  return { queue, due: queue, counts, later, waiting, over, more, overSentences, meet, make, perLanguage, next };
+  return { queue, due: queue, counts, later, waiting, over, more, overSentences, meet, ahead, make, perLanguage, next };
 }
 
 /** The day a note got its word in a language. */
@@ -926,6 +952,8 @@ function sentenceWords(st: LanguageState, known: readonly KnownConcept[], { cour
   const byCard = new Map(course.items.map((x) => [`s:${code}:c-${x.id}`, x]));
   const met = Object.values(st.sentences).filter((s) => s.source === 'course' && s.lang === code)
     .flatMap((s) => [{ at: s.at, keys: byCard.get(s.card)?.words ?? [] }, ...Object.entries(s.brought ?? {}).map(([k, at]) => ({ at, keys: [k] }))]).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  // What you said before you ever saw it you know, and so its words.
+  for (const s of Object.values(st.sentences)) if (s.known && s.source === 'course' && s.lang === code) for (const key of byCard.get(s.card)?.words ?? []) if (key) done.add(key);
   for (const s of met) for (const key of s.keys) {
     if (key === null || done.has(key) || !Object.hasOwn(course.lexicon, key)) continue;
     done.add(key);
@@ -972,7 +1000,7 @@ function dueAnswered(st: LanguageState, today: string, s: VocabSettings, since: 
 }
 
 /** Due cards in the order they are given: longest due first, then fewest reviews (newer cards need the early repetitions), then by id. */
-export const dueOrder = (a: { card: string; schedule: CardSchedule }, b: { card: string; schedule: CardSchedule }): number =>
+const dueOrder = (a: { card: string; schedule: CardSchedule }, b: { card: string; schedule: CardSchedule }): number =>
   (a.schedule.due < b.schedule.due ? -1 : a.schedule.due > b.schedule.due ? 1 : 0) || a.schedule.reviews - b.schedule.reviews || (a.card < b.card ? -1 : 1);
 
 /**

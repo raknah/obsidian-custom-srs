@@ -26,7 +26,7 @@ export interface SaidHost {
   /** The microphone was turned on: the voice stops, so that it is not taken for your. */
   hush?(): void;
 }
-export const PAUSE_KEY = Platform.isMacOS ? '⌘.' : 'Ctrl+.';
+const PAUSE_KEY = Platform.isMacOS ? '⌘.' : 'Ctrl+.';
 
 export class SaidLine {
   private readonly h: SaidHost;

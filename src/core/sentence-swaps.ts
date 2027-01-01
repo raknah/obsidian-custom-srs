@@ -11,10 +11,10 @@ import type { Step, Swap } from './sentence-steps.ts';
 /** So many new words a day arrive in sentences you know. DEFAULT. */
 export const BRING_A_DAY = 3;
 
-/** The words of the course you have met: in a sentence, in another version of one, or as a word of your (`heads`, bare). */
-export function wordsMet(st: LanguageState, course: Course, heads: ReadonlySet<string>): Set<string> {
+/** The words of the course you have met: in a sentence, in another version of one, or as a word of your (`heads`, bare); and those of the first `from` sentences, which you passed over as known. */
+export function wordsMet(st: LanguageState, course: Course, heads: ReadonlySet<string>, from = 0): Set<string> {
   const out = new Set<string>(), mine = Object.values(st.sentences).filter((s) => s.source === 'course' && s.lang === course.lang), cards = new Set(mine.map((s) => s.card));
-  for (const x of course.items) if (cards.has(courseCard(course.lang, x.id))) for (const w of x.words ?? []) if (w) out.add(w);
+  for (const [i, x] of course.items.entries()) if (i < from || cards.has(courseCard(course.lang, x.id))) for (const w of x.words ?? []) if (w) out.add(w);
   for (const s of mine) for (const w of Object.keys(s.brought ?? {})) out.add(w);
   if (heads.size) for (const [k, w] of Object.entries(course.lexicon)) if (heads.has(bareWord(w.head, course.lang))) out.add(k);
   return out;
@@ -32,9 +32,9 @@ export function pickSwap(item: CourseItem, rec: Pick<SentenceRecord, 'swaps'> | 
 }
 
 /** The steps of a session with their versions. `heads`: the words you have met as words. */
-export function planSwaps(queue: readonly Step[], course: Course, st: LanguageState, heads: ReadonlySet<string>, today: string): Step[] {
+export function planSwaps(queue: readonly Step[], course: Course, st: LanguageState, heads: ReadonlySet<string>, today: string, from = 0): Step[] {
   if (!course.items.some((x) => x.swaps?.length)) return [...queue];
-  const byCard = new Map(course.items.map((x) => [courseCard(course.lang, x.id), x])), met = wordsMet(st, course, heads);
+  const byCard = new Map(course.items.map((x) => [courseCard(course.lang, x.id), x])), met = wordsMet(st, course, heads, from);
   const coming = new Set(queue.flatMap((s) => (s.kind === 'meet' ? s.item.words ?? [] : [])).filter((w): w is string => !!w));
   let left = BRING_A_DAY - Object.values(st.sentences).filter((s) => s.lang === course.lang).flatMap((s) => Object.values(s.brought ?? {})).filter((at) => day(at) === today).length;
   const pick = (item: CourseItem, rec: Pick<SentenceRecord, 'swaps'> | undefined): Swap | null => {

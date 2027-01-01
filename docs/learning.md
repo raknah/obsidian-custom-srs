@@ -58,8 +58,8 @@ A canvas has one step of 10 minutes. Words, facts and saved sentences have two, 
 | Due canvases | 60 minutes a day | *Settings > Learn*, or a plan |
 | New canvases | no limit | *Settings > Card types and FSRS* |
 | Due words and sentences | 20 minutes a day | *Settings > Languages* |
-| New words | 10 a day in each language | *Settings > Languages* |
-| New sentences of a course | 10 a day | the Sentences page |
+| New words | 10 a day in each language, [more if you ask](languages.md#sentences-in-order) | *Settings > Languages* |
+| New sentences of a course | 10 a day, [more if you ask](languages.md#sentences-in-order) | the Sentences page |
 | Sentences of your own | 3 a day, with a course | the Sentences page |
 | A language [on the side](languages.md#a-language-on-the-side) | 5 minutes a day | *Settings > Languages* |
 | Due facts | 15 minutes a day | *Settings > Flashcards in notes* |

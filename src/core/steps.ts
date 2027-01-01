@@ -29,7 +29,7 @@ export interface FsrsParams {
 }
 
 /** Forgotten so often after it was learned, a card needs something to hold on to; again after as many more. The drill *Often missed* takes the same number. DEFAULT. */
-export const OFTEN = 3;
+const OFTEN = 3;
 /** The card is back after such a miss: its answer says so, until it is learned again. */
 export const keepsSlipping = (s: { state: string; lapses: number }): boolean => s.state === 'relearning' && s.lapses > 0 && s.lapses % OFTEN === 0;
 

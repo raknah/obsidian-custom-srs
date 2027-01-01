@@ -959,6 +959,8 @@ body.is-mobile .csrs-vcard .csrs-vtools button.csrs-vundo:not(.mod-cta, .csrs-ra
   .csrs-vcard.is-sentence button.csrs-primary { min-width: 0; flex: 1 1 auto; }
   .is-sentence .csrs-vfoot .csrs-ratings { flex: 1 1 auto; } .csrs-vcard.is-sentence .csrs-ratings button { min-height: 40px; }
 }
+/* The last card has up to three buttons and no line to keep in view. */
+.is-sentence .csrs-vfoot.is-end { flex-wrap: wrap; }
 /* The narrowest phones with the keyboard up: another word is asked for once it is away. */
 @container csrs-pane (max-width: 340px) and (max-height: 480px) { .csrs-vcard.is-make .csrs-vfoot button.csrs-later { display: none; } }
 /* Short pane: tighter, and the keyboard hint goes first. */

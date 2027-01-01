@@ -12,14 +12,14 @@ import { canvasesPage, checkPage, subjectPage, vaultPage } from './page-canvases
 import { languagesPage, picturesPage, sentencesPage, wordsPage } from './page-languages.ts';
 import { deckPage, factsPage, factsSheet, FIRST_ROWS, foundInPage, foundPage, leftOutPage, lostPage } from './page-facts.ts';
 import { findPage, knownPage, lookingPage, type Finding } from './page-own.ts';
-import { drillSheet, languageSheet, planSheet, scopeSheet, setSheet, tagSheet, type DrillDraft, type PlanDraft } from './sheets.ts';
+import { beginSheet, drillSheet, languageSheet, planSheet, scopeSheet, setSheet, tagSheet, type DrillDraft, type PlanDraft } from './sheets.ts';
 import type { WordSet } from '../core/vocab.ts';
 import type { PicturePicker } from './picture-picker.ts';
 
 export const VIEW_TYPE = 'canvas-srs-main';
 export type Tab = 'today' | 'canvases' | 'languages' | 'facts';
 export type Deeper = 'subject' | 'check' | 'vault' | 'words' | 'sentences' | 'pictures' | 'find' | 'looking' | 'known-words' | 'found' | 'found-in' | 'deck' | 'left-out' | 'lost';
-export type Sheet = 'scope' | 'tag' | 'plan' | 'drill' | 'language' | 'set' | 'facts';
+export type Sheet = 'scope' | 'tag' | 'plan' | 'drill' | 'language' | 'set' | 'begin' | 'facts';
 interface Place { page: Tab | Deeper; key?: string; scroll: number }
 const TABS: [Tab, string][] = [['today', 'Today'], ['canvases', 'Canvases'], ['languages', 'Languages'], ['facts', 'Facts']];
 
@@ -220,6 +220,7 @@ export class SrsView extends ItemView {
       case 'drill': drillSheet(this, parts); break;
       case 'language': languageSheet(this, parts); break;
       case 'set': setSheet(this, parts); break;
+      case 'begin': beginSheet(this, parts); break;
       case 'facts': factsSheet(this, parts); break;
     }
     if (!foot.childElementCount) foot.remove();

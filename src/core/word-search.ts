@@ -14,7 +14,7 @@ const ARTICLES: Record<string, string[]> = { el: ['ο', 'η', 'το', 'οι', '�
 const POS: Record<string, string> = { n: 'noun', v: 'verb', j: 'adjective', d: 'adverb' };
 
 /** "das Haus" -> das, Haus. Only an article and one word: a phrase keeps its own. */
-export function splitArticle(code: string, text: string): { article: string; word: string } {
+function splitArticle(code: string, text: string): { article: string; word: string } {
   const p = text.normalize('NFC').trim().split(/\s+/);
   return p.length === 2 && ARTICLES[code]?.includes(p[0].toLowerCase()) ? { article: p[0].toLowerCase(), word: p[1] } : { article: '', word: p.join(' ') };
 }

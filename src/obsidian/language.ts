@@ -6,14 +6,14 @@
 import { Notice, Platform, TFile, TFolder, getFrontMatterInfo, normalizePath, parseYaml, requestUrl, type App } from 'obsidian';
 import type CanvasSrsPlugin from './main.ts';
 import { paramsOf,
-  bareWord, bareWords, browseLanguage, freshWords, showingsFor, type CourseSources,
+  bareWord, bareWords, browseLanguage, extraFor, formsOf, freshEach, freshWords, showingsFor, type CourseSources, type Extra,
   extendLanguage, followSentences, identify, languageToday, plainSentence, questionsAbout, replayLanguage, scheduleCard, sentenceCardFor, type ScheduleMemo, type SeenConcept, type SentenceMemory, type WordQuestion, type Grade, type KnownConcept, type LanguageState, type LanguageToday, type LimitSince, type QueueCard,
 } from '../core/language.ts';
 import { planSwaps } from '../core/sentence-swaps.ts';
-import { courseCard, parseCourse, type Course, type CourseItem, type CourseWord } from '../core/course.ts';
+import { courseCard, parseCourse, passedOver, type Course, type CourseItem, type CourseWord } from '../core/course.ts';
 import { toMake, type ToMake } from '../core/make-sentence.ts';
 import { arrange, stepsLeft, type Step } from '../core/sentence-steps.ts';
-import { gapOwn, glossWithout, parseConcept, studied, words, type Concept, type Language, type Missing, type VocabSettings } from '../core/vocab.ts';
+import { asideOf, asksFirst, gapOwn, glossWithout, parseConcept, studied, words, type Concept, type Language, type Missing, type VocabSettings } from '../core/vocab.ts';
 import { chat, listModels, quick, type Http } from '../core/sentences.ts';
 import { BASIC_MODE, basicFormsOf, forBrowser, parseBasicWords, withoutBasic, type BasicWords } from '../core/basic-words.ts';
 import { sha1Hex } from '../core/sha1.ts';
@@ -139,7 +139,7 @@ export class LanguageCards {
   }
 
   todayWork(): LanguageToday {
-    return languageToday(this.state(), this.known(), this.settings, this.today(), this.memo, this.nowIso(), this.plugin.engine?.settings.scheduler.learnAhead ?? 20, this.ownSource(), this.since, this.courseSources());
+    return languageToday(this.state(), this.known(), this.settings, this.today(), this.memo, this.nowIso(), this.plugin.engine?.settings.scheduler.learnAhead ?? 20, this.ownSource(), this.since, this.courseSources(), this.extra);
   }
   private courseSources(): CourseSources {
     const basic = this.basicWords();
@@ -168,6 +168,22 @@ export class LanguageCards {
 
   /** When you last pressed *Keep going*, for each of the two word limits. */
   get since(): LimitSince { const k = this.plugin.data.keepGoing; return { ...(typeof k?.own === 'string' ? { own: k.own } : {}), ...(typeof k?.others === 'string' ? { others: k.others } : {}) }; }
+
+  /** What you asked for beyond today's recommended number; nothing once the day is over. */
+  private get extra(): Extra { const m = this.plugin.data.more; return m?.day === this.today() ? m.by ?? {} : {}; }
+  /** How many could still come beyond today's. */
+  ahead(code: string, work = this.todayWork()): { sentences: number; words: number } { return work.ahead[code] ?? { sentences: 0, words: 0 }; }
+  /** *10 more*: new sentences, new words or both, in one language, for today. No setting of your changes. */
+  async more(code: string, what: 'sentences' | 'words' | 'both' = 'both'): Promise<void> {
+    const now = this.todayWork().ahead[code], s = this.settings, was = this.extra;
+    if (!now) return;
+    const its = { ...was[code] };
+    if (what !== 'words' && now.sentences) its.sentences = extraFor(now.sentencesToday, asideOf(s, code) ? 0 : s.newSentences);
+    if (what !== 'sentences' && now.words) its.words = extraFor(now.wordsToday, s.newPerDay);
+    this.plugin.data.more = { day: this.today(), by: { ...was, [code]: its } };
+    await this.plugin.saveSettings();
+    this.plugin.refresh();
+  }
 
   /** Word and sentence ratings made today and still in force. */
   answeredToday(): number {
@@ -533,15 +549,30 @@ export class LanguageCards {
   courseSteps(code: string, work = this.todayWork()): number { return stepsLeft(this.courseQueue(code, work), 0, paramsOf(this.settings, 'sentence', code)); }
   /** A session, in order. */
   courseQueue(code: string, work = this.todayWork()): Step[] {
-    const st = this.state(), first = this.settings.seenFirst, items = this.courseItems(code, work), need = new Map<string, number>(), before: string[] = [];
-    for (const x of items) { need.set(x.id, showingsFor(freshWords(st, code, x.text, before), first)); before.push(x.text); } // those before it will be met by then
-    const queue = arrange(this.courseAsks(code, work), items, first, (x) => need.get(x.id)!), course = this.courseOf(code);
+    const st = this.state(), first = this.settings.seenFirst, items = this.courseItems(code, work), need = new Map<string, number>();
+    freshEach(st, code, items.map((x) => x.text), this.passedForms(code)).forEach((n, i) => need.set(items[i].id, showingsFor(n, first))); // those before it will be met by then
+    const l = this.languageOf(code), ask = !!l && asksFirst(l), course = this.courseOf(code);
+    const queue = arrange(this.courseAsks(code, work), items, first, (x) => need.get(x.id)!).map((x): Step => (ask && x.kind === 'meet' ? { ...x, first: true } : x));
     if (!course || !this.settings.swaps) return queue;
     const heads = new Set([...this.concepts.keys()].flatMap((p) => { const k = this.conceptAt(p); return k && st.exposed[k.id]?.[code] ? bareWords(k.concept.headwords[code] ?? [], code) : []; }));
-    return planSwaps(queue, course, st, heads, this.today());
+    return planSwaps(queue, course, st, heads, this.today(), this.passed(code));
   }
   /** How often a sentence you have not met is shown before it is asked: fewer times the more of its words you know. */
-  showingsOf(code: string, text: string): number { return showingsFor(freshWords(this.state(), code, text), this.settings.seenFirst); }
+  showingsOf(code: string, text: string): number { return showingsFor(freshWords(this.state(), code, text, [], this.passedForms(code)), this.settings.seenFirst); }
+  private languageOf(code: string): Language | undefined { return this.settings.languages.find((l) => l.code === code); }
+  /** So many sentences of the course stand before the one you begin with. */
+  passed(code: string): number { const c = this.courseOf(code); return c ? passedOver(c, this.languageOf(code)?.begin) : 0; }
+  /** The word forms in them, which you know: kept until the course or the place changes, since they are thousands. */
+  private passedForms(code: string): ReadonlySet<string> {
+    const course = this.courseOf(code), n = this.passed(code);
+    if (!course || !n) return new Set();
+    const was = this.passedKept;
+    if (was?.course === course && was.n === n) return was.forms;
+    const forms = formsOf(course.items.slice(0, n).map((x) => x.text), code);
+    this.passedKept = { course, n, forms };
+    return forms;
+  }
+  private passedKept: { course: Course; n: number; forms: ReadonlySet<string> } | null = null;
   /** Has you met sentences of a course in this language, whether or not its file is there? */
   courseMet(code: string): boolean { return Object.values(this.state().sentences).some((s) => s.lang === code && s.source === 'course'); }
 
@@ -563,12 +594,19 @@ export class LanguageCards {
     return { gloss: this.settings.wordByWord ? x.gloss : undefined, ipa: this.settings.wordSounds ? x.ipa : undefined };
   }
 
-  meetSentence(code: string, x: CourseItem): Promise<SrsEvent[]> {
-    return this.log([{ type: 'sentence.met', unit: null, data: { fresh: freshWords(this.state(), code, x.text), card: courseCard(code, x.id), lang: code, text: x.text, english: x.english } }]);
+  private meeting(code: string, x: CourseItem) { return { fresh: freshWords(this.state(), code, x.text, [], this.passedForms(code)), card: courseCard(code, x.id), lang: code, text: x.text, english: x.english }; }
+  /** `enough`: you know it, so it is asked without being shown again. */
+  meetSentence(code: string, x: CourseItem, enough = false): Promise<SrsEvent[]> {
+    return this.log([{ type: 'sentence.met', unit: null, data: { ...this.meeting(code, x), ...(enough ? { enough } : {}) } }]);
+  }
+  /** You said it before you had ever seen it: met and answered in one. */
+  knewSentence(code: string, x: CourseItem, rating: Grade, ms: number): Promise<SrsEvent[]> {
+    return this.log([{ type: 'sentence.met', unit: null, data: { ...this.meeting(code, x), known: true } },
+      { type: 'vocab.review', unit: null, data: { card: courseCard(code, x.id), rating, ms: Math.round(ms), predicted: null, seen: 0 } }]);
   }
 
   /** Shown whole once more, before it is asked. */
-  seeSentence(code: string, card: string): Promise<SrsEvent[]> { return this.log([{ type: 'sentence.seen', unit: null, data: { card, lang: code } }]); }
+  seeSentence(code: string, card: string, enough = false): Promise<SrsEvent[]> { return this.log([{ type: 'sentence.seen', unit: null, data: { card, lang: code, ...(enough ? { enough } : {}) } }]); }
 
   /** A sentence you know, shown whole with a new word in it. */
   bringWord(code: string, card: string, swap: string): Promise<SrsEvent[]> { return this.log([{ type: 'sentence.seen', unit: null, data: { card, lang: code, swap, text: this.courseText(card, swap)?.text ?? '', brings: true } }]); }

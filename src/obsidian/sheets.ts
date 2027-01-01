@@ -8,6 +8,7 @@ import { plural } from './page-canvases.ts';
 import { resume, saveVocab, setNow, shownLanguage } from './page-languages.ts';
 import { pickDrill, PRESETS, type Order } from './drill-modal.ts';
 import { canvasSearchRows } from './browser.ts';
+import { startingPoints } from '../core/course.ts';
 import { makesNow } from '../core/language.ts';
 import { asideOf, inWordSet, wordSetsOf } from '../core/vocab.ts';
 import type { StudyPlan } from '../core/plans.ts';
@@ -208,6 +209,18 @@ export function languageSheet(v: SrsView, s: SheetParts): void {
   }
   const m = group(s.body);
   row(m, { title: 'Add a language', hint: 'Your words and pictures carry over', lead: 'plus', end: 'out', on: () => p.openSettings('languages') });
+}
+
+/** Where you begin in the course: one sentence of every stretch, to judge by. What you have met keeps its schedule wherever you begin. */
+export function beginSheet(v: SrsView, s: SheetParts): void {
+  const p = v.plugin, lc = p.languages!, l = shownLanguage(v), course = l && lc.courseOf(l.code);
+  if (!l || !course) { v.closeSheet(); return; }
+  s.top('Where you begin', null, { label: 'Done', act: () => v.closeSheet() });
+  s.body.createDiv({ cls: 'csrs-g-note', text: `Choose the first sentence you could not say at once in ${l.name}. What stands before it is never offered; you can change this at any time.` });
+  const points = startingPoints(course), now = lc.passed(l.code), settings = p.vocabSettings(), g = group(s.body);
+  const here = Math.max(0, points.filter((x) => x.at <= now).length - 1);
+  points.forEach(({ item, at }, i) => row(g, { title: item.english, sub: item.text, trail: i ? (at + 1).toLocaleString('en') : 'Beginning', lead: radio(i === here), role: 'radio', checked: i === here, end: 'act', key: `begin ${at}`,
+    on: () => { v.closeSheet(); void saveVocab(v, { languages: settings.languages.map((x) => (x.code === l.code ? { ...x, begin: at ? { id: item.id, at } : undefined } : x)) }); } }));
 }
 
 export function setSheet(v: SrsView, s: SheetParts): void {

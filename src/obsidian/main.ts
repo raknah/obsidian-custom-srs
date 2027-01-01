@@ -39,7 +39,7 @@ import { WordDesk } from './words-api.ts';
 import { VocabView, VOCAB_VIEW, type Mode, type VocabStart } from './vocab-view.ts';
 import { DrillModal } from './drill-modal.ts';
 import { FLAGS } from '../core/replay.ts';
-import { answeredIn, makesNow, type LanguageToday } from '../core/language.ts';
+import { answeredIn, makesNow, type Extra, type LanguageToday } from '../core/language.ts';
 import { AddLanguageModal, BasicWordsModal, ImportModal } from './vocab-modals.ts';
 import { MediaModal } from './media-sheet.ts';
 import { NewWordModal } from './new-word-modal.ts';
@@ -87,6 +87,8 @@ interface PluginData {
   learn?: { off?: string[]; tags?: string[]; types?: Record<string, boolean>; open?: boolean };
   /** When *Keep going* was last pressed, for each limit. A press lasts for its day. */
   keepGoing?: { canvases?: string; own?: string; others?: string; facts?: string };
+  /** What you asked for today beyond the recommended new sentences and words. Only for its day. */
+  more?: { day: string; by: Extra };
   /** The panel on this device: the language shown, and pages switched off. */
   panel?: { lang?: string; hide?: string[] };
   /** Your own colours for flags and subjects, as hex. The rest of the UI only ever uses the theme's. */

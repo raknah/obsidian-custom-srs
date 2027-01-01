@@ -15,7 +15,7 @@ export const HIS_AFTER = 7;
 /** A word you have made a sentence with is asked for again after so many days, then after three times as many each time. DEFAULT. */
 export const AGAIN_AFTER = 21;
 /** Fewer words than this are not a sentence of your. DEFAULT. */
-export const AT_LEAST = 3;
+const AT_LEAST = 3;
 
 /** A sentence to make: with this word, and from the second time on with another you know that you have never met beside it. */
 export interface ToMake { concept: string; beside?: string }

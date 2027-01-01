@@ -46,7 +46,7 @@ export function hasMacDictionary(): boolean {
   try { return Platform.isMacOS && !Platform.isMobile && files().existsSync(OSASCRIPT); } catch { return false; }
 }
 /** The Mac's own dictionary. */
-export async function askMac(word: string): Promise<string | null> {
+async function askMac(word: string): Promise<string | null> {
   return hasMacDictionary() ? askProgram(OSASCRIPT, ['-l', 'JavaScript', '-e', ASK_DICTIONARY], word, 3000).catch(() => null) : null;
 }
 

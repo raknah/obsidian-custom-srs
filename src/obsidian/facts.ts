@@ -11,7 +11,7 @@ import { extendFacts, factCard, factsForecast, factsToday, followFacts, gather, 
 import type { Grade, ScheduleMemo } from '../core/language.ts';
 
 /** A list of cards somebody proposes to leave out, beside the log. */
-export const SUGGESTED = 'facts-suggested.json';
+const SUGGESTED = 'facts-suggested.json';
 type Item = { type: string; unit: { kind: string; id: string } | null; data: Record<string, unknown> };
 
 export class FactNotes {

@@ -11,19 +11,19 @@ import { nextPosition, type FsrsParams, type Position } from './steps.ts';
 export interface Swap { word: string; brings: boolean }
 /** `swap`: the version this step is about, the sentence itself if there is none. `next`: the version if it is said and returns today (sentence-swaps.ts). */
 interface Versions { swap?: string; next?: Swap }
-/** `need`: how often it is shown in all. */
-export type Step = { kind: 'meet'; item: CourseItem; need?: number } & Versions | { kind: 'ask'; card: string; schedule: CardSchedule } & Versions
+/** `need`: how often it is shown in all. `first`: it is asked before you have seen it. */
+export type Step = { kind: 'meet'; item: CourseItem; need?: number; first?: boolean } & Versions | { kind: 'ask'; card: string; schedule: CardSchedule } & Versions
   /** Shown whole again: so often today, and whether it is asked today after that. */
   | { kind: 'see'; card: string; show: number; then: boolean; schedule: CardSchedule } & Versions
   /** A sentence you know, with a new word in it: shown whole once, then asked. */
   | { kind: 'bring'; card: string; swap: string; schedule: CardSchedule };
 
 /** A sentence just met, or failed, returns after this many others; the next time after more. DEFAULTs. */
-export const RETURN_FIRST = 3, RETURN_THEN = 8;
+const RETURN_FIRST = 3, RETURN_THEN = 8;
 /** *Hard* on the first step: between the two, as Anki's Hard is the mean of the first two steps. DEFAULT. */
-export const RETURN_HARD = 5;
+const RETURN_HARD = 5;
 /** One new sentence after this many due ones, while there are any. DEFAULT. */
-export const DUE_PER_NEW = 2;
+const DUE_PER_NEW = 2;
 
 /**
  * What is being learned first (asked for the first time is part of it), then what is due and what is only shown again in
@@ -78,6 +78,9 @@ export function whatFollows(s: Step, back: { step: Step; after: number } | null,
   return { step: s.next.brings ? { kind: 'bring', card: s.card, swap: s.next.word, schedule: step.schedule } : { ...step, swap: s.next.word }, after };
 }
 
+/** Is it asked from its English? Otherwise it is shown whole. */
+export const isAsked = (s: Step | undefined): boolean => s?.kind === 'ask' || (s?.kind === 'meet' && !!s.first);
+
 /** The queue with `step` put back `after` steps from now, or at the end when there are fewer. */
 export function putBack(queue: readonly Step[], i: number, step: Step, after: number): Step[] {
   const at = Math.min(i + 1 + after, queue.length);
@@ -94,5 +97,5 @@ export function stepsLeft(queue: readonly Step[], i: number, p: FsrsParams): num
   // A new word that comes when the sentence returns is one more showing.
   const asked = (x: Versions, from: Position): number => { const n = goods(from); return n + (x.next?.brings && n > 1 ? 1 : 0); };
   const anew: Position = { state: 'new', step: 0, dueAt: null };
-  return queue.slice(i).reduce((n, x) => n + (x.kind === 'meet' ? Math.min(x.need ?? 1, SEEN_A_DAY) + ((x.need ?? 1) <= SEEN_A_DAY ? asked(x, anew) : 0) : x.kind === 'see' ? x.show + (x.then ? asked(x, x.schedule) : 0) : x.kind === 'bring' ? 1 + goods(x.schedule) : asked(x, x.schedule)), 0);
+  return queue.slice(i).reduce((n, x) => n + (x.kind === 'meet' ? (x.first ? asked(x, anew) : Math.min(x.need ?? 1, SEEN_A_DAY) + ((x.need ?? 1) <= SEEN_A_DAY ? asked(x, anew) : 0)) : x.kind === 'see' ? x.show + (x.then ? asked(x, x.schedule) : 0) : x.kind === 'bring' ? 1 + goods(x.schedule) : asked(x, x.schedule)), 0);
 }

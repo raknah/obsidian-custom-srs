@@ -26,10 +26,16 @@ export interface Language {
   now: boolean;
   /** On the side, while it is learnt now. `since`: the day you put it there; words added from then on are still offered. */
   aside?: Aside & { on: boolean };
+  /** Where in its course you begin: the sentence's id, and its place for when the file no longer has it. What stands before it is never offered. */
+  begin?: { id: string; at: number };
+  /** New sentences are asked from their English before you have seen them. Not set: on once you begin further on. */
+  askFirst?: boolean;
 }
+/** Is a new sentence asked before it is shown? DEFAULT: where you say you know part of the course. */
+export const asksFirst = (l: Pick<Language, 'begin' | 'askFirst'>): boolean => l.askFirst ?? !!l.begin;
 /** `recall`: a card is due when it is predicted to be known less well than this. `minutes`: its own share of a day. */
 export interface Aside { recall: number; minutes: number; since: string }
-export const DEFAULT_ASIDE = Object.freeze({ recall: 0.8, minutes: 5 });
+const DEFAULT_ASIDE = Object.freeze({ recall: 0.8, minutes: 5 });
 
 /** Put on the side, or learnt as usual again: your target and minutes are kept, and the day is that of the change. */
 export function putAside(l: Language, on: boolean, today: string): Language {

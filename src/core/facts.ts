@@ -67,7 +67,7 @@ export function factCard(c: NoteCard): FactCard {
 
 // ---- the fold ----------------------------------------------------------------------------------------------------------
 
-export const emptyFacts = (): FactState => ({ facts: {}, keys: {}, reviews: {}, flags: {} });
+const emptyFacts = (): FactState => ({ facts: {}, keys: {}, reviews: {}, flags: {} });
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 function cardOf(x: unknown): (FactCard & { note?: string }) | null {
@@ -394,7 +394,7 @@ const GREEK = Object.fromEntries('alpha α beta β gamma γ delta δ epsilon ε 
 const small = (s: string, from: string, to: string) => ([...s].every((c) => from.includes(c)) ? [...s].map((c) => [...to][[...from].indexOf(c)]).join('') : null);
 
 /** Maths for a list, where nothing is typeset: `$\lambda_h$` reads λₕ. A reading aid, not a translation. */
-export function plainMath(tex: string): string {
+function plainMath(tex: string): string {
   let s = tex.replace(/\\(?:left|right|displaystyle|quad|qquad|limits|[,;!: ])/g, ' ');
   for (let i = 0; i < 4; i++) s = s.replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2').replace(/\\sqrt\{([^{}]*)\}/g, '√($1)').replace(/\\(?:text|math\w+|operatorname|hat|bar|vec|dot|tilde)\s*\{([^{}]*)\}/g, '$1');
   return s.replace(/\\([A-Za-z]+)/g, (_, w: string) => GREEK[w] ?? w)

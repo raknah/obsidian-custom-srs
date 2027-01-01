@@ -11,12 +11,12 @@ import type { NoteCard } from '../core/notecards.ts';
 const num = (n: number) => n.toLocaleString('en');
 const noteOf = (path: string) => path.split('/').pop()!.replace(/\.md$/u, '');
 /** A deck's name as you read it: a tag without its dashes. */
-export const deckName = (id: string, by: 'folders' | 'tags'): string => (id ? (by === 'tags' ? id.replace(/-/g, ' ').replace(/^./u, (c) => c.toUpperCase()) : id) : by === 'tags' ? 'No tag' : 'In no folder');
+const deckName = (id: string, by: 'folders' | 'tags'): string => (id ? (by === 'tags' ? id.replace(/-/g, ' ').replace(/^./u, (c) => c.toUpperCase()) : id) : by === 'tags' ? 'No tag' : 'In no folder');
 /** Rows drawn at once; the rest on request, so a deck of a thousand opens at once. */
 const PAGE = 60;
 const ASIDE: [AsideReason, string, string][] = [['basic', 'Too basic for you now', 'You would answer these without thinking'], ['check', 'The answer may be wrong', 'Correct the note, then ask again'], ['mine', 'Set aside by you', '']];
 
-export async function saveFacts(v: SrsView, patch: Partial<FactSettings>): Promise<void> {
+async function saveFacts(v: SrsView, patch: Partial<FactSettings>): Promise<void> {
   const p = v.plugin;
   p.data.facts = { ...p.data.facts, ...patch };
   await p.saveSettings();

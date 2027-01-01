@@ -12,11 +12,11 @@
 import { ItemView, type Menu, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
 import { FLAGS } from '../core/replay.ts';
 import type CanvasSrsPlugin from './main.ts';
-import { checkSentence, exposedForms, fromEnglish, makesNow, paramsOf, pickPictures, previewRatings, recallOf, gapInSentence, scheduleCard, type Grade, type Elsewhere, type QueueCard, without } from '../core/language.ts';
+import { checkSentence, exposedForms, fromEnglish, makesNow, MORE, paramsOf, pickPictures, previewRatings, recallOf, gapInSentence, scheduleCard, type Grade, type Elsewhere, type QueueCard, without } from '../core/language.ts';
 import { lookupWord } from '../core/media.ts';
 import { chat, opinionPrompt, parseSentences, sentencePrompt, translate } from '../core/sentences.ts';
 import { setMemory } from '../core/note-text.ts';
-import { glossWithout, type Concept, type Language } from '../core/vocab.ts';
+import { asideOf, glossWithout, type Concept, type Language } from '../core/vocab.ts';
 import { modelHere, obsidianHttp } from './language.ts';
 import { MakeCards } from './make-cards.ts';
 import type { ToMake } from '../core/make-sentence.ts';
@@ -100,6 +100,12 @@ export class VocabView extends ItemView {
       // Not in a tab Obsidian restored at start-up: only you open the microphone.
       mic: { on: () => this.begun && this.plugin.vocabSettings().mic, shows: () => this.plugin.vocabSettings().saidShows, set: (mic) => { this.plugin.data.vocab = { ...this.plugin.data.vocab, mic }; void this.plugin.saveSettings(); } },
       keepGoing: async (code) => { await this.plugin.keepGoing({ words: true, lang: code }); this.start('sentences', code); },
+      // Within Learn their words come too, and Learn goes on as it was asked to.
+      more: async (code) => {
+        const learn = this.learning, lang = this.only, then = this.then;
+        await this.lc.more(code, learn ? 'both' : 'sentences');
+        if (learn) this.start('review', lang, { then }); else this.start('sentences', code);
+      },
       after: () => this.afterSentences(), openNote: (path) => void this.plugin.openNoteAt(path, 1),
     });
   }
@@ -197,8 +203,10 @@ export class VocabView extends ItemView {
 
   /** The sentences you left undone on your last day of study are before you: Learn begins with them, and goes on by itself. */
   private owing: (() => void) | null = null;
+  /** The sentences on screen are part of Learn. */
+  private learning = false;
   private start(mode: Mode, lang?: string, opts?: VocabStart, paid = false): void {
-    this.first = null; this.owing = null;
+    this.first = null; this.owing = null; this.learning = false;
     if (opts?.make) { this.course.stop(); this.words('review', lang, opts, this.toMake(lang)); return; }
     if (opts?.extra && lang) { this.course.stop(); this.words('review', lang, opts); return; }
     const owed = mode === 'review' && !paid ? this.toMake(lang, true) : [];
@@ -207,7 +215,7 @@ export class VocabView extends ItemView {
     if (langs.length) {
       const [one, ...rest] = langs;
       this.start('sentences', one.code, opts);
-      this.only = lang;
+      this.only = lang; this.learning = true;
       this.first = { langs: rest, go: () => this.words('review', lang, opts) };
       return;
     }
@@ -739,7 +747,7 @@ export class VocabView extends ItemView {
     const held = this.plugin.heldBack(w, this.only).words;
     if (held) body.createEl('p', { cls: 'csrs-sub', text: `${held.toLocaleString('en')} more ${held === 1 ? 'waits' : 'wait'} behind your daily minutes.` });
     else if (w.waiting) body.createEl('p', { cls: 'csrs-sub', text: `${w.waiting.toLocaleString('en')} more can wait for another day.`, attr: { title: 'Not asked today: a card of the same word came up, or the day has its new words' } });
-    const foot = card.createDiv({ cls: 'csrs-vfoot is-center' });
+    const foot = card.createDiv({ cls: 'csrs-vfoot is-center' }), side = this.lc.foreign.find((l) => l.code === this.only && w.more[l.code]?.length);
     if (this.then) {
       const t = this.then;
       keyButton(foot, 'mod-cta csrs-primary', t.label, 'Enter', () => this.goOn(t));
@@ -748,7 +756,14 @@ export class VocabView extends ItemView {
       const lang = this.only, then = this.then;
       void this.plugin.keepGoing({ words: true, lang }).then(() => this.start('review', lang, { then }));
     };
-    const side = this.lc.foreign.find((l) => l.code === this.only && w.more[l.code]?.length);
+    // Beyond the recommended number: a language on the side only where the session was about it.
+    const further = this.mode !== 'review' ? [] : this.lc.foreign.filter((l) => l.now && (this.only ? l.code === this.only : !asideOf(this.lc.settings, l.code)) && (w.ahead[l.code]?.sentences || w.ahead[l.code]?.words));
+    for (const l of further) {
+      const { sentences, words } = w.ahead[l.code], then = this.then, lang = this.only;
+      const b = foot.createEl('button', { text: `${Math.min(MORE, sentences || words)} ${asideOf(this.lc.settings, l.code) ? 'new' : 'more'}${further.length > 1 || side ? ` ${l.name}` : ''}`, attr: { title: 'New sentences and words, beyond what is recommended for a day' } });
+      b.onclick = () => void this.lc.more(l.code).then(() => this.start('review', lang, { then }));
+    }
+
     if (side && this.mode === 'review') foot.createEl('button', { text: `More ${side.name}`, attr: { title: 'Those you have most likely forgotten first' } }).onclick = () => this.start('review', side.code, { extra: true, then: this.then });
     if (this.lc.foreign.length) foot.createEl('button', { text: 'Practise sentences' }).onclick = () => this.start('practice');
     if (Platform.isMobile && this.history.length) foot.createEl('button', { text: 'Undo' }).onclick = () => void this.undo();

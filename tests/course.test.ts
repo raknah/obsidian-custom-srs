@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SrsEvent } from '../src/core/log.ts';
-import { courseCard, courseNext, parseCourse } from '../src/core/course.ts';
+import { courseCard, courseLeft, parseCourse } from '../src/core/course.ts';
 import { languageToday, replayLanguage, scheduleCard } from '../src/core/language.ts';
 import { DEFAULT_VOCAB, type VocabSettings } from '../src/core/vocab.ts';
 
@@ -33,7 +33,7 @@ test('course: an entry adds one word or one structure, not both and not nothing'
 });
 
 test("course: next in file order, up to the day's number, those met today counted", () => {
-  const c = parseCourse(FILE, 'el'), ids = (evs: SrsEvent[], k: number) => courseNext(c, replayLanguage(evs), '2026-12-26', k).map((x) => x.id);
+  const c = parseCourse(FILE, 'el'), ids = (evs: SrsEvent[], k: number) => languageToday(replayLanguage(evs), [], { ...S, newSentences: k }, '2026-12-26', undefined, undefined, undefined, null, {}, new Map([['el', { course: c, basic: new Set<string>() }]])).meet.el.map((x) => x.id);
   assert.deepEqual(ids([], 2), ['1', '2']);
   assert.deepEqual(ids([met('1', 'Πίνω νερό.', '2026-12-26')], 2), ['2']);
   assert.deepEqual(ids([met('1', 'Πίνω νερό.', '2026-12-25')], 2), ['2', '3']);
@@ -42,7 +42,7 @@ test("course: next in file order, up to the day's number, those met today counte
 
 test('course: a sentence you already saved yourself is not offered', () => {
   const saved = ev('sentence.saved', '2026-12-20', { card: 's:el:abc', lang: 'el', text: 'Πίνω  νερό.', source: 'mine' });
-  assert.deepEqual(courseNext(parseCourse(FILE, 'el'), replayLanguage([saved]), '2026-12-26', 1).map((x) => x.id), ['2']);
+  assert.deepEqual(courseLeft(parseCourse(FILE, 'el'), replayLanguage([saved])).map((x) => x.id), ['2', '3']);
 });
 
 test('course: a met sentence is a new sentence card at once, two Goods graduate it, and undo gives the sentence back', () => {
@@ -62,7 +62,7 @@ test('course: met on two devices before they synced is one card, with the first 
 
 test('course: corrected text keeps the card', () => {
   const c = parseCourse(FILE.replace('Πίνω νερό.', 'Πίνω το νερό.'), 'el');
-  assert.deepEqual(courseNext(c, replayLanguage([met('1', 'Πίνω νερό.', '2026-12-25')]), '2026-12-26', 1).map((x) => x.id), ['2']);
+  assert.deepEqual(courseLeft(c, replayLanguage([met('1', 'Πίνω νερό.', '2026-12-25')])).map((x) => x.id), ['2', '3']);
 });
 
 test('course: the pronunciation follows the same rule, apart from the meanings', () => {

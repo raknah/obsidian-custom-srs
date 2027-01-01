@@ -72,11 +72,27 @@ export function parseCourse(json: string, lang: string): Course {
 
 export const courseCard = (lang: string, id: string): string => `s:${lang}:c-${id}`;
 
-/** The sentences to meet next: in the file's order, up to the day's number less those met today. */
-export function courseNext(c: Course, st: LanguageState, today: string, perDay: number): CourseItem[] {
-  const mine = Object.values(st.sentences).filter((s) => s.lang === c.lang);
-  const left = perDay - mine.filter((s) => s.source === 'course' && s.at.slice(0, 10) === today).length;
-  if (left <= 0) return [];
-  const have = new Set(mine.map((s) => plainSentence(s.text)));
-  return c.items.filter((x) => !st.sentences[courseCard(c.lang, x.id)] && !have.has(plainSentence(x.text))).slice(0, left);
+/** How many sentences stand before the one you begin with. One that has left the file is found by its place. */
+export function passedOver(c: Course, begin: { id: string; at: number } | undefined): number {
+  if (!begin) return 0;
+  const i = c.items.findIndex((x) => x.id === begin.id);
+  return i >= 0 ? i : Math.min(c.items.length, Math.max(0, Math.floor(begin.at) || 0));
+}
+
+/** The sentences you have not met, in the file's order. `from`: so many at its beginning are passed over. */
+export function courseLeft(c: Course, st: LanguageState, from = 0): CourseItem[] {
+  const have = new Set(Object.values(st.sentences).filter((s) => s.lang === c.lang).map((s) => plainSentence(s.text)));
+  return c.items.filter((x, i) => i >= from && !st.sentences[courseCard(c.lang, x.id)] && !have.has(plainSentence(x.text)));
+}
+/** How many of the course you met on a day. */
+export const courseMetOn = (c: Course, st: LanguageState, on: string): number => Object.values(st.sentences).filter((s) => s.lang === c.lang && s.source === 'course' && s.at.slice(0, 10) === on).length;
+
+/** Where you can begin: every so many sentences one to judge by, the longest of the next few. The first is the beginning. */
+export function startingPoints(c: Course, every = 200): { item: CourseItem; at: number }[] {
+  const out: { item: CourseItem; at: number }[] = [];
+  for (let i = 0; i < c.items.length; i += every) {
+    const at = i && c.items.slice(i, i + 10).reduce((best, x, k, few) => (x.text.length > few[best].text.length ? k : best), 0) + i;
+    out.push({ item: c.items[at], at });
+  }
+  return out;
 }

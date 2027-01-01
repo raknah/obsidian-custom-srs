@@ -62,7 +62,7 @@ const settled = () => new Promise((r) => setTimeout(r, 5));
 
 async function run(w: Awaited<ReturnType<typeof greek>>) {
   const el = page(), played: string[] = [], calls: string[] = [], voiced: ((() => void) | null)[] = [];
-  const s = new SentenceSession({ lc: w.lc, redraw: () => { el.empty(); s.draw(el); }, play: (f: string) => { played.push(f); }, stop() {}, close: () => { calls.push('close'); }, refresh() {}, keepGoing: async () => { calls.push('keep going'); }, voice: (_: El, again: (() => void) | null) => { voiced.push(again); } });
+  const s = new SentenceSession({ lc: w.lc, redraw: () => { el.empty(); s.draw(el); }, play: (f: string) => { played.push(f); }, stop() {}, close: () => { calls.push('close'); }, refresh() {}, keepGoing: async () => { calls.push('keep going'); }, more: async () => { calls.push('more'); }, voice: (_: El, again: (() => void) | null) => { voiced.push(again); } });
   await s.start(EL);
   const box = () => el.querySelector('textarea')!;
   const press = async (key: string, more: Record<string, unknown> = {}) => {
@@ -86,7 +86,7 @@ test('session: one new sentence, answered well: met, Good, Good, done', async ()
   for (let i = 0; i < 5; i++) await s.press('Enter');
   assert.deepEqual(w.events.map((e) => [e.type, e.data.rating]), [['sentence.met', undefined], ['vocab.review', 3], ['vocab.review', 3]]);
   assert.match(text(s.el), /Sentences done/); assert.match(text(s.el), /1 new/); assert.equal(s.s.progress(), null);
-  await s.press('Enter'); assert.equal(w.events.length, 3); // nothing left to answer
+  await s.press('Enter'); assert.equal(w.events.length, 3); assert.deepEqual(s.calls, ['more']); // nothing left to answer: on to more, which logs nothing
 });
 
 test('session: Shift+Enter is "not yet" and the sentence is shown whole again; on a new one it does nothing', async () => {
@@ -163,11 +163,11 @@ test('session: where it stands counts the returns to come', async () => {
   assert.equal(s.s.progress().detail, '1 of 6'); await s.press('Enter'); assert.equal(s.s.progress().detail, '2 of 6');
 });
 
-test('session: nothing to do says why: no file, a broken one, all met, or the rest tomorrow', async () => {
+test('session: nothing to do says why: no file, a broken one, all met, or the day\'s number', async () => {
   const none = await greek(); none.disk.delete(FILE_AT); assert.match(text((await run(none)).el), /l\/greek-course\.json/);
   const broken = await greek(); broken.disk.set(FILE_AT, '{'); assert.match(text((await run(broken)).el), /could not be read/);
   const w = await greek({}, one), s = await run(w); for (let i = 0; i < 5; i++) await s.press('Enter');
-  assert.match(text((await run(w)).el), /tomorrow/);
+  assert.match(text((await run(w)).el), /the 1 recommended for a day/);
 });
 
 test('session: sentences behind the daily minutes are named, with a way to go on', async () => {
@@ -175,7 +175,7 @@ test('session: sentences behind the daily minutes are named, with a way to go on
   await w.p.engine.logOther(['1', '2', '3'].flatMap((id) => [{ type: 'sentence.met', unit: null, data: { card: `s:el:c-${id}`, lang: 'el', text: id, english: id } }, ...[3, 3].map((rating) => ({ type: 'vocab.review', unit: null, data: { card: `s:el:c-${id}`, rating, seen: 1 } }))]));
   w.p.engine.today = () => '2027-03-01'; w.p.engine.nowIso = () => '2027-03-01T12:00:00'; await w.look();
   const s = await run(w); await s.press('Enter'); await s.press('Enter');
-  assert.match(text(s.el), /2 more wait behind your daily minutes/); s.el.button('Keep going').fire('click'); assert.deepEqual(s.calls, ['keep going']);
+  assert.match(text(s.el), /2 more wait behind your daily minutes/); await s.press('Enter'); assert.deepEqual(s.calls, ['keep going']);
 });
 
 // ---- Learn and the panel ---------------------------------------------------------------------------------------------

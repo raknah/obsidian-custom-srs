@@ -141,11 +141,16 @@ The film was made before sentences had four ratings. Its microphone is [added se
 - **A new sentence** is shown whole a few times before you are asked: its English, and the sentence with the sound and meaning of each word under it. Repeat it aloud. You can also write it. **Enter** goes on. The dots at the top count: twice for a sentence made of words you have met, once more for each new word, at most five times, and three in a day.
 - **Then only the English is shown.** Say it first. **Tab** gives you the next word if you are stuck. **Enter** shows the sentence and puts dots under what you wrote differently.
 - **Rate it**: **1** Again, **2** Hard, **3** or **Enter** Good, **4** Easy. *After 5* on a button means after five other sentences, *8d* in eight days. After *Again* you see it whole twice more first.
+- **Tab** (*I know it*) while a sentence is shown whole skips the other showings: the English is asked next.
 - **The words change.** A sentence you can say comes back with another word in it: *Πίνω καφέ*, then *Πίνω νερό*. A word you have not met is underlined and shown first. 33 of the Greek sentences do this so far.
 - **Press a word** to see what it is and the sentences you know it from.
 - **Cmd/Ctrl + Z**, or the arrow at the top, takes back the last step. The key works while the line is empty. **Esc** closes.
 
-What you write is compared, not graded, and not saved. Spelling that sounds the same is not marked, also when the same sounds are cut into other words, and nor are the names the file lists. On the Sentences page you set how many new sentences you get a day, how often you see one before you are asked, and whether the words change. *Word by word* and *Pronunciation* there turn off the lines under each word. Sentences share the daily minutes of your words.
+What you write is compared, not graded, and not saved. Spelling that sounds the same is not marked, also when the same sounds are cut into other words, and nor are the names the file lists. On the Sentences page you set how many new sentences are recommended for a day, how often you see one before you are asked, and whether the words change. *Word by word* and *Pronunciation* there turn off the lines under each word. Sentences share the daily minutes of your words.
+
+**More than the day's number.** When the day's new sentences are done, the last card and the Sentences page offer **10 more**: **Enter** takes them, **Esc** closes. There is no upper limit, and tomorrow starts at your number again. What is due comes first. Everything you meet comes back, so a day of 50 makes the next days longer.
+
+**If you know some of the language already**, press *Where you begin* on the Sentences page. It lists one sentence of every 200: choose the first you could not say at once. What stands before it is never offered as new, and you can change it at any time. From then on a new sentence is asked in English before you have seen it. Turn that on or off yourself with *Ask me first*. *Easy* puts the sentence days away; after *Again* it is shown whole like any new one, and nothing counts as forgotten.
 
 Good to know about the Greek file:
 
@@ -205,6 +210,7 @@ For a language you only want to keep. On its page choose *⋯ > Put on the side*
 - **Due** is then only what you are about to forget, at most 5 minutes a day, after your other languages.
 - **Everything else** waits under *More* on the language's page, without a number and not on Today. Every answer there counts.
 - **New words** come only if you add them.
+- **New sentences** of a course come only when you ask for ten of them.
 
 *⋯ > Learn as usual* goes back. Your history does not change either way. The two values, 0.80 and 5 minutes, are in Settings under the language.
 

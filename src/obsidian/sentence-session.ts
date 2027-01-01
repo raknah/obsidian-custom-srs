@@ -5,18 +5,18 @@
  *
  * Keys: Enter goes on (whole: next; English: show; answer: Good). 1 to 4 rate an answer; Shift+Enter is Again. Tab on the English
  * side: the next word. Cmd+Enter: hear it, never on the English side. Cmd+Z: the last step back, if the box is empty. Esc closes. Space is Enter where there is
- * no box. ⌘. stops the microphone for this sentence. The line, by hand and by microphone: said-line.ts. A returning sentence said right shows itself; anything else waits for Enter. How often and how fast it is said: `voice.ts`. What you said is compared and shown, never rated and never logged.
+ * no box. Tab on a sentence shown whole: you know it, so it is asked next. ⌘. stops the microphone for this sentence. The line, by hand and by microphone: said-line.ts. A returning sentence said right shows itself; anything else waits for Enter. How often and how fast it is said: `voice.ts`. What you said is compared and shown, never rated and never logged.
  */
 import { Notice, Platform } from 'obsidian';
 import type { LanguageCards } from './language.ts';
-import { paramsOf, recallOf, scheduleCard, showings, type Elsewhere, type Grade, without } from '../core/language.ts';
+import { paramsOf, recallOf, MORE, scheduleCard, showings, type Elsewhere, type Grade, without } from '../core/language.ts';
 import { gapLabel, type FsrsParams } from '../core/steps.ts';
 import { compareHeard, saidWhole } from '../core/heard.ts';
 import type { EarParts } from './ear.ts';
 import { SaidLine } from './said-line.ts';
 import { courseCard, type SoundRules } from '../core/course.ts';
-import { afterShowing, previewSentence, putBack, returnAfter, stepsLeft, whatFollows, type Step } from '../core/sentence-steps.ts';
-import type { Language } from '../core/vocab.ts';
+import { afterShowing, isAsked, previewSentence, putBack, returnAfter, stepsLeft, whatFollows, type Step } from '../core/sentence-steps.ts';
+import { asideOf, type Language } from '../core/vocab.ts';
 import type { Keys, Row } from '../core/keys.ts';
 import { AS_TYPED, icon, keepInView, keyButton, letterOf, ratingRow } from './parts.ts';
 
@@ -38,6 +38,8 @@ export interface SentenceHost {
   mic?: { on(): boolean; shows(): boolean; set(on: boolean): void; parts?: EarParts };
   /** The daily minutes start again from now, and so does the session. */
   keepGoing(code: string): Promise<void>;
+  /** Ten new sentences more today, and the session with them. */
+  more(code: string): Promise<void>;
 }
 
 /** The voice has ended: its echo in the room is not your. And: said right and unchanged for so long, it is an answer. */
@@ -125,7 +127,7 @@ export function knownSentence(el: HTMLElement, s: { x: { text: string; english: 
   if (s.x.english) t.createDiv({ cls: 'csrs-known-en', text: s.x.english, attr: { lang: base, dir: 'auto' } });
 }
 
-interface Past { queue: Step[]; i: number; events: string[]; kind: 'met' | 'seen' | 'asked' | 'brought'; card: string }
+interface Past { queue: Step[]; i: number; events: string[]; kind: 'met' | 'knew' | 'seen' | 'asked' | 'brought'; card: string }
 
 export class SentenceSession {
   private readonly h: SentenceHost;
@@ -170,7 +172,7 @@ export class SentenceSession {
   }
 
   /** The tab closes, or shows something else. */
-  stop(): void { this.said.close(); window.clearTimeout(this.sure); this.starts++; this.queue = []; this.i = 0; this.past = []; this.h.stop(); }
+  stop(): void { this.further = null; this.said.close(); window.clearTimeout(this.sure); this.starts++; this.queue = []; this.i = 0; this.past = []; this.h.stop(); }
 
   /** Nothing said yet to the sentence on screen. */
   private fresh(): void { window.clearTimeout(this.sure); this.said.next(); this.shown = false; this.help = 0; this.word = null; this.shownAt = Date.now(); }
@@ -184,7 +186,7 @@ export class SentenceSession {
     if (!s && this.h.after?.()) return;
     this.h.redraw();
     this.h.refresh();
-    if (s && s.kind !== 'ask') this.hear(); else this.said.listen(!!s);
+    if (s && !isAsked(s)) this.hear(); else this.said.listen(!!s);
   }
 
   /** Answered or shown on another device meanwhile: not again here. The sentence you are at stays. */
@@ -209,11 +211,12 @@ export class SentenceSession {
   private now(): { text: string; english: string; audio?: string; gloss?: string[]; ipa?: string[]; words?: (string | null)[]; open: boolean } | null {
     const s = this.queue[this.i];
     if (!s) return null;
-    return s.kind === 'meet' ? { ...s.item, open: true } : { ...this.h.lc.courseText(s.card, s.swap)!, open: s.kind !== 'ask' || this.shown };
+    return s.kind === 'meet' ? { ...s.item, open: !s.first || this.shown } : { ...this.h.lc.courseText(s.card, s.swap)!, open: s.kind !== 'ask' || this.shown };
   }
 
   /** Into the card the view has made. */
   draw(card: HTMLElement): void {
+    this.further = null;
     const { lc } = this.h, lang = this.lang, x = this.now();
     if (!lang || (this.busy && !this.queue.length)) return;
     card.addClass('is-sentence');
@@ -226,7 +229,7 @@ export class SentenceSession {
     const rules = lc.courseOf(lang.code)?.rules ?? PLAIN, base = lc.settings.base.code;
     this.mark = null;
     const typed = this.said.text, type = (t: string) => this.said.typed(t);
-    const step = this.queue[this.i], whole = step.kind !== 'ask', under = { ...lc.underWords(x), words: x.words, fresh: step.kind === 'bring' ? step.swap : undefined, onWord: (key: string) => { this.word = this.word === key ? null : key; this.drawWord(card); } };
+    const step = this.queue[this.i], whole = !isAsked(step), under = { ...lc.underWords(x), words: x.words, fresh: step.kind === 'bring' ? step.swap : undefined, onWord: (key: string) => { this.word = this.word === key ? null : key; this.drawWord(card); } };
     if (whole) {
       body.createDiv({ cls: 'csrs-say-en', text: x.english, attr: { lang: base, dir: 'auto' } });
       const p = body.createDiv({ cls: 'csrs-say', attr: { lang: lang.code, dir: lang.dir } });
@@ -240,22 +243,24 @@ export class SentenceSession {
     // One row: the voice on the left; on the right what goes on, always in the same place.
     const foot = card.createDiv({ cls: 'csrs-vfoot' });
     if (x.audio) this.h.voice(foot, x.open ? () => this.hear() : null, '⌘↵');
-    foot.toggleClass('is-next', x.open && step.kind !== 'ask');
-    if (step.kind !== 'ask' || !x.open) this.said.drawKeyboard(foot);
+    foot.toggleClass('is-next', x.open && whole);
+    if (whole || !x.open) this.said.drawKeyboard(foot);
     if (!x.open) keyButton(foot, 'csrs-quiet csrs-later', 'Next word', '⇥', () => this.nextWord());
-    if (step.kind === 'ask' && x.open) this.ratings(foot, step);
+    if (this.spare()) keyButton(foot, 'csrs-quiet csrs-later', 'I know it', '⇥', () => void this.enough()).title = 'It is not shown again: you are asked for it next';
+    if (!whole && x.open) this.ratings(foot, step);
     else keyButton(foot, 'mod-cta csrs-primary', x.open ? 'Next' : 'Show', '↵', () => void this.act());
     this.drawWord(card);
   }
 
   /** Under each rating what it does: it returns after so many others in this session, or in so many days. */
-  private ratings(foot: HTMLElement, s: Step & { kind: 'ask' }): void {
-    const { lc } = this.h, p = previewSentence(s.schedule, lc.nowIso(), this.params(), lc.state().reviews[s.card] ?? [], this.queue.length - this.i - 1);
+  private ratings(foot: HTMLElement, s: Step): void {
+    const { lc } = this.h, fresh = s.kind === 'meet', schedule = fresh ? scheduleCard(lc.today(), [], this.params()) : s.schedule;
+    const p = previewSentence(schedule, lc.nowIso(), this.params(), fresh ? [] : lc.state().reviews[s.card] ?? [], this.queue.length - this.i - 1);
     const when = {} as Record<Grade, string>, more: Partial<Record<Grade, string>> = {};
     for (const g of [1, 2, 3, 4] as Grade[]) {
       const x = p[g];
       when[g] = 'minutes' in x ? gapLabel(x.minutes) : x.after ? `after ${x.after}` : 'next';
-      if ('after' in x) more[g] = g === 1 ? 'You see it whole twice more, then you are asked again' : 'It returns in this session';
+      if ('after' in x) more[g] = g === 1 ? (fresh ? 'It is new to you: you see it whole again before you are asked' : 'You see it whole twice more, then you are asked again') : 'It returns in this session';
     }
     ratingRow(foot, when, (g) => void this.act(g), { good: '↵', more });
   }
@@ -263,7 +268,7 @@ export class SentenceSession {
   /** One more word of the answer: enough to go on by yourself. After the last one the answer is there. */
   private nextWord(): void {
     const s = this.queue[this.i], x = this.now();
-    if (s?.kind !== 'ask' || !x || this.shown || this.busy) return;
+    if (!isAsked(s) || !x || this.shown || this.busy) return;
     if (++this.help >= x.text.split(/\s+/).length) { void this.act(); return; }
     this.h.redraw();
   }
@@ -272,7 +277,7 @@ export class SentenceSession {
   private seenDots(card: HTMLElement): void {
     const s = this.queue[this.i], { lc } = this.h, rec = s.kind === 'see' ? lc.state().sentences[s.card] : null;
     if (s.kind === 'bring') { this.tools(card)?.createSpan({ cls: 'csrs-new-word', text: 'New word' }); return; }
-    if (s.kind === 'ask' || rec?.asked) return;
+    if (isAsked(s) || rec?.asked) return;
     const n = (rec?.seen ?? 0) + 1, all = rec ? n - 1 + showings(rec, lc.settings.seenFirst) : lc.showingsOf(this.lang!.code, this.now()!.text);
     if (all < 2) return;
     const tools = this.tools(card);
@@ -322,33 +327,40 @@ export class SentenceSession {
     const s = this.queue[this.i], x = this.now();
     window.clearTimeout(this.sure);
     if (!s || !x) return;
-    if (s.kind === 'ask' && this.shown) { this.h.redraw(); return; } // the last words, after Enter
+    if (isAsked(s) && this.shown) { this.h.redraw(); return; } // the last words, after Enter
     this.mark?.();
     // Right, and nothing more for a moment: it shows itself. A pause to think is no answer, so anything else waits for you.
-    if (heard && s.kind === 'ask' && this.h.mic?.shows() && saidWhole(x.text, this.said.text, this.lang!.code, this.h.lc.courseOf(this.lang!.code)?.rules ?? PLAIN)) this.sure = window.setTimeout(() => { if (this.queue[this.i] === s && !this.shown) void this.act(); }, SURE);
+    if (heard && isAsked(s) && this.h.mic?.shows() && saidWhole(x.text, this.said.text, this.lang!.code, this.h.lc.courseOf(this.lang!.code)?.rules ?? PLAIN)) this.sure = window.setTimeout(() => { if (this.queue[this.i] === s && !this.shown) void this.act(); }, SURE);
   }
 
   private drawEnd(card: HTMLElement, lang: Language): void {
-    const { lc } = this.h, course = lc.courseOf(lang.code);
+    const { lc } = this.h, course = lc.courseOf(lang.code), { sentences: more, sentencesToday: today } = lc.todayWork().ahead[lang.code] ?? { sentences: 0, sentencesToday: 0 };
+    const per = asideOf(lc.settings, lang.code) ? 0 : lc.settings.newSentences;
     const body = card.createDiv({ cls: 'csrs-vbody' }).createDiv({ cls: 'csrs-finish' });
     const line = (t: string) => body.createEl('p', { cls: 'csrs-sub', text: t });
     body.createDiv({ cls: 'csrs-head', text: this.past.length ? 'Sentences done' : 'No sentences now' });
     if (this.past.length) {
       const of = (k: Past['kind']) => new Set(this.past.filter((p) => p.kind === k).map((p) => p.card));
-      const met = of('met'), asked = of('asked'), brought = this.past.filter((p) => p.kind === 'brought').length, seen = [...of('seen')].filter((c) => !met.has(c) && !asked.has(c)).length;
-      line([met.size ? `${met.size} new` : '', brought ? `${brought} new ${brought === 1 ? 'word' : 'words'} in one you know` : '', seen ? `${seen} seen again` : '', asked.size ? `${asked.size} from memory` : ''].filter(Boolean).join(', '));
+      const met = of('met'), knew = of('knew'), asked = new Set([...of('asked')].filter((c) => !knew.has(c))), brought = this.past.filter((p) => p.kind === 'brought').length, seen = [...of('seen')].filter((c) => !met.has(c) && !asked.has(c)).length;
+      line([met.size ? `${met.size} new` : '', knew.size ? `${knew.size} you knew` : '', brought ? `${brought} new ${brought === 1 ? 'word' : 'words'} in one you know` : '', seen ? `${seen} seen again` : '', asked.size ? `${asked.size} from memory` : ''].filter(Boolean).join(', '));
     }
     if (!course) line(`There is no course for ${lang.name} yet. It is read from ${lc.coursePath(lang)}.`);
     else if (!course.items.length) line(`${lc.coursePath(lang)} could not be read: ${course.problems[0] ?? 'it has no sentences'}.`);
-    else if (!lc.settings.newSentences) line('New sentences a day is set to none.');
-    else if (course.items.every((x) => lc.state().sentences[courseCard(lang.code, x.id)])) line('You have met every sentence of the course.');
-    else line('New ones come tomorrow.');
+    else if (!more) line('You have met every sentence of the course.');
+    else line(today > per ? `${today} new today${per ? `; ${per} ${per === 1 ? 'is' : 'are'} recommended` : ''}.` : per ? `That’s the ${per} recommended for a day.` : 'New ones come when you ask for them.');
     const held = lc.courseHeld(lang.code);
     if (held) line(`${held.toLocaleString('en')} more ${held === 1 ? 'waits' : 'wait'} behind your daily minutes.`);
-    const foot = card.createDiv({ cls: 'csrs-vfoot' });
-    if (held) foot.createEl('button', { text: 'Keep going', attr: { title: 'Your daily minutes start again from now' } }).onclick = () => void this.h.keepGoing(lang.code);
-    keyButton(foot, 'mod-cta csrs-primary', 'Close', Platform.isMobile ? '' : 'Esc', () => this.h.close());
+    const foot = card.createDiv({ cls: 'csrs-vfoot is-end' });
+    // What is due comes first; Enter takes the one that stands last.
+    const offers: [string, string, () => void][] = [];
+    if (more) offers.push([`${Math.min(MORE, more)} more`, 'New sentences, beyond what is recommended for a day', () => void this.h.more(lang.code)]);
+    if (held) offers.push(['Keep going', 'Your daily minutes start again from now', () => void this.h.keepGoing(lang.code)]);
+    this.further = offers.at(-1)?.[2] ?? null;
+    keyButton(foot, offers.length ? '' : 'mod-cta csrs-primary', 'Close', Platform.isMobile ? '' : 'Esc', () => this.h.close());
+    offers.forEach(([label, title, act], i) => { keyButton(foot, i === offers.length - 1 ? 'mod-cta csrs-primary' : '', label, i === offers.length - 1 && !Platform.isMobile ? '↵' : '', act).title = title; });
   }
+  /** What Enter does once the session is over. */
+  private further: (() => void) | null = null;
 
   /** The voice, where the sentence itself may be seen. */
   private hear(): void {
@@ -366,16 +378,31 @@ export class SentenceSession {
   /** On to the answer, or from it with a rating; Enter is Good. */
   private async act(g: Grade = 3): Promise<void> {
     const s = this.queue[this.i];
+    if (!s && !this.busy && g === 3) this.further?.();
     if (!s || this.busy) return;
-    if (s.kind === 'ask' && !this.shown) { window.clearTimeout(this.sure); this.shown = true; this.said.ear.settle(); this.said.listen(false); this.h.redraw(); this.hear(); return; }
-    if (s.kind !== 'ask' && g !== 3) return; // nothing was asked: it comes back anyway
+    if (isAsked(s) && !this.shown) { window.clearTimeout(this.sure); this.shown = true; this.said.ear.settle(); this.said.listen(false); this.h.redraw(); this.hear(); return; }
+    if (!isAsked(s) && g !== 3) return; // nothing was asked: it comes back anyway
+    await this.answer(s, g, false);
+  }
+
+  /** Shown whole, with more showings to come after this one: you may say that you know it. */
+  private spare(): boolean {
+    const s = this.queue[this.i], { lc } = this.h;
+    if (s?.kind === 'meet') return !s.first && lc.showingsOf(this.lang!.code, s.item.text) > 1;
+    return s?.kind === 'see' && showings(lc.state().sentences[s.card], lc.settings.seenFirst) > 1;
+  }
+  private async enough(): Promise<void> { const s = this.queue[this.i]; if (s && !this.busy && this.spare()) await this.answer(s, 3, true); }
+
+  private async answer(s: Step, g: Grade, enough: boolean): Promise<void> {
     this.h.stop();
     const { lc } = this.h, code = this.lang!.code, card = s.kind === 'meet' ? courseCard(code, s.item.id) : s.card;
-    await this.write('Not saved', () => s.kind === 'meet' ? lc.meetSentence(code, s.item) : s.kind === 'see' ? lc.seeSentence(code, card) : s.kind === 'bring' ? lc.bringWord(code, card, s.swap) : lc.review(card, g, Date.now() - this.shownAt, recallOf(s.schedule, lc.today()), s.swap), (evs) => {
+    const ms = Date.now() - this.shownAt, knew = s.kind === 'meet' && !!s.first && g > 1; // not known: an ordinary new sentence, and no failure
+    await this.write('Not saved', () => s.kind === 'meet' ? (knew ? lc.knewSentence(code, s.item, g, ms) : lc.meetSentence(code, s.item, enough)) : s.kind === 'see' ? lc.seeSentence(code, card, enough) : s.kind === 'bring' ? lc.bringWord(code, card, s.swap) : lc.review(card, g, ms, recallOf(s.schedule, lc.today()), s.swap), (evs) => {
       const { seenFirst } = lc.settings, st = lc.state(), rec = st.sentences[card];
       const schedule = scheduleCard(s.kind === 'meet' ? lc.today() : s.schedule.start, st.reviews[card] ?? [], this.params()), after = returnAfter(schedule, g);
-      const back = s.kind !== 'ask' || (rec && showings(rec, seenFirst)) ? rec && afterShowing(rec, seenFirst, lc.today(), schedule) : after === null ? null : { step: { kind: 'ask' as const, card, schedule }, after };
-      this.goOn(s.kind === 'meet' ? 'met' : s.kind === 'see' ? 'seen' : s.kind === 'bring' ? 'brought' : 'asked', card, evs.map((e) => e.id), whatFollows(s, back ?? null, g >= 3, schedule));
+      const asked = s.kind === 'ask' || knew;
+      const back = !asked || (rec && showings(rec, seenFirst)) ? rec && afterShowing(rec, seenFirst, lc.today(), schedule) : after === null ? null : { step: { kind: 'ask' as const, card, schedule }, after };
+      this.goOn(knew ? 'knew' : s.kind === 'meet' ? 'met' : s.kind === 'see' ? 'seen' : s.kind === 'bring' ? 'brought' : 'asked', card, evs.map((e) => e.id), whatFollows(knew && s.kind === 'meet' ? { kind: 'ask', card, schedule, next: s.next } : s, back ?? null, g >= 3, schedule));
     });
   }
 
@@ -416,8 +443,8 @@ export class SentenceSession {
   /** For the keyboard reminder: what `key` does now. `voice`: the keys of the voice. */
   keys(voice: Row[]): Keys {
     const s = this.queue[this.i], x = this.now(), undo: Row[] = this.past.length || this.said.undoes ? [['Undo', 'Mod+z']] : [], last: Row[] = [...undo, ['Close', 'Escape']];
-    if (!s || !x) return [last];
-    const on: Row[] = s.kind !== 'ask' ? [['Next', 'Enter']] : x.open ? [['Good', 'Enter'], ['Again', 'Shift+Enter'], ['Again, Hard, Good, Easy', '1..4']] : [['Show', 'Enter'], ['Next word', 'Tab']];
+    if (!s || !x) return [[...(this.further ? [['Go on', 'Enter']] as Row[] : []), ...last]];
+    const on: Row[] = !isAsked(s) ? [['Next', 'Enter'], ...(this.spare() ? [['I know it', 'Tab']] as Row[] : [])] : x.open ? [['Good', 'Enter'], ['Again', 'Shift+Enter'], ['Again, Hard, Good, Easy', '1..4']] : [['Show', 'Enter'], ['Next word', 'Tab']];
     return [on, [...(x.open && x.audio ? [['Hear it', 'Mod+Enter']] as Row[] : []), ...voice], this.said.keys(), last];
   }
 
@@ -431,8 +458,9 @@ export class SentenceSession {
       if (!e.repeat) { if (cmd) this.hear(); else void this.act(e.shiftKey ? 1 : 3); }
     }
     else if (cmd) return;
-    else if (/^[1-4]$/u.test(e.key) && !writing && this.shown && this.queue[this.i]?.kind === 'ask') { if (!e.repeat) void this.act(Number(e.key) as Grade); }
-    else if (e.key === 'Tab' && !e.shiftKey && t?.tagName !== 'BUTTON' && this.queue[this.i]?.kind === 'ask' && !this.shown) { if (!e.repeat) this.nextWord(); }
+    else if (/^[1-4]$/u.test(e.key) && !writing && this.shown && isAsked(this.queue[this.i])) { if (!e.repeat) void this.act(Number(e.key) as Grade); }
+    else if (e.key === 'Tab' && !e.shiftKey && t?.tagName !== 'BUTTON' && isAsked(this.queue[this.i]) && !this.shown) { if (!e.repeat) this.nextWord(); }
+    else if (e.key === 'Tab' && !e.shiftKey && t?.tagName !== 'BUTTON' && this.spare()) { if (!e.repeat) void this.enough(); }
     else if (e.key === 'Escape' && this.word) { this.word = null; this.h.redraw(); }
     else if (e.key === 'Escape') this.h.close();
     else if (e.key === ' ' && !writing && t?.tagName !== 'BUTTON') { if (!e.repeat) void this.act(); }

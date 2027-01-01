@@ -8,10 +8,10 @@ import { addCredits, PicturePicker } from './picture-picker.ts';
 import { addPictures } from '../core/note-text.ts';
 import { plainEnglish } from '../core/new-word.ts';
 import { courseCard } from '../core/course.ts';
-import { languageForecast, makesNow, SEEN_A_DAY } from '../core/language.ts';
+import { languageForecast, makesNow, MORE, SEEN_A_DAY } from '../core/language.ts';
 import { modelHere } from './language.ts';
 import { ownPage } from './page-own.ts';
-import { asideOf, inWordSet, putAside, wordSetsOf, type Language, type VocabSettings, type WordSet } from '../core/vocab.ts';
+import { asideOf, asksFirst, inWordSet, putAside, wordSetsOf, type Language, type VocabSettings, type WordSet } from '../core/vocab.ts';
 
 /** The language shown: the one you last chose while it is being learnt, otherwise the first. */
 export function shownLanguage(v: SrsView): Language | null {
@@ -64,8 +64,10 @@ export function languagesPage(v: SrsView, el: HTMLElement): void {
   }
   if (!p.running()) {
     if (!n) keepGoing(hero, p.heldBack(w, l.code).words, 'card', () => void p.keepGoing({ words: true, lang: l.code }).then(() => p.openVocab('review', l.code)));
+    const more = lc.ahead(l.code, w), further = more.sentences || more.words;
     if (n) primary(hero, `Learn ${l.name}`, minutes(p.languageMinutes(w, l.code)), null, () => void p.openVocab('review', l.code));
     else if (rest) primary(hero, `More ${l.name}`, '', null, () => void p.openVocab('review', l.code, { extra: true }));
+    else if (further) primary(hero, moreLabel(more), '', null, () => void lc.more(l.code).then(() => p.openVocab('review', l.code)));
     else if (x.met) primary(hero, 'Practise sentences', '', null, () => void p.openVocab('practice', l.code));
     else primary(hero, 'New word', '', 'plus', () => p.newWord());
   }
@@ -174,7 +176,9 @@ export function wordsPage(v: SrsView, el: HTMLElement): void {
   row(g, { title: 'New set', hint: 'From a folder or a tag', lead: 'plus', end: 'act', on: () => { v.setDraft = { id: '', name: '', kind: 'folder', value: '', on: true }; v.openSheet('set'); } });
 
   const more = group(el);
-  const perDay = row(more, { title: 'New words a day', end: 'none' });
+  const further = lc.ahead(l.code);
+  if (further.words && !p.wordsNow()?.next[l.code]?.length && !p.running()) row(more, { title: moreLabel({ sentences: 0, words: further.words }), hint: 'Today’s are done; go on if you like', lead: 'chevrons-right', end: 'act', on: () => void lc.more(l.code, 'words').then(() => p.openVocab('learn', l.code)) });
+  const perDay = row(more, { title: 'New words a day', hint: 'Recommended: you can always take more', end: 'none' });
   stepper(perDay, 'New words a day', s.newPerDay, 0, 5, (n) => void saveVocab(v, { newPerDay: n }));
   row(more, { title: 'New word', hint: 'One you came across', lead: 'plus', end: 'act', on: () => p.newWord() });
   const bare = withoutPictures(v, l).length;
@@ -185,10 +189,13 @@ export function wordsPage(v: SrsView, el: HTMLElement): void {
 
 // ---- Sentences ---------------------------------------------------------------------------------------
 
-/** How much of the course you have met. Empty without a course. */
+const moreLabel = (x: { sentences: number; words: number }): string => { const k = Math.min(MORE, x.sentences || x.words), one = x.sentences ? 'sentence' : 'word'; return `${k} more ${one}${k === 1 ? '' : 's'}`; };
+
+/** How much of the course you have met. Empty without a course. What you passed over is not among those to meet. */
 function howFar(v: SrsView, l: Language): string {
-  const lc = v.plugin.languages!, all = lc.courseOf(l.code)?.items ?? [], st = lc.state().sentences;
-  return all.length ? `${num(all.filter((x) => st[courseCard(l.code, x.id)]).length)} of ${num(all.length)} met` : '';
+  const lc = v.plugin.languages!, all = lc.courseOf(l.code)?.items ?? [], st = lc.state().sentences, from = lc.passed(l.code);
+  const met = all.filter((x) => st[courseCard(l.code, x.id)]).length, over = all.slice(0, from).filter((x) => !st[courseCard(l.code, x.id)]).length;
+  return all.length ? `${num(met)} of ${num(all.length - over)} met${over ? `, ${num(over)} passed over` : ''}` : '';
 }
 /** What a sentence session holds now; null when the language has no course and you have met none of its sentences. `line` is empty when nothing waits. */
 function courseNow(v: SrsView, l: Language): { held: number; line: string } | null {
@@ -206,15 +213,20 @@ export function sentencesPage(v: SrsView, el: HTMLElement): void {
   const s = p.vocabSettings(), t = met(v, l.code);
   const hero = el.createDiv({ cls: 'csrs-hero' });
   const big = hero.createDiv(), course = courseNow(v, l);
+  const file = lc.courseOf(l.code);
   if (course) {
-    const file = lc.courseOf(l.code), problems = file?.problems ?? [], any = file?.items.length;
+    const problems = file?.problems ?? [], any = file?.items.length;
     big.createDiv({ cls: 'csrs-big is-words', text: course.line || 'No sentences now' });
     if (!Platform.isPhone || !Object.values(lc.state().sentences).some((x) => x.lang === l.code)) big.createDiv({ cls: 'csrs-big-sub', text: 'You hear and repeat each one a few times, then say it from the English. The more of its words you know, the sooner.' });
     const far = howFar(v, l);
     if (far) big.createDiv({ cls: 'csrs-big-sub', text: `${far}.` });
     if (!p.running()) {
       if (course.line) primary(hero, 'Start', minutes(p.wordMinutes(lc.courseSteps(l.code) / 2)), null, () => void p.openVocab('sentences', l.code));
-      else keepGoing(hero, course.held, 'sentence', () => void p.keepGoing({ words: true, lang: l.code }).then(() => p.openVocab('sentences', l.code)));
+      else {
+        keepGoing(hero, course.held, 'sentence', () => void p.keepGoing({ words: true, lang: l.code }).then(() => p.openVocab('sentences', l.code)));
+        const { sentences } = lc.ahead(l.code);
+        if (sentences) (course.held ? (label: string, act: () => void) => secondary(hero, label, null, act) : (label: string, act: () => void) => primary(hero, label, '', null, act))(moreLabel({ sentences, words: 0 }), () => void lc.more(l.code, 'sentences').then(() => p.openVocab('sentences', l.code)));
+      }
     }
     if (!file) el.createDiv({ cls: 'csrs-alert' }).createDiv({ text: `${lc.coursePath(l)} was not found, so there are no new sentences. Those you’ve met still return.` });
     if (problems.length) el.createDiv({ cls: 'csrs-alert' }).createDiv({ text: any ? `${problems.length} of the course’s sentences ${problems.length === 1 ? 'is' : 'are'} left out. The first: ${problems[0]}.` : `${lc.coursePath(l)} could not be read: ${problems[0]}.` });
@@ -227,7 +239,12 @@ export function sentencesPage(v: SrsView, el: HTMLElement): void {
 
   const g = group(el);
   if (course) {
-    stepper(row(g, { title: 'New sentences a day', end: 'none' }), 'New sentences a day', s.newSentences, 0, 5, (n) => void saveVocab(v, { newSentences: n }));
+    if (file) {
+      const first = asksFirst(l), from = lc.passed(l.code);
+      row(g, { title: 'Where you begin', sub: from ? `At sentence ${num(from + 1)}: ${file.items[from]?.text ?? ''}` : 'At the beginning of the course', hint: 'Further on, if you know some already', lead: 'flag', end: 'act', on: () => v.openSheet('begin') });
+      row(g, { title: 'Ask me first', sub: 'A new sentence comes in English before you have seen it', lead: tick(first), role: 'checkbox', checked: first, end: 'act', on: () => void saveVocab(v, { languages: s.languages.map((x) => (x.code === l.code ? { ...x, askFirst: !first } : x)) }) });
+    }
+    stepper(row(g, { title: 'New sentences a day', hint: 'Recommended: you can always take more', end: 'none' }), 'New sentences a day', s.newSentences, 0, 5, (n) => void saveVocab(v, { newSentences: n }));
     if (lc.courseOf(l.code)) stepper(row(g, { title: 'Your own sentences a day', hint: 'Learn ends with them, or begins with them if you left them', end: 'none' }), 'Your own sentences a day', s.makeSentences, 0, 1, (n) => void saveVocab(v, { makeSentences: Math.min(10, n) }));
     stepper(row(g, { title: 'Seen before you’re asked', sub: `At most, when much of it is new. ${SEEN_A_DAY} times in a day`, end: 'none' }), 'Seen before you’re asked', s.seenFirst, 1, 1, (n) => void saveVocab(v, { seenFirst: Math.min(10, n) }));
     if (lc.courseOf(l.code)?.items.some((x) => x.swaps)) row(g, { title: 'Change the words', sub: 'A sentence you know returns with another word in it', lead: tick(s.swaps), role: 'checkbox', checked: s.swaps, end: 'act', on: () => void saveVocab(v, { swaps: !s.swaps }) });
