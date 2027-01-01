@@ -2,6 +2,8 @@
 
 Spaced repetition for [Obsidian](https://obsidian.md) canvases, languages and flashcards in your notes. You review a canvas on the canvas itself, card by card, and learn words from notes with pictures, sound and example sentences. FSRS-6, the scheduler Anki offers, decides when each one comes back.
 
+**[See it in use](https://raknah.github.io/entropic/custom-srs.html)**: short films, and five canvases you can review in the browser without installing anything.
+
 ![A canvas is recalled in place: cards are covered, one is peeked at, Show uncovers the rest, a missed card is marked and the canvas is rated](images/review.gif)
 
 - **Canvases**: hide the text, recall it, show it, click the cards you missed. Missed cards bring the canvas back sooner.
