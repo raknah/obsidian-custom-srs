@@ -19,7 +19,7 @@ import { fsrsParamsOf, msOf } from './steps.ts';
 import { FLAGS, lifecycle, studied, replay, stableStringify, type CanvasState, type Lifecycle, type SrsState } from './replay.ts';
 import { isIgnored, rowFromCanvas } from './rows.ts';
 import { overlap } from './moved.ts';
-import { addDays, algorithmFor, daysBetween, normaliseRating, scheduleAll, DEFAULT_SCHEDULER, type ItemSchedule, type ScheduleResult, type SchedulerSettings } from './schedule.ts';
+import { addDays, algorithmFor, daysBetween, newestFirst, normaliseRating, scheduleAll, DEFAULT_SCHEDULER, type ItemSchedule, type ScheduleResult, type SchedulerSettings } from './schedule.ts';
 import { planDay, planDays, reviewPace, DEFAULT_DAILY, type DailySettings, type DayPlan } from './daily.ts';
 import { gate, groupMembers, isTracked, lostFindings, matchLost, startupCheck, statusExport, type Finding, type VaultCanvas } from './integrity.ts';
 import { canvasCurricula, canvasTags, carriesTags, hasAllTags, hiddenByFrontmatter, normCurriculum, normTag } from './meta.ts';
@@ -91,7 +91,7 @@ function checkedScheduler(s: SchedulerSettings): SchedulerSettings {
   const f = fsrsParamsOf(s, { weights: null, retention: DEFAULT_SCHEDULER.retention, learningSteps: DEFAULT_SCHEDULER.learningSteps,
     relearningSteps: DEFAULT_SCHEDULER.relearningSteps, maxInterval: DEFAULT_SCHEDULER.maxInterval });
   const nonNeg = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
-  return { ...s, ...f, newPerDay: Math.floor(nonNeg(s.newPerDay, DEFAULT_SCHEDULER.newPerDay)), learnAhead: nonNeg(s.learnAhead, DEFAULT_SCHEDULER.learnAhead) };
+  return { ...s, ...f, newPerDay: Math.floor(nonNeg(s.newPerDay, DEFAULT_SCHEDULER.newPerDay)), newestFirst: s.newestFirst === true, learnAhead: nonNeg(s.learnAhead, DEFAULT_SCHEDULER.learnAhead) };
 }
 
 /** The cards a canvas is scheduled by (step 13): its text and file nodes, by node id. */
@@ -976,7 +976,8 @@ export class Engine {
   /**
    * The one queue: New, Learning and Due canvases, in session order. Every count shown anywhere
    * comes from here. `include` narrows it (decks, a drill); the active plan, hidden canvases and the daily
-   * minutes apply as before; New canvases a day follow `scheduler.newPerDay` (0 = no limit).
+   * minutes apply as before; New canvases a day follow `scheduler.newPerDay` (0 = no limit), and come in the order you
+   * signed them off, or the latest day first (`scheduler.newestFirst`).
    */
   learnQueue(include: (path: string) => boolean = () => true): CanvasQueue {
     const s = this.settings.scheduler;
@@ -1007,7 +1008,9 @@ export class Engine {
     const pace = this.pace();
     const day = planDay(today, due, (cid) => this.live.get(this.pathOf(cid)!)?.nodes.length ?? 0, pace, plan ? plan.minutes : this.settings.daily.capMinutes, this.minutesUsed(pace.secondsPerNode));
     const newLeft = s.newPerDay > 0 ? Math.max(0, s.newPerDay - newToday) : Infinity;
-    const newTaken = fresh.slice(0, newLeft === Infinity ? fresh.length : newLeft);
+    // The day it first became a card: a later edit, move or second sign-off does not change it.
+    const inOrder = s.newestFirst ? newestFirst(fresh, (x) => this.state.canvases[x.cid]?.queued?.at.slice(0, 10) ?? '') : fresh;
+    const newTaken = inOrder.slice(0, newLeft === Infinity ? fresh.length : newLeft);
     const queue: QueueEntry[] = [...learning, ...day.today.map((x) => ({ cid: x.cid, path: this.pathOf(x.cid)!, bucket: 'due' as const, at: null })),
       ...newTaken.map(({ k: _k, ...e }) => e)];
     later.sort((a, b) => msOf(a.at) - msOf(b.at) || (a.cid < b.cid ? -1 : 1));

@@ -22,6 +22,14 @@ export function realDay(d: string): boolean { return /^\d{4}-\d{2}-\d{2}$/.test(
 /** Calendar days from `a` to `b`; negative when `b` is earlier. */
 export const daysBetween = (a: string, b: string): number => Math.round((toUtc(b) - toUtc(a)) / 86_400_000);
 
+/**
+ * Newest first: by `day`, the latest first, those without one ('') last. Cards of one day keep the order they
+ * came in, so a parent still stands before its parts and the same cards always give the same order.
+ */
+export function newestFirst<T>(items: readonly T[], day: (x: T) => string): T[] {
+  return items.map((x) => ({ x, d: day(x) })).sort((a, b) => (a.d > b.d ? -1 : a.d < b.d ? 1 : 0)).map(({ x }) => x);
+}
+
 // ---- settings ---------------------------------------------------------------------------------
 
 export type Rating = 'again' | 'hard' | 'good' | 'easy';
@@ -54,6 +62,8 @@ export interface SchedulerSettings {
   maxInterval: number;
   /** New canvases a day; 0 = no limit (DEFAULT 0: signing off already sets the pace). */
   newPerDay: number;
+  /** Cards never answered, canvases and facts: the latest day first. DEFAULT off: canvases as signed off, facts from each deck in turn. */
+  newestFirst: boolean;
   /** A learning card due within this many minutes may be shown when nothing else is left (DEFAULT 20, Anki's). */
   learnAhead: number;
 }
@@ -73,6 +83,7 @@ export const DEFAULT_SCHEDULER: Readonly<SchedulerSettings> = Object.freeze({
   relearningSteps: [10],
   maxInterval: 36500,
   newPerDay: 0,
+  newestFirst: false,
   learnAhead: 20,
 });
 

@@ -7,6 +7,7 @@
 - [Review a canvas](#review-a-canvas)
 - [Learning steps](#learning-steps)
 - [Daily limits](#daily-limits)
+- [Newest first](#newest-first)
 - [When a canvas changes](#when-a-canvas-changes)
 - [Keys](#keys)
 
@@ -69,6 +70,16 @@ A canvas has one step of 10 minutes. Words, facts and saved sentences have two, 
 What is over a limit moves to the next days, most overdue first. What you have answered today counts. **Keep going** gives you another stretch today.
 
 The plugin learns how long you take over a canvas. Until you have done 20 reviews it assumes 5 seconds per card.
+
+## Newest first
+
+New canvases come in the order you signed them off, and new facts from your decks in turn. If your latest cards matter more to you than an old backlog, turn on **Newest first** in *Settings > Learn*.
+
+- **Canvases** then start with the ones you signed off last.
+- **Facts** start with the ones you added last. Those added on one day go by the `created` date in the properties of their note, such as `created: 2027-01-02`. Facts whose note has no such date come last of that day.
+- Editing, renaming or moving an old card does not make it new.
+
+Only the order of cards you have never answered changes. What is due, the daily limits, study plans, and the order of words and sentences stay as they are.
 
 ## When a canvas changes
 

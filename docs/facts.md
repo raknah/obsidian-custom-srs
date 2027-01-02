@@ -36,7 +36,7 @@ The **Facts** page says how many cards were found. *Found in your notes* lists t
 
 Facts are part of **Learn**: words first, then facts, then canvases. *Learn facts* on their page asks only them.
 
-Cards are sorted into decks by folder or by tag. *What counts*, on the title of the page, chooses the decks. By default there are ten new facts and 15 minutes a day.
+Cards are sorted into decks by folder or by tag. *What counts*, on the title of the page, chooses the decks. By default there are ten new facts and 15 minutes a day. New facts come from your decks in turn, or [newest first](learning.md#newest-first) if you choose that.
 
 ## When a note changes
 

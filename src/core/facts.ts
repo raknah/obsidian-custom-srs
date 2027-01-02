@@ -21,7 +21,7 @@
 import type { SrsEvent } from './log.ts';
 import type { CardTemplate, NoteCard } from './notecards.ts';
 import { FLAGS } from './replay.ts';
-import { daysBetween } from './schedule.ts';
+import { daysBetween, newestFirst } from './schedule.ts';
 import { levSimilarity } from './similarity.ts';
 import { sha1Hex } from './sha1.ts';
 import { fsrsParamsOf, msOf, type FsrsParams } from './steps.ts';
@@ -159,13 +159,17 @@ const base = (p: string) => p.slice(p.lastIndexOf('/') + 1);
 /** One line to another form of one line is the same card; a table's row or a cloze is not. */
 const familyOf = (t: CardTemplate): string => (t === 'inline' || t === 'reversed' || t === 'multiline' ? 'line' : t);
 
-/** What the notes hold now: every card once, with each place it stands. */
+/** What the notes hold now: every card once, with each place it stands and the earliest date of its notes. */
 export interface FactCards { byId: Map<string, NoteCard>; places: Map<string, { path: string; line: number }[]> }
 export function gather(cards: readonly NoteCard[]): FactCards {
   const byId = new Map<string, NoteCard>(), places: FactCards['places'] = new Map();
   for (const c of [...cards].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line))) {
     const l = places.get(c.id);
-    if (l) l.push({ path: c.path, line: c.line }); else { byId.set(c.id, c); places.set(c.id, [{ path: c.path, line: c.line }]); }
+    if (l) {
+      l.push({ path: c.path, line: c.line });
+      const was = byId.get(c.id)!;
+      if (c.created && !(was.created && was.created <= c.created)) byId.set(c.id, { ...was, created: c.created });
+    } else { byId.set(c.id, c); places.set(c.id, [{ path: c.path, line: c.line }]); }
   }
   return { byId, places };
 }
@@ -226,9 +230,11 @@ export interface FactSettings {
   off: string[];
   /** Cards not yet seen are added by themselves. DEFAULT off: you add them. */
   auto: boolean;
+  /** New facts: the latest first, by the day you added them, then by the date of their note. DEFAULT off: from each deck in turn. */
+  newestFirst: boolean;
   fsrs: Partial<FsrsParams>;
 }
-export const DEFAULT_FACTS: Readonly<FactSettings> = Object.freeze({ newPerDay: 10, dailyMinutes: 15, secondsPerCard: 10, decks: 'auto', off: [], auto: false, fsrs: {} });
+export const DEFAULT_FACTS: Readonly<FactSettings> = Object.freeze({ newPerDay: 10, dailyMinutes: 15, secondsPerCard: 10, decks: 'auto', off: [], auto: false, newestFirst: false, fsrs: {} });
 
 /** Saved settings over the defaults, each checked. */
 export function factSettingsOf(saved: unknown): FactSettings {
@@ -236,7 +242,7 @@ export function factSettingsOf(saved: unknown): FactSettings {
   const num = (v: unknown, d: number, min: number) => (typeof v === 'number' && Number.isFinite(v) && v >= min ? v : d);
   return {
     newPerDay: Math.floor(num(x.newPerDay, DEFAULT_FACTS.newPerDay, 0)), dailyMinutes: num(x.dailyMinutes, DEFAULT_FACTS.dailyMinutes, 1), secondsPerCard: num(x.secondsPerCard, DEFAULT_FACTS.secondsPerCard, 1),
-    decks: x.decks === 'folders' || x.decks === 'tags' ? x.decks : 'auto', off: Array.isArray(x.off) ? x.off.filter((o): o is string => typeof o === 'string') : [], auto: x.auto === true,
+    decks: x.decks === 'folders' || x.decks === 'tags' ? x.decks : 'auto', off: Array.isArray(x.off) ? x.off.filter((o): o is string => typeof o === 'string') : [], auto: x.auto === true, newestFirst: x.newestFirst === true,
     fsrs: x.fsrs && typeof x.fsrs === 'object' ? x.fsrs : {},
   };
 }
@@ -308,6 +314,12 @@ function inTurn(items: FactItem[]): FactItem[] {
   return out;
 }
 
+/** The day you added it, then the day its note was made. A note later than that, as when the question was moved there since, says nothing. */
+function addedThenMade(st: FactState, x: FactItem): string {
+  const added = st.facts[x.fact]?.added?.slice(0, 10) ?? '', made = x.card.created;
+  return `${added} ${made && made <= added ? made : ''}`;
+}
+
 /** Today's facts. `also` narrows to one deck; `since`: when Keep going was pressed. */
 export function factsToday(st: FactState, now: FactCards, s: FactSettings, today: string, at = `${today}T23:59:59`, learnAhead = 20,
   memo?: ScheduleMemo, since: string | null = null, only: string | null = null): FactsToday {
@@ -334,7 +346,8 @@ export function factsToday(st: FactState, now: FactCards, s: FactSettings, today
   const free = (x: FactItem) => { const k = siblingOf(x.card); if (k && seen.has(k)) return false; if (k) seen.add(k); return true; };
   for (const x of due) { if (room <= 0) { over++; continue; } if (!free(x)) continue; queue.push(x); room--; }
   let taken = 0;
-  for (const x of inTurn(fresh)) { if (taken >= left) break; if (free(x)) { queue.push(x); taken++; } }
+  const inOrder = s.newestFirst ? newestFirst(inTurn(fresh), (x) => addedThenMade(st, x)) : inTurn(fresh);
+  for (const x of inOrder) { if (taken >= left) break; if (free(x)) { queue.push(x); taken++; } }
   const counts = { new: 0, learning: 0, due: 0 };
   for (const x of queue) counts[x.bucket]++;
   const decks = new Map<string, FactDeck>();

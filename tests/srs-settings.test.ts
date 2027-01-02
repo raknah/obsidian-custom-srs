@@ -62,3 +62,13 @@ test('the dot of a flag shows its colour, though Obsidian draws a row before it 
   const s = await open(); s.tab.page = 'flags'; s.tab.update();
   assert.equal(s.row('Red').querySelector('.color-picker')!.value, '#fb464c');
 });
+
+test('Newest first is a switch, off at the start, kept in the log, and facts follow it', async () => {
+  const s = await open(); s.tab.page = 'learn'; s.tab.update();
+  assert.ok(findable(s.tab, 'newest').includes('Newest first'));
+  const t = s.row('Newest first').querySelector('.toggle')!;
+  assert.equal(t.checked, false); assert.equal(s.p.factSettings().newestFirst, false);
+  await t.set(true); await rest();
+  assert.deepEqual(s.p.engine.events.filter((e: any) => e.type === 'setting.set').map((e: any) => e.data), [{ key: 'scheduler.newestFirst', value: true }]);
+  assert.equal(s.p.factSettings().newestFirst, true);
+});

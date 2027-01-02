@@ -207,6 +207,8 @@ export class SrsSettingTab extends PluginSettingTab {
     r.heading('Each day', 'Logged, so every device and any later replay uses the same values.');
     this.logged(r, 'daily.capMinutes', 'Minutes for due canvases', 'Due canvases beyond this wait for the next day, most overdue first; what you have reviewed today counts. Keep going gives you more. A study plan sets its own. Learning and New canvases are not capped by it. Default 60.', 1);
     this.logged(r, 'scheduler.learnAhead', 'Learn ahead (minutes)', 'A learning card due within this many minutes is shown now rather than leaving you waiting, as in Anki. Default 20.', 0);
+    r.row().setName('Newest first').setDesc('New canvases and facts start with the ones you signed off or added last; older ones follow. Facts added on one day go by the created date of their note. What is due, how many come a day, and words and sentences stay as they are. Off: canvases in the order you signed them off, facts from your decks in turn. Default off.')
+      .addToggle((t) => t.setValue(s.scheduler.newestFirst).onChange((v) => p.run(() => eng.setSetting('scheduler.newestFirst', v))));
     r.row().setName('Exam date').setDesc('Intervals leave room for 4 reviews before this date. Empty: no exam cap.')
       .addText((t) => {
         t.setValue(s.scheduler.examDate ?? '').setPlaceholder('YYYY-MM-DD'); t.inputEl.addClass('csrs-num-field');
@@ -269,7 +271,7 @@ export class SrsSettingTab extends PluginSettingTab {
       this.fsrsFields(r, s, async (patch) => { for (const [k, v] of Object.entries(patch)) await eng.setSetting(`scheduler.${k}`, v); },
         { learning: '10m', relearning: '10m' });
       r.heading('Canvases only');
-      this.logged(r, 'scheduler.newPerDay', 'New canvases a day', 'At most this many New canvases start in Learn each day; the rest wait, in the order you signed them off. 0: no limit. Default 0.', 0);
+      this.logged(r, 'scheduler.newPerDay', 'New canvases a day', 'At most this many New canvases start in Learn each day; the rest wait, in the order you signed them off, or newest first if you chose that under Learn. 0: no limit. Default 0.', 0);
       this.logged(r, 'scheduler.sizeWeight', 'Big-canvas handicap', `At its first rating a canvas's difficulty rises by this per doubling of cards above ${s.sizeRef}, so large canvases come back sooner. 0 turns it off. Default 1.5 (a heuristic, not fitted to data).`, 0, 5);
       return;
     }
@@ -607,7 +609,7 @@ export class SrsSettingTab extends PluginSettingTab {
         t.setValue(String(n)); void saveFact({ [key]: n });
       });
     };
-    r.row().setName('New facts a day').setDesc('Taken from your decks in turn. Default 10.').addText((t) => count(t, 'New facts a day', 'newPerDay', 0, 200));
+    r.row().setName('New facts a day').setDesc('Taken from your decks in turn, or newest first if you chose that under Learn. Default 10.').addText((t) => count(t, 'New facts a day', 'newPerDay', 0, 200));
     r.row().setName('Minutes a day').setDesc(`Due facts beyond it wait for the next day, most overdue first, costed at ${f.secondsPerCard} s a card. Keep going gives you more. Default 15.`)
       .addText((t) => count(t, 'Minutes a day', 'dailyMinutes', 1, 600)).addText((t) => count(t, 'Seconds per card', 'secondsPerCard', 1, 120));
     r.row().setName('Card tag').setDesc('A line carrying this tag is a card; a note with it in its frontmatter tags makes every separator line a card. Empty: any line with the separator is a card (Dataview\'s key:: value excepted).')

@@ -20,6 +20,7 @@
  * old one is left to a later step (the canvas fingerprint's similarity matching could do it).
  * Two cards with the same id are reported, not silently merged.
  */
+import { realDay } from './schedule.ts';
 import { sha1Hex } from './sha1.ts';
 
 export type CardTemplate = 'inline' | 'reversed' | 'multiline' | 'cloze' | 'heading' | 'table';
@@ -60,6 +61,8 @@ export interface NoteCard {
   media: string[];
   /** Table cards: the answer column asked for. */
   column?: string;
+  /** The day in the note's `created` property; absent when it has none that is a date. */
+  created?: string;
 }
 
 export interface CardProblem { path: string; line: number; reason: string }
@@ -92,6 +95,12 @@ export function fmList(v: unknown): string[] {
   return [];
 }
 function fmTags(fm: Frontmatter): string[] { return fmList(fm?.tags ?? fm?.tag).map((t) => t.replace(/^#/, '').toLowerCase()); }
+/** The day in a `created` property: a date, with a time or not, or a link to a daily note. */
+function createdDay(fm: Frontmatter): string | undefined {
+  const v = fm?.created, one: unknown = Array.isArray(v) && v.length === 1 ? v[0] : v;
+  const d = typeof one === 'string' ? /^\s*(?:\[\[)?(\d{4}-\d{2}-\d{2})(?!\d)/.exec(one)?.[1] : undefined;
+  return d && realDay(d) ? d : undefined;
+}
 const hasTag = (tags: string[], tag: string) => tags.some((t) => t === tag || t.startsWith(`${tag}/`));
 
 /**
@@ -160,11 +169,12 @@ export function parseNote(path: string, text: string, fm: Frontmatter, s: NoteCa
   const noteTags = fmTags(fm);
   const noteTagged = !!tag && hasTag(noteTags, tag);
   const otherTags = (t: string[]) => [...new Set([...noteTags, ...t])].filter((x) => !(tag && (x === tag || x.startsWith(`${tag}/`))));
+  const created = createdDay(fm);
   const mode = String(fm?.[s.property] ?? '').trim().toLowerCase();
   const add = (c: Omit<NoteCard, 'id' | 'media'>, variant = '') => {
     if (!normPrompt(c.front)) { problems.push({ path, line: c.line, reason: 'empty question' }); return; }
     if (!normPrompt(c.back)) { problems.push({ path, line: c.line, reason: 'empty answer' }); return; }
-    cards.push({ ...c, id: cardId(c.template, c.front, variant), media: [...mediaIn(c.front), ...mediaIn(c.back)] });
+    cards.push({ ...c, id: cardId(c.template, c.front, variant), media: [...mediaIn(c.front), ...mediaIn(c.back)], ...(created ? { created } : {}) });
   };
 
   // Line templates: inline, reversed, cloze, multiline.

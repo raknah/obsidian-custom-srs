@@ -8,7 +8,7 @@
 
 | Section | What is there |
 | --- | --- |
-| **Learn** | Pages of the panel, what you see before Show, buttons, daily minutes, exam date |
+| **Learn** | Pages of the panel, what you see before Show, buttons, daily minutes, [newest first](learning.md#newest-first), exam date |
 | **Card types and FSRS** | The memory model for canvases, words, sentences and facts |
 | **What it sees** | Folders and tags to include or leave out |
 | **Curricula** | Your list, and which you study now |

@@ -1316,7 +1316,7 @@ export default class CanvasSrsPlugin extends Plugin {
 
   factSettings(): FactSettings {
     const s = factSettingsOf(this.data.facts), logged = this.engine?.loggedValue('fsrs.fact');
-    return { ...s, fsrs: fsrsParamsOf(logged && typeof logged === 'object' ? logged : s.fsrs) };
+    return { ...s, newestFirst: this.engine?.settings?.scheduler.newestFirst ?? false, fsrs: fsrsParamsOf(logged && typeof logged === 'object' ? logged : s.fsrs) };
   }
 
   /**
